@@ -21,6 +21,8 @@
         <!-- ping-ai 是独立终端程序，单独打包时 repackage 为可执行 jar；被依赖时（普通 jar）保持原样 -->
         <ping.standalone>true</ping.standalone>
         <ping.standalone.skip>false</ping.standalone.skip>
+        <!-- 无 node 环境时可 -Dping.npm.skip=true 跳过前端构建（Q49） -->
+        <ping.npm.skip>false</ping.npm.skip>
     </properties>
 
 
@@ -30,6 +32,32 @@
         <dependency>
             <groupId>cn.procsl</groupId>
             <artifactId>ping-web</artifactId>
+        </dependency>
+
+        <!-- Q3：对话记忆走 JPA（段式主键生成器、Repository 生成） -->
+        <dependency>
+            <groupId>cn.procsl</groupId>
+            <artifactId>ping-jpa</artifactId>
+        </dependency>
+
+        <!-- Q6/Q30：WebSocket 双向通信 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
+
+        <!-- Q41：Spring AI 2.0，OpenAI 兼容协议 -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+
+        <!-- Q39：Liquibase 接管 ping-ai 建表与初始数据。
+             Boot 4 起自动配置拆到 spring-boot-liquibase，必须用 starter——
+             仅 liquibase-core 不触发（2026-11-27 修复：此前建表实际全靠 ddl-auto，seed 未进库） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-liquibase</artifactId>
         </dependency>
 
         <!-- ping-web 的 validation 为 provided，本模块独立打包与被依赖时都需要运行时可用 -->
@@ -67,6 +95,102 @@
                 <configuration>
                     <mainClass>cn.procsl.ping.boot.ai.PingAiLauncher</mainClass>
                 </configuration>
+            </plugin>
+
+            <!-- 定点清理前端产物落位目录：copy 不删旧 hash 文件，避免多次打包累积 -->
+            <plugin>
+                <artifactId>maven-clean-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>clean-ai-resources</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>clean</goal>
+                        </goals>
+                        <configuration>
+                            <excludeDefaultDirectories>true</excludeDefaultDirectories>
+                            <filesets>
+                                <fileset>
+                                    <directory>${project.build.outputDirectory}/META-INF/resources/assets/ai</directory>
+                                </fileset>
+                                <fileset>
+                                    <directory>${project.build.outputDirectory}/META-INF/resources/ai</directory>
+                                </fileset>
+                            </filesets>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- 前端构建：npm run build（vite），产物落 target/dist（Q49 三步之一） -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>npm-run-build</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${ping.npm.skip}</skip>
+                            <executable>npm</executable>
+                            <arguments>
+                                <argument>run</argument>
+                                <argument>build</argument>
+                            </arguments>
+                            <workingDirectory>${basedir}/src/main/js</workingDirectory>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+
+            <!-- 产物落位（Q49 三步之二、之三） -->
+            <plugin>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <!-- 二：静态资源 → META-INF/resources/assets/ai/ -->
+                    <execution>
+                        <id>copy-ai-assets</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/META-INF/resources/assets/ai</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.build.directory}/dist</directory>
+                                    <excludes>
+                                        <exclude>index.html</exclude>
+                                    </excludes>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                    <!-- 三：薄壳 → META-INF/resources/ai/index.html（构建产物即薄壳，
+                         引用 /assets/ai/ 资源；散访 /ai/index.html） -->
+                    <execution>
+                        <id>copy-ai-shell</id>
+                        <phase>prepare-package</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.outputDirectory}/META-INF/resources/ai</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.build.directory}/dist</directory>
+                                    <includes>
+                                        <include>index.html</include>
+                                    </includes>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

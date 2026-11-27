@@ -10,6 +10,10 @@
 - 单测试：`./mvnw -pl ping-system test -Dtest=MenuTest`（无匹配会失败，加 `-Dsurefire.failIfNoSpecifiedTests=false`）
 - 打包：`./mvnw -Ph2 -DskipTests package` —— `ping-distribute` 的 `package` 会**真实起应用**导 OpenAPI + process-aot，约 1 分钟
 - 首次构建先 `./mvnw -f ping-apt/pom.xml install -DskipTests`（`ping-apt` 不在 reactor，但编译器必需）
+- ping-ai 独立运行：`./mvnw -pl ping-ai -Ph2 -Dspring-boot.run.profiles=h2 -Dspring-boot.run.useTestClasspath=true spring-boot:run`
+  （H2 是 test scope，必须 `useTestClasspath`；端口 10001，页面 `/ai/index.html`）
+- ping-ai 前端（`ping-ai/src/main/js`，assistant-ui + Vite）：`package` 时自动 `npm run build` 三步进 jar，
+  无 node 环境加 `-Dping.npm.skip=true` 跳过；手动构建 `cd ping-ai/src/main/js && npm install && npm run build`
 - 无 lint/format/CI；验证就靠 `./mvnw -Ph2 test`
 
 ## 模块
@@ -19,9 +23,16 @@
 - 独立工程（只能 `-f` 构建）：`ping-apt`、`ping-tool`
 - 聚合应用唯一入口：`cn.procsl.ping.app.DistributeApplication`，端口 10000（`ping-ai` 另有自己的启动壳 `PingAiLauncher`，不进聚合）
 - 自动配置类登记到 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`（`spring.factories` 是遗留，不读）
-- 依赖方向（现状）：`common` ← `web`/`jpa` ← `ui`/`captcha`/`product`/`ai`；`system` 依赖 `captcha`/`ui`；`distribute` 依赖 `product`/`system`/`ui`（不含 `ping-ai`）。`ping-ai` 只依赖 `web`，无任何模块依赖它 —— 目标态见下方「架构要求」
+- 依赖方向（现状）：`common` ← `web`/`jpa` ← `ui`/`captcha`/`product`/`ai`；`system` 依赖 `captcha`/`ui`；`distribute` 依赖 `product`/`system`/`ui`（不含 `ping-ai`）。`ping-ai` 依赖 `web` + `jpa`（Q3，对话记忆走 JPA），无任何模块依赖它 —— 目标态见下方「架构要求」
 - 包名 `cn.procsl.ping.boot.<module>`（`ping-ai` 即 `cn.procsl.ping.boot.ai`，无例外）
-- `ping-ai` 当前仅为 Spring Boot 空壳（独立端口 10001），LLM/agent 能力待重新设计
+- `ping-ai` 已具备 LLM 对话能力（OpenAI 兼容 + WS 流式，见 `ping-ai/doc/AI Agent模块2026-11-25.md`），独立端口 10001，Spring AI 2.0.2（2.0.0 的 ChunkMerger 丢流式 reasoning）
+- `ping-ai` 前端独立 js 工程 `ping-ai/src/main/js`（assistant-ui 0.10 + React 19 + Vite + Tailwind 4，Q47/Q49，
+  不走 ping-ui 抽象组件机制 Q47）；构建产物 `target/dist` 由 pom 复制到 `META-INF/resources/assets/ai/`，
+  薄壳 `META-INF/resources/ai/index.html`（vite base `/assets/ai/`，散访 `/ai/index.html`）；
+  源码结构 transport/（wsChannel、aiTransport、mediaUploader）+ hooks/ + components/ + app/（Q57）
+- **JSON 主栈是 Jackson 3**（`tools.jackson.databind.*`，Spring Boot 4.1.1）；`com.fasterxml.jackson.*`（Jackson 2）
+  只是传递依赖、**没有 Spring bean**——注入 ObjectMapper 必须用 `tools.jackson`，受检 `JsonProcessingException`
+  不存在（Jackson 3 异常是非受检 `tools.jackson.core.JacksonException`）
 - 路径每个 mapping 写全 `/v1/...`；分页 `offset`/`limit` one-indexed；JSON SNAKE_CASE
 
 ## 架构要求
@@ -86,6 +97,8 @@
 
 - `Dockerfile`：`openjdk:17` + `ping-distribute-1.0.0.jar`，均已过时
 - `.gitmodules`：路径不存在；vendored 源码实际在 `third/`
-- Liquibase 未启用（全仓库无依赖），schema 由 `ddl-auto=update` 管
+- Liquibase 只在 `ping-ai` 启用（Q39：建表 + ai_prompt 初始数据，changelog 在 `ping-ai/src/main/resources/db/changelog/`），其余模块 schema 仍由 `ddl-auto=update` 管。**Boot 4 起必须依赖 `spring-boot-starter-liquibase`**——只写 `liquibase-core` 自动配置不注册（静默失效，建表退回 ddl-auto、seed 不进库；验证看库中有无 `DATABASECHANGELOG`）
+- `ping-ai` 的 H2 是**文件库** `~/.lwl/db/ping_ai_db`（与媒体目录 `~/.lwl/files` 同居；同实例运行时文件被独占，无法另开 shell 直连）；可改设置（模型/默认提示词）走 `GET|PUT /v1/ai/config`，模型列表实时从供应商 `/v1/models` 加载（60s 缓存）
+- `ping-ai` 有**观测面板**（气泡下 `▤ N tokens`）：usage/response 进 content JSON、原始请求进 `ai_message.request_data` 独立列（防嵌套膨胀）；WS 零新增帧。取 usage 必须先于 `getResult()==null` 判空（流末尾 usage 帧 generations 为空）。无头截图注意：headless shell（arm64）`deviceScaleFactor:2` 合成异常，用 dsf=1
 - `.opencode/` 被 gitignore（skills/commands 仅本地）
 - 拷问类 skill `grill-me`、`grill-with-docs` 在 `.agents/skills/`，根目录 `skills-lock.json` 跟踪，更新用 `npx skills update`
