@@ -49,7 +49,7 @@ export default function MessageMeta({usage, response, requestData}: Props) {
     const label = usage?.total_tokens != null ? `${usage.total_tokens.toLocaleString()} tokens` : '详情';
 
     return (
-        <div className="px-3 pb-1.5 pt-0.5">
+        <div>
             <button
                 type="button"
                 aria-expanded={open}

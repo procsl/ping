@@ -27,7 +27,7 @@ export default function ReasoningCard({text, running}: Props) {
         : `已思考 · ${text.length} 字`;
 
     return (
-        <div className="reasoning-card mb-2 rounded-xl border border-slate-200/80 bg-slate-50">
+        <div className="reasoning-card overflow-hidden rounded-xl border border-slate-200/80 bg-slate-50/80 shadow-sm">
             <button
                 type="button"
                 className="flex min-h-8 w-full items-center gap-1.5 px-3 py-2 text-left text-xs text-slate-500 transition hover:text-slate-700 active:bg-slate-100"

@@ -19,7 +19,7 @@ export default function ToolCallCard({tool}: Props) {
             : <span className="text-red-600">✗</span>;
 
     return (
-        <div className="my-1 rounded-md border border-slate-200 bg-slate-50 text-sm">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/80 text-sm shadow-sm">
             <button
                 type="button"
                 className="flex min-h-8 w-full items-center gap-2 px-3 py-2 text-left transition active:bg-slate-100"

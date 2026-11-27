@@ -163,38 +163,25 @@ function UserAudio({audio}: { audio: { data: string } }) {
 
 function AssistantMessage() {
     const message = useMessage();
-    const statusType = message.status?.type;
-    const running = statusType === 'running';
-    const incomplete = statusType === 'incomplete';
     // 观测面板数据从 transport 内存仓按 key 取（message.id 即 AiMsg.key，2026-11-27）
     const snap = useSyncExternalStore(aiTransport.subscribe, aiTransport.getSnapshot);
     const meta = snap.messages.find(m => m.key === message.id);
     return (
         <MessagePrimitive.Root className="flex justify-start px-3 py-1.5">
-            <div className="max-w-[94%] md:max-w-[82%]">
-                <div className="rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-2.5 text-sm leading-relaxed text-slate-800 shadow-sm">
-                    <MessagePrimitive.Content
-                        components={{
-                            Text: AssistantText,
-                            Image: UserImage,
-                            Unstable_Audio: UserAudio,
-                            Reasoning: AssistantReasoning,
-                            tools: {Fallback: ToolFallback},
-                        }}
-                    />
-                    {incomplete && (
-                        <span className="mt-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-400">
-                            已中断
-                        </span>
-                    )}
-                </div>
+            {/* 平级面板容器（Q53 移动优先重构）：不再套外层大白卡，
+                思维链/正文/工具/消耗各自独立折叠、互不影响，单层间距不嵌套 */}
+            <div className="w-full space-y-1.5 md:max-w-[85%]">
+                <MessagePrimitive.Content
+                    components={{
+                        Text: AssistantText,
+                        Image: UserImage,
+                        Unstable_Audio: UserAudio,
+                        Reasoning: AssistantReasoning,
+                        tools: {Fallback: ToolFallback},
+                    }}
+                />
                 {/* 气泡下：消耗徽标 + 请求/响应详情面板（2026-11-27 观测面板） */}
                 <MessageMeta usage={meta?.usage} response={meta?.response} requestData={meta?.requestData}/>
-                {running && (
-                    <div className="mt-1 px-1 text-xs text-slate-400">
-                        <span className="inline-block animate-pulse">●</span> 生成中…
-                    </div>
-                )}
             </div>
         </MessagePrimitive.Root>
     );
@@ -205,13 +192,41 @@ function AssistantReasoning({text, status}: { text: string; status?: { type: str
     return <ReasoningCard text={text} running={status?.type === 'running'}/>;
 }
 
-/** 文本 part：running 尾部打字机光标（Q52） */
+/**
+ * 正文独立折叠面板（Q53 移动优先重构）：默认展开、可收起；
+ * 生成中/已中断状态在头部，与思维链/工具/消耗面板互不影响。
+ */
 function AssistantText({text, status}: { text: string; status?: { type: string } }) {
+    const [open, setOpen] = useState(true);
     const running = status?.type === 'running';
+    const incomplete = status?.type === 'incomplete';
     return (
-        <span className={`whitespace-pre-wrap break-words ${running ? 'caret' : ''}`}>
-            {text}
-        </span>
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <button
+                type="button"
+                aria-expanded={open}
+                className="flex min-h-8 w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 px-3 py-1.5 text-left text-xs transition active:bg-slate-50"
+                onClick={() => setOpen(v => !v)}
+            >
+                <span className="text-slate-400">💬</span>
+                <span className="text-slate-500">回复</span>
+                <span className="text-slate-400">{text.length} 字</span>
+                {running && (
+                    <span className="text-indigo-500">
+                        <span className="inline-block animate-pulse">●</span> 生成中
+                    </span>
+                )}
+                {incomplete && (
+                    <span className="rounded bg-slate-100 px-1 py-0.5 text-slate-400">已中断</span>
+                )}
+                <span className="ml-auto text-slate-400">{open ? '收起' : '展开'}</span>
+            </button>
+            {open && (
+                <div className={`whitespace-pre-wrap break-words px-3 pb-2.5 text-sm leading-relaxed text-slate-800 ${running ? 'caret' : ''}`}>
+                    {text}
+                </div>
+            )}
+        </div>
     );
 }
 
@@ -321,6 +336,9 @@ export default function App() {
     const [settingsOpen, setSettingsOpen] = useState(false);
     const [connStatus, setConnStatus] = useState<ChannelStatus>('closed');
     const scrollLock = useRef(false);
+    /** 贴底跟随开关：用户上滑松开、回底恢复（Q53 重构：输出中可自由上滑看历史） */
+    const stickRef = useRef(true);
+    const lastTopRef = useRef(0);
     const viewportRef = useRef<HTMLDivElement | null>(null);
 
     const snap = useSyncExternalStore(aiTransport.subscribe, aiTransport.getSnapshot);
@@ -354,12 +372,16 @@ export default function App() {
 
     const selectSession = useCallback((id: number) => {
         setSessionId(id);
+        stickRef.current = true;               // 切会话恢复贴底跟随
+        lastTopRef.current = 0;
         void aiTransport.loadHistory(id);
     }, []);
 
     /** 新建 = 进草稿态（Q51.1，列表无空会话） */
     const newDraft = useCallback(() => {
         setSessionId(null);
+        stickRef.current = true;
+        lastTopRef.current = 0;
         aiTransport.reset();
         setDrawerOpen(false);
     }, []);
@@ -397,10 +419,20 @@ export default function App() {
         [sessions, sessionId],
     );
 
-    // 滚动到顶拉更早（Q58③ loadEarlier 模式）；新消息时贴底
+    // 滚动到顶拉更早（Q58③ loadEarlier 模式）+ 贴底跟随（Q53 移动优先重构）：
+    // 用户上滑即松开自动贴底（否则输出中每帧拽回、滑不到上面的消息），
+    // 滚回底部（<40px）才恢复跟随；JS 贴底滚动 scrollTop 只增不减，不会误判。
     const onViewportScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-        if (scrollLock.current) return;
         const el = e.currentTarget;
+        if (el.scrollTop < lastTopRef.current - 2) {
+            stickRef.current = false;            // 用户上滑：停止贴底
+        }
+        if (el.scrollHeight - el.scrollTop - el.clientHeight < 40) {
+            stickRef.current = true;             // 回到贴底：恢复跟随
+        }
+        lastTopRef.current = el.scrollTop;
+
+        if (scrollLock.current) return;
         if (el.scrollTop <= 4) {
             scrollLock.current = true;
             void aiTransport.loadEarlier().finally(() => {
@@ -409,14 +441,13 @@ export default function App() {
         }
     }, []);
 
-    // 生成中跟随滚动贴底（打字机体验）
+    // 生成中且未被用户松开时贴底（打字机体验）
     const msgCount = snap.messages.length;
     const lastLen = snap.messages.at(-1)?.text.length ?? 0;
     useEffect(() => {
         const el = viewportRef.current;
-        if (!el || !snap.running) return;
-        const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 240;
-        if (nearBottom) el.scrollTop = el.scrollHeight;
+        if (!el || !snap.running || !stickRef.current) return;
+        el.scrollTop = el.scrollHeight;
     }, [msgCount, lastLen, snap.running]);
 
     // 空态建议 chips 直接发送
