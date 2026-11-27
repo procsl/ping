@@ -1,6 +1,7 @@
 package cn.procsl.ping.boot.ai.orchestrator;
 
 import cn.procsl.ping.boot.ai.channel.ChannelRegistry;
+import cn.procsl.ping.boot.ai.channel.WsFrames.AskFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.DoneFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.ErrorFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.MessageEnvelope;
@@ -19,6 +20,7 @@ import cn.procsl.ping.boot.ai.service.ConfigService;
 import cn.procsl.ping.boot.ai.service.MediaService;
 import cn.procsl.ping.boot.ai.service.PromptService;
 import cn.procsl.ping.boot.ai.service.SessionService;
+import cn.procsl.ping.boot.ai.tools.AskUserTool;
 import cn.procsl.ping.boot.ai.tools.ToolProvider;
 import cn.procsl.ping.boot.jpa.domain.id.SegmentIdentifierGenerator;
 import com.openai.models.completions.CompletionUsage;
@@ -89,6 +91,9 @@ public class ChatOrchestrator {
     static final String STOP_STOPPED = "stopped";
     static final String STOP_ERROR = "error";
 
+    /** ask_user 等待回答上限（分钟，闹钟兜底） */
+    static final long ASK_TIMEOUT_MINUTES = 5;
+
     final PingAiProperties properties;
     final PromptService promptService;
     final ConfigService configService;
@@ -102,264 +107,44 @@ public class ChatOrchestrator {
     final ObjectMapper objectMapper;
     final TransactionTemplate transactionTemplate;
 
-    final ConcurrentMap<Long, SessionExec> execs = new ConcurrentHashMap<>();
-
-    final ExecutorService workers = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "ai-chat-worker");
-        t.setDaemon(true);
-        return t;
-    });
-
-    /**
-     * 每会话执行状态：单执行流 + 排队（Q20），全内存（Q42）
-     */
-    static final class SessionExec {
-
-        final Deque<ChatTask> pending = new ArrayDeque<>();
-        boolean running;
-        final ReentrantLock lock = new ReentrantLock();
-
-        /**
-         * 当前流式订阅（stop 取消用）
-         */
-        volatile Disposable stream;
-        volatile java.util.concurrent.CountDownLatch roundLatch;
-
-        /**
-         * 当前生成中消息（frame_id 归属，Q46）
-         */
-        volatile Long currentOrderId;
-        final AtomicInteger frameSeq = new AtomicInteger(0);
-        volatile boolean stopping;
-    }
-
-    /**
-     * 一条排队中的用户请求（session 内按到达顺序执行）
-     */
-    record ChatTask(Long sessionId, Long userOrderId) {
-    }
-
     // ==================== 入口 ====================
-
-    /**
-     * 提交用户消息（chat 帧）：先落用户消息并回执，空闲即执行、繁忙则排队（Q20）
-     */
-    public void chat(Long sessionId, String content, ArrayNode media, WebSocketSession connection) {
-        sessionService.requireAlive(sessionId);
-        registry.bind(sessionId, connection);
-
-        JsonNode userContent = buildUserContent(content, media);
-        AiMessage userRow = saveUserMessage(sessionId, userContent);
-        transactionTemplate.executeWithoutResult(s ->
-            sessionService.backfillTitleIfAbsent(sessionId, content));
-        registry.push(sessionId, messageFrame(userRow, "complete"));
-
-        SessionExec exec = execs.computeIfAbsent(sessionId, k -> new SessionExec());
-        boolean startNow;
-        int position;
-        exec.lock.lock();
-        try {
-            if (exec.running) {
-                exec.pending.add(new ChatTask(sessionId, userRow.getOrderId()));
-                position = exec.pending.size();
-                startNow = false;
-            } else {
-                exec.running = true;
-                exec.stopping = false;
-                startNow = true;
-                position = 0;
-            }
-        } finally {
-            exec.lock.unlock();
-        }
-
-        if (startNow) {
-            workers.submit(() -> runLoop(exec, new ChatTask(sessionId, userRow.getOrderId())));
-        } else {
-            registry.push(sessionId, QueuedFrame.of(sessionId, position));
-        }
-    }
-
-    /**
-     * 停止生成（stop 帧，Q26）：取消当前执行流，已生成部分入库标 incomplete；
-     * 无执行流但有排队时移出队列（实现约定 12）
-     */
-    public void stop(Long sessionId) {
-        SessionExec exec = execs.get(sessionId);
-        if (exec == null) {
-            registry.push(sessionId, DoneFrame.of(sessionId, STOP_STOPPED));
-            return;
-        }
-        exec.lock.lock();
-        try {
-            if (exec.running) {
-                exec.stopping = true;
-                Disposable stream = exec.stream;
-                if (stream != null) {
-                    stream.dispose();
-                }
-                java.util.concurrent.CountDownLatch latch = exec.roundLatch;
-                if (latch != null) {
-                    latch.countDown();
-                }
-                return;
-            }
-            if (!exec.pending.isEmpty()) {
-                exec.pending.pollLast();
-            }
-        } finally {
-            exec.lock.unlock();
-        }
-        registry.push(sessionId, DoneFrame.of(sessionId, STOP_STOPPED));
-    }
-
-    /**
-     * 重连恢复（resume 帧，Q45）：先绑定新连接（保证后续帧可达），
-     * 副本在且 orderId 匹配 → 全量重放；否则回 resumed-by-api 由前端走接口
-     */
-    public void resume(Long sessionId, Long orderId, WebSocketSession connection) {
-        registry.bind(sessionId, connection);
-        if (!registry.replay(sessionId, orderId)) {
-            registry.push(sessionId, ResumedByApiFrame.of(sessionId, orderId));
-        }
-    }
+    // （chat/stop/answer/resume 入口在 ChatRuntime——状态机驱动；此处只保留数据访问与帧构造辅助）
 
     // ==================== 执行循环 ====================
-
-    void runLoop(SessionExec exec, ChatTask first) {
-        ChatTask task = first;
-        try {
-            while (task != null) {
-                executeOne(exec, task);
-                exec.lock.lock();
-                try {
-                    task = exec.pending.pollFirst();
-                    if (task == null) {
-                        exec.running = false;
-                        exec.stopping = false;
-                    }
-                } finally {
-                    exec.lock.unlock();
-                }
-            }
-        } catch (Throwable t) {
-            log.error("会话执行流异常 session={}", task == null ? null : task.sessionId(), t);
-            exec.lock.lock();
-            try {
-                exec.running = false;
-                exec.stopping = false;
-                exec.pending.clear();
-            } finally {
-                exec.lock.unlock();
-            }
-        }
-    }
+    // （循环已由状态机取代：ChatStateMachine.on(event) 纯转变 + ChatRuntime 执行动作）
 
     /**
-     * 执行一次用户请求：全量上下文（Q37）+ 工具循环（Q11）直到终态
+     * 订阅一轮模型流（状态机版，2026-11-27）：<b>订阅即返回</b>，完成/错误经
+     * onDone 回调派发 ModelResult——无 latch.await、不阻塞投递线程。
+     * token 推送（50ms 聚合，约定 7）+ 增量入库（Q43）+ 分片聚合（Q46）沿用 onChunk/flushTokens。
      */
-    void executeOne(SessionExec exec, ChatTask task) {
-        Long sessionId = task.sessionId();
-        exec.stopping = false;
-        try {
-            List<Message> history = loadHistory(sessionId, task.userOrderId());
-            ChatOptions options = buildOptions();
-            int round = 0;
-
-            while (true) {
-                if (exec.stopping) {
-                    registry.push(sessionId, DoneFrame.of(sessionId, STOP_STOPPED));
-                    return;
-                }
-                if (round >= properties.getMaxRounds()) {
-                    registry.push(sessionId, DoneFrame.of(sessionId, STOP_MAX_ROUNDS));
-                    return;
-                }
-                round++;
-
-                AiMessage row = insertRunningRow(sessionId, buildRequestJson(history, options));
-                exec.currentOrderId = row.getOrderId();
-                exec.frameSeq.set(0);
-                registry.startReplica(sessionId, row.getOrderId());
-                registry.push(sessionId, messageFrame(row, "running"));
-
-                StreamResult result = streamRound(exec, sessionId, row, history, options);
-
-                if (result.stopped()) {
-                    finalizeRow(sessionId, row, result.text(), result.reasoning(), "incomplete",
-                        result.usage(), result.response());
-                    registry.push(sessionId, DoneFrame.of(sessionId, STOP_STOPPED));
-                    return;
-                }
-                if (result.error() != null) {
-                    throw result.error();
-                }
-
-                if (result.toolCalls().isEmpty()) {
-                    finalizeRow(sessionId, row, result.text(), result.reasoning(), "complete",
-                        result.usage(), result.response());
-                    registry.push(sessionId, DoneFrame.of(sessionId, STOP_COMPLETE));
-                    return;
-                }
-
-                // 中间消息落定（tool_calls），继续工具循环
-                finalizeRowWithTools(sessionId, row, result.text(), result.reasoning(), result.toolCalls(),
-                    result.usage(), result.response());
-                history.add(buildAssistantMessage(result.text(), result.toolCalls()));
-                history.addAll(runTools(exec, sessionId, row, result.toolCalls()));
-            }
-        } catch (Throwable e) {
-            handleRoundError(exec, sessionId, e);
-        } finally {
-            registry.endReplica(sessionId);
-            exec.stream = null;
-            exec.roundLatch = null;
-            exec.currentOrderId = null;
-        }
-    }
-
-    /**
-     * 单轮流式：token 推送（50ms 聚合，约定 7）+ 增量入库（Q43）+ 工具调用分片聚合（Q46 防御式合并）
-     */
-    StreamResult streamRound(SessionExec exec, Long sessionId, AiMessage row,
-                             List<Message> history, ChatOptions options) {
-        Prompt prompt = new Prompt(history, options);
+    void subscribeRound(ChatState state, java.util.function.Consumer<StreamResult> onDone) {
+        Prompt prompt = new Prompt(state.getHistory(), state.getOptions());
         Aggregator agg = new Aggregator();
-        AtomicReference<Throwable> error = new AtomicReference<>();
-        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-        exec.roundLatch = latch;
+        java.util.concurrent.atomic.AtomicBoolean delivered =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.function.Consumer<StreamResult> once = r -> {
+            if (delivered.compareAndSet(false, true)) {
+                onDone.accept(r);
+            }
+        };
 
-        Flux<ChatResponse> flux = chatModel.stream(prompt);
-        Disposable stream = flux.subscribe(
-            chunk -> onChunk(exec, sessionId, row, agg, chunk),
+        Disposable stream = chatModel.stream(prompt).subscribe(
+            chunk -> onChunk(state, state.getSessionId(), state.getRow(), agg, chunk),
             err -> {
-                error.set(err);
-                latch.countDown();
+                flushTokens(state, state.getSessionId(), state.getRow(), agg, true);
+                once.accept(new StreamResult(agg.text.toString(), agg.reasoning.toString(),
+                    List.of(), false, err, agg.usage, buildResponseJson(agg)));
             },
-            latch::countDown);
-        exec.stream = stream;
-
-        try {
-            latch.await();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-
-        flushTokens(exec, sessionId, row, agg, true);
-        boolean stopped = exec.stopping && error.get() == null;
-        JsonNode response = buildResponseJson(agg);
-        if (error.get() != null) {
-            return new StreamResult(agg.text.toString(), agg.reasoning.toString(), List.of(), false,
-                error.get(), agg.usage, response);
-        }
-        return new StreamResult(agg.text.toString(), agg.reasoning.toString(),
-            new ArrayList<>(agg.tools.values()), stopped, null, agg.usage, response);
+            () -> {
+                flushTokens(state, state.getSessionId(), state.getRow(), agg, true);
+                once.accept(new StreamResult(agg.text.toString(), agg.reasoning.toString(),
+                    new ArrayList<>(agg.tools.values()), false, null, agg.usage, buildResponseJson(agg)));
+            });
+        state.setStream(stream);
     }
 
-    void onChunk(SessionExec exec, Long sessionId, AiMessage row, Aggregator agg, ChatResponse chunk) {
-        if (exec.stopping) {
-            return;
-        }
+    void onChunk(ChatState state, Long sessionId, AiMessage row, Aggregator agg, ChatResponse chunk) {
         if (chunk == null) {
             return;
         }
@@ -393,7 +178,7 @@ public class ChatOrchestrator {
         }
         long now = System.currentTimeMillis();
         if (now - agg.lastFlushAt >= properties.getTokenFlushIntervalMs()) {
-            flushTokens(exec, sessionId, row, agg, false);
+            flushTokens(state, sessionId, row, agg, false);
         }
     }
 
@@ -433,18 +218,18 @@ public class ChatOrchestrator {
      * 推送积攒的思维链与 token 并按节奏增量入库（version 乐观锁，Q43）。
      * reasoning 与 token 共用 frameSeq——消息内单调递增（Q46），前端统一去重水位。
      */
-    void flushTokens(SessionExec exec, Long sessionId, AiMessage row, Aggregator agg, boolean force) {
+    void flushTokens(ChatState state, Long sessionId, AiMessage row, Aggregator agg, boolean force) {
         int fromReasoning = agg.sentReasoningChars;
         String pendingReasoning = agg.reasoning.substring(fromReasoning);
         if (!pendingReasoning.isEmpty()) {
-            int frameId = exec.frameSeq.getAndIncrement();
+            int frameId = state.getFrameSeq().getAndIncrement();
             registry.push(sessionId, ReasoningFrame.of(sessionId, row.getOrderId(), frameId, pendingReasoning));
             agg.sentReasoningChars = agg.reasoning.length();
         }
         int from = agg.sentChars;
         String pending = agg.text.substring(from);
         if (!pending.isEmpty()) {
-            int frameId = exec.frameSeq.getAndIncrement();
+            int frameId = state.getFrameSeq().getAndIncrement();
             registry.push(sessionId, TokenFrame.of(sessionId, row.getOrderId(), frameId, pending));
             agg.sentChars = agg.text.length();
         }
@@ -460,51 +245,48 @@ public class ChatOrchestrator {
     }
 
     /**
-     * 工具执行（Q10/Q12：逐个推送 tool_start/tool_end，异常喂回模型不中断）
+     * 执行单个工具（Q10/Q12：异常喂回模型不中断）。
+     * tool_start/tool_end/落库帧由 ChatRuntime 推送；ask_user 不走这里
+     * （状态机在 continueTools 拦截挂起）。
      */
-    List<Message> runTools(SessionExec exec, Long sessionId, AiMessage assistantRow, List<AccToolCall> toolCalls) {
+    String executeTool(AccToolCall call) {
         List<ToolCallback> callbacks = List.of(ToolCallbacks.from(toolProvider.tools().toArray()));
-        List<Message> results = new ArrayList<>();
-        for (AccToolCall call : toolCalls) {
-            int frameId = exec.frameSeq.getAndIncrement();
-            registry.push(sessionId, ToolStartFrame.of(sessionId, assistantRow.getOrderId(), frameId,
-                call.name(), call.id(), call.arguments()));
-            String resultText;
-            boolean success = true;
-            try {
-                ToolCallback callback = callbacks.stream()
-                    .filter(c -> c.getToolDefinition().name().equals(call.name()))
-                    .findFirst()
-                    .orElseThrow(() -> new IllegalStateException("工具未注册: " + call.name()));
-                resultText = callback.call(call.arguments());
-            } catch (Exception e) {
-                // Q12：异常信息喂回模型自行处理，不中断对话
-                success = false;
-                resultText = "工具执行失败: " + e.getMessage();
-            }
-            registry.push(sessionId, ToolEndFrame.of(sessionId, assistantRow.getOrderId(), frameId,
-                call.name(), call.id(), resultText, success));
-            AiMessage toolRow = saveToolMessage(sessionId, call.id(), resultText);
-            registry.push(sessionId, messageFrame(toolRow, "complete"));
-            results.add(ToolResponseMessage.builder()
-                .responses(List.of(new ToolResponseMessage.ToolResponse(call.id(), call.name(), resultText)))
-                .build());
-        }
-        return results;
+        ToolCallback callback = callbacks.stream()
+            .filter(c -> c.getToolDefinition().name().equals(call.name()))
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("工具未注册: " + call.name()));
+        return callback.call(call.arguments());
     }
 
     // ==================== 错误与终止 ====================
 
-    void handleRoundError(SessionExec exec, Long sessionId, Throwable e) {
+    /**
+     * 停止时把 running 行标 incomplete（Q26：已生成部分入库、不覆盖增量内容）
+     */
+    void markRowIncomplete(Long sessionId, AiMessage row) {
+        try {
+            transactionTemplate.executeWithoutResult(tx -> {
+                AiMessage managed = messageRepository.findById(row.getId()).orElse(null);
+                if (managed != null && "running".equals(extractStatus(managed.getContent()))) {
+                    managed.setContent(withStatus(managed.getContent(), "incomplete"));
+                    messageRepository.save(managed);
+                }
+            });
+        } catch (Exception e) {
+            log.debug("标 incomplete 失败（忽略）: {}", e.getMessage());
+        }
+    }
+
+    void handleRoundError(ChatState state, Long sessionId, Throwable e) {
         log.warn("对话执行出错 session={}", sessionId, e);
         boolean overflow = isContextOverflow(e);
         String code = overflow ? "CONTEXT_OVERFLOW" : "MODEL_ERROR";
         String message = overflow ? "上下文已超出模型上限，请新建会话" : safeMessage(e);
 
-        Long currentRow = exec.currentOrderId;
+        AiMessage currentRow = state == null ? null : state.getRow();
         if (currentRow != null) {
             transactionTemplate.executeWithoutResult(s -> {
-                AiMessage row = messageRepository.findById(currentRow).orElse(null);
+                AiMessage row = messageRepository.findById(currentRow.getId()).orElse(null);
                 if (row != null && "running".equals(extractStatus(row.getContent()))) {
                     row.setContent(withStatus(row.getContent(), "incomplete"));
                     messageRepository.save(row);
@@ -1023,7 +805,7 @@ public class ChatOrchestrator {
 
     @PreDestroy
     void shutdown() {
-        workers.shutdownNow();
+        // 状态机无工作线程池；ask 闹钟由 ChatRuntime 持有并关闭
     }
 
     // ==================== 聚合器 ====================

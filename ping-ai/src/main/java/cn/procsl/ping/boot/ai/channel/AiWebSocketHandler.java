@@ -1,6 +1,7 @@
 package cn.procsl.ping.boot.ai.channel;
 
 import cn.procsl.ping.boot.ai.config.PingAiProperties;
+import cn.procsl.ping.boot.ai.orchestrator.ChatRuntime;
 import cn.procsl.ping.boot.ai.orchestrator.ChatOrchestrator;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -22,7 +23,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * WS 端点 /ai/channel 的消息分发（Q30：chat / stop / ping / resume 4 种入站帧）。
+ * WS 端点 /ai/channel 的消息分发（Q30：chat / stop / ping / resume + answer 5 种入站帧）。
  * 服务端心跳判死：90s 收不到任何消息关闭连接（实现约定 2）。
  */
 @Slf4j
@@ -30,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class AiWebSocketHandler extends TextWebSocketHandler {
 
-    final ChatOrchestrator orchestrator;
+    final ChatRuntime runtime;
     final ChannelRegistry registry;
     final ObjectMapper objectMapper;
     final PingAiProperties properties;
@@ -89,13 +90,23 @@ public class AiWebSocketHandler extends TextWebSocketHandler {
                     String content = frame.path("content").asText("");
                     ArrayNode media = frame.path("media").isArray()
                         ? (ArrayNode) frame.get("media") : null;
-                    orchestrator.chat(sessionId, content, media, session);
+                    runtime.chat(sessionId, content, media, session);
                 }
-                case "stop" -> orchestrator.stop(frame.path("session_id").asLong(0));
-                case "resume" -> orchestrator.resume(
+                case "stop" -> runtime.stop(frame.path("session_id").asLong(0));
+                case "resume" -> runtime.resume(
                     frame.path("session_id").asLong(0),
                     frame.path("order_id").asLong(0),
                     session);
+                case "answer" -> {
+                    // 用户回答 ask_user 提问（状态机 Answer 事件）
+                    Long sessionId = frame.path("session_id").asLong(0);
+                    String toolCallId = frame.path("tool_call_id").asText("");
+                    String text = frame.path("text").asText("");
+                    if (!runtime.answer(sessionId, toolCallId, text)) {
+                        registry.reply(session, WsFrames.ErrorFrame.of(
+                            sessionId, "没有等待中的提问", "NO_PENDING_ASK"));
+                    }
+                }
                 default -> log.warn("未知 WS 消息类型: {}", type);
             }
         } catch (Exception e) {

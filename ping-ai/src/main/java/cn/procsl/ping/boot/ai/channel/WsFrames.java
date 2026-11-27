@@ -137,4 +137,16 @@ public final class WsFrames {
             return new ResumedByApiFrame("resumed-by-api", sessionId, orderId);
         }
     }
+
+    /**
+     * ask — 工具向用户提问（第 11 种出站帧，2026-11-27）。
+     * 前端渲染提问卡片，用户作答经入站 answer 帧回传（ask_user 工具阻塞等待）。
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record AskFrame(String type, Long sessionId, Long orderId, String toolCallId, String question) {
+
+        public static AskFrame of(Long sessionId, Long orderId, String toolCallId, String question) {
+            return new AskFrame("ask", sessionId, orderId, toolCallId, question);
+        }
+    }
 }

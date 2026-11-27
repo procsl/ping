@@ -30,6 +30,7 @@ import ToolCallCard from '../components/ToolCallCard';
 import ReasoningCard from '../components/ReasoningCard';
 import SettingsDialog from '../components/SettingsDialog';
 import MessageMeta from '../components/MessageMeta';
+import AskCard from '../components/AskCard';
 
 // ---------------------------------------------------------------------------
 // content（OpenAI 格式）→ assistant-ui ThreadMessage 转换
@@ -563,6 +564,14 @@ export default function App() {
                                             onNewSession={err.code === 'CONTEXT_OVERFLOW' ? newDraft : undefined}
                                         />
                                     ))}
+
+                                    {/* 模型提问卡片（ask 帧，状态机 WAITING_ANSWER） */}
+                                    {snap.pendingAsk && (
+                                        <AskCard
+                                            ask={snap.pendingAsk}
+                                            onAnswer={text => aiTransport.answer(text)}
+                                        />
+                                    )}
                                 </div>
                             </ThreadPrimitive.Viewport>
 

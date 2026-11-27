@@ -72,6 +72,15 @@ export type AiError = {
     message: string;
 };
 
+/** 模型向用户提问（ask 帧，2026-11-27 状态机）：等待用户作答 */
+export type PendingAsk = {
+    orderId?: number;
+    toolCallId: string;
+    question: string;
+    /** 已回答文本（undefined = 等待中） */
+    answered?: string;
+};
+
 export type TransportSnapshot = {
     sessionId: number | null;
     messages: AiMsg[];
@@ -80,6 +89,8 @@ export type TransportSnapshot = {
     /** 排队序号（Q20，null = 未排队） */
     queuePosition: number | null;
     errors: AiError[];
+    /** 等待用户回答的提问（null = 无） */
+    pendingAsk: PendingAsk | null;
     /** 已加载历史的最早游标（null = 未加载或还有更早） */
     earliestOrderId: number | null;
     hasMoreEarlier: boolean;
@@ -194,6 +205,7 @@ class AiTransport {
     private messages: AiMsg[] = [];
     private queuePosition: number | null = null;
     private errors: AiError[] = [];
+    private pendingAsk: PendingAsk | null = null;
     private runningFlag = false;
     private earliestOrderId: number | null = null;
     private hasMoreEarlier = false;
@@ -242,6 +254,7 @@ class AiTransport {
         this.messages = [];
         this.queuePosition = null;
         this.errors = [];
+        this.pendingAsk = null;
         this.runningFlag = false;
         this.earliestOrderId = null;
         this.hasMoreEarlier = false;
@@ -388,6 +401,11 @@ class AiTransport {
         }
         const sessionId = this.sessionId;
 
+        // 有待答提问时直接发新消息 = 放弃提问（先答"跳过"保持状态机一致）
+        if (this.pendingAsk && this.pendingAsk.answered == null) {
+            this.answer('用户跳过了该问题，直接发起了新消息');
+        }
+
         // 媒体必须是完整 token 才可发送（Q53）
         if (mediaUploader.hasPending() || mediaUploader.hasError()) {
             throw new Error('媒体尚未上传完成，请等待或重试');
@@ -443,6 +461,7 @@ class AiTransport {
         this.sessionId = null;
         this.messages = [];
         this.errors = [];
+        this.pendingAsk = null;
         this.queuePosition = null;
         this.runningFlag = false;
         this.earliestOrderId = null;
@@ -487,6 +506,9 @@ class AiTransport {
                 break;
             case 'message':
                 this.onTerminalMessage(frame);
+                break;
+            case 'ask':
+                this.onAsk(frame);
                 break;
             case 'done':
                 this.onDone();
@@ -618,6 +640,37 @@ class AiTransport {
         if (written) this.publish();
     }
 
+    /** ask 帧：模型提问，渲染提问卡片等待用户作答（状态机 WAITING_ANSWER） */
+    private onAsk(frame: ServerFrame): void {
+        if (frame.order_id == null || !frame.tool_call_id || !frame.question) return;
+        this.pendingAsk = {
+            orderId: frame.order_id,
+            toolCallId: frame.tool_call_id,
+            question: frame.question,
+        };
+        this.publish();
+    }
+
+    /**
+     * 回答提问（AskCard 提交）：发 answer 帧，本地标记已答
+     * （模型经状态机 Answer 事件继续生成）
+     */
+    answer(text: string): void {
+        if (!this.pendingAsk || this.sessionId == null) return;
+        const sent = wsChannel.send({
+            type: 'answer',
+            session_id: this.sessionId,
+            tool_call_id: this.pendingAsk.toolCallId,
+            text,
+        });
+        if (!sent) {
+            this.pushError('SEND_FAILED', '连接已断开，请稍后重试');
+            return;
+        }
+        this.pendingAsk = {...this.pendingAsk, answered: text.trim() || '（跳过）'};
+        this.publish();
+    }
+
     /** 终态 message：整条替换（设计规范 1：终态以 message 事件为准） */
     private onTerminalMessage(frame: ServerFrame): void {
         const raw = frame.message;
@@ -715,6 +768,7 @@ class AiTransport {
             running: this.runningFlag || this.queuePosition != null,
             queuePosition: this.queuePosition,
             errors: this.errors,
+            pendingAsk: this.pendingAsk,
             earliestOrderId: this.earliestOrderId,
             hasMoreEarlier: this.hasMoreEarlier,
         };

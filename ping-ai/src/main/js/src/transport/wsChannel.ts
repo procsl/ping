@@ -20,6 +20,8 @@ export type ServerFrame = {
         /** 本轮原始请求 JSON（观测面板，2026-11-27，仅 ASSISTANT 终态带） */
         request_data?: string;
     };
+    // ask（ask_user 提问，2026-11-27）
+    question?: string;
     // token
     text?: string;
     // tool_start / tool_end
@@ -37,9 +39,10 @@ export type ServerFrame = {
     // resumed-by-api 用 message 里的 order_id
 };
 
-/** 前端 → 后端帧（4 种） */
+/** 前端 → 后端帧（5 种） */
 export type ClientFrame =
     | { type: 'chat'; session_id: number; content: string; media?: MediaRef[] }
+    | { type: 'answer'; session_id: number; tool_call_id: string; text: string }
     | { type: 'stop'; session_id: number }
     | { type: 'ping' }
     | { type: 'resume'; session_id: number; order_id: number };
