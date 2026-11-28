@@ -6,6 +6,7 @@ import cn.procsl.ping.boot.ai.channel.WsFrames.DoneFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.ErrorFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.QueuedFrame;
 import cn.procsl.ping.boot.ai.config.PingAiProperties;
+import cn.procsl.ping.boot.ai.tools.AskUserTool;
 import cn.procsl.ping.boot.ai.domain.AiMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -145,6 +146,7 @@ public class ChatRuntime {
                 c.result().toolCalls(), c.result().usage(), c.result().response());
             case ChatAction.Enqueue e ->
                 registry.push(sessionId, QueuedFrame.of(sessionId, e.position()));
+            case ChatAction.PersistAskAnswer p -> persistAskAnswer(sessionId, s, p);
             case ChatAction.RunTool r -> runTool(sessionId, s, r.call());
             case ChatAction.PushAsk p -> pushAsk(sessionId, s, p);
             case ChatAction.CancelAskTimer ignored -> cancelAskTimer(sessionId);
@@ -187,6 +189,19 @@ public class ChatRuntime {
         }
         s.reset();
         drainPending(sessionId, s);
+    }
+
+    /**
+     * ask_user 回答落库（TOOL 消息）+ tool_end 帧——历史可回看问答。
+     * tool_call_id 用模型的 call id（与 assistant tool_calls 对齐，前端才能归并）。
+     */
+    private void persistAskAnswer(Long sessionId, ChatState s, ChatAction.PersistAskAnswer p) {
+        AiMessage row = s.getRow();
+        int frameId = s.getFrameSeq().getAndIncrement();
+        registry.push(sessionId, cn.procsl.ping.boot.ai.channel.WsFrames.ToolEndFrame.of(
+            sessionId, row.getOrderId(), frameId, AskUserTool.NAME, p.toolCallId(), p.answer(), true));
+        AiMessage toolRow = helpers.saveToolMessage(sessionId, p.toolCallId(), p.answer());
+        registry.push(sessionId, helpers.messageFrame(toolRow, "complete"));
     }
 
     /** 执行普通工具（同步、事件线程内完成）→ 派发 ToolFinished 推进状态机 */

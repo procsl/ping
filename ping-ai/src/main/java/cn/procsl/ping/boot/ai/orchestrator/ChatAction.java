@@ -49,6 +49,10 @@ public sealed interface ChatAction {
     record End(String stopReason) implements ChatAction {
     }
 
+    /** ask_user 的回答落库（TOOL 消息）+ tool_end 帧，使历史可回看问答 */
+    record PersistAskAnswer(String toolCallId, String question, String answer) implements ChatAction {
+    }
+
     /** 停止：取消在飞订阅 + 推 done(stopped) + 复位 + 续排队 */
     record Abort() implements ChatAction {
     }

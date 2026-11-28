@@ -96,17 +96,21 @@ public class ChatStateMachine {
             return List.of();                       // 无等待中提问 / 帧 id 不匹配
         }
         String answer = (e.text() == null || e.text().isBlank()) ? "用户跳过了该问题" : e.text();
-        appendToolResult(s, s.getAskFrameId(), AskUserTool.NAME, answer);
-        return combine(new ChatAction.CancelAskTimer(), continueTools(s));
+        appendToolResult(s, s.getAskCallId(), AskUserTool.NAME, answer);
+        return combine(new ChatAction.CancelAskTimer(),
+            combine(new ChatAction.PersistAskAnswer(s.getAskCallId(), s.getQuestion(), answer),
+                continueTools(s)));
     }
 
     private List<ChatAction> onAskTimeout(ChatState s, ChatEvent.AskTimeout e) {
         if (s.getPhase() != ChatPhase.WAITING_ANSWER || !e.askFrameId().equals(s.getAskFrameId())) {
             return List.of();
         }
-        appendToolResult(s, s.getAskFrameId(), AskUserTool.NAME,
-            "用户 5 分钟内未回答（超时），请自行合理决策继续。");
-        return continueTools(s);
+        String answer = "用户 5 分钟内未回答（超时），请自行合理决策继续。";
+        appendToolResult(s, s.getAskCallId(), AskUserTool.NAME, answer);
+        return combine(new ChatAction.CancelAskTimer(),
+            combine(new ChatAction.PersistAskAnswer(s.getAskCallId(), s.getQuestion(), answer),
+                continueTools(s)));
     }
 
     /**
@@ -119,6 +123,7 @@ public class ChatStateMachine {
             if (AskUserTool.NAME.equals(next.name())) {
                 String askFrameId = "ask-" + s.getSessionId() + "-" + System.nanoTime();
                 s.setAskFrameId(askFrameId);
+                s.setAskCallId(next.id());          // 模型 tool_call id（落库/归并要用它）
                 s.setQuestion(parseQuestion(next.arguments()));
                 s.setPhase(ChatPhase.WAITING_ANSWER);
                 return List.of(new ChatAction.PushAsk(askFrameId, s.getQuestion()));

@@ -50,7 +50,10 @@ public class ChatState {
         new java.util.concurrent.atomic.AtomicInteger(0);
 
     // ── WAITING_ANSWER 现场 ──
+    /** ask 帧 id（WS 关联、闹钟校验） */
     private String askFrameId;
+    /** ask 对应的模型 tool_call id（TOOL 消息/归并用，ask-xxx 对不上） */
+    private String askCallId;
     private String question;
 
     // ── Q20 排队（纯数据）──
@@ -79,6 +82,7 @@ public class ChatState {
         toolIndex = 0;
         stream = null;
         askFrameId = null;
+        askCallId = null;
         question = null;
     }
 
@@ -194,6 +198,14 @@ public class ChatState {
 
     public void setAskFrameId(String askFrameId) {
         this.askFrameId = askFrameId;
+    }
+
+    public String getAskCallId() {
+        return askCallId;
+    }
+
+    public void setAskCallId(String askCallId) {
+        this.askCallId = askCallId;
     }
 
     public String getQuestion() {
