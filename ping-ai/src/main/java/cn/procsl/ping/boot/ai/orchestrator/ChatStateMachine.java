@@ -73,6 +73,7 @@ public class ChatStateMachine {
 
         // 有 tool_calls → 中间消息落定，进入工具相位
         s.setText(r.text() == null ? "" : r.text());
+        s.setReasoning(r.reasoning() == null ? "" : r.reasoning());
         s.setToolCalls(r.toolCalls());
         s.setToolResults(new ArrayList<>());
         s.setToolIndex(0);
@@ -156,18 +157,20 @@ public class ChatStateMachine {
     }
 
     private org.springframework.ai.chat.messages.Message buildAssistant(ChatState s) {
-        List<ChatOrchestrator.AccToolCall> calls = s.getToolCalls();
-        if (calls == null || calls.isEmpty()) {
-            return new org.springframework.ai.chat.messages.AssistantMessage(s.getText());
+        org.springframework.ai.chat.messages.AssistantMessage.Builder<?> builder =
+            org.springframework.ai.chat.messages.AssistantMessage.builder().content(s.getText());
+        if (s.getReasoning() != null && !s.getReasoning().isEmpty()) {
+            builder.reasoning(org.springframework.ai.chat.messages.part.ReasoningPart.of(s.getReasoning()));
         }
-        List<org.springframework.ai.chat.messages.AssistantMessage.ToolCall> tc = calls.stream()
-            .map(c -> new org.springframework.ai.chat.messages.AssistantMessage.ToolCall(
-                c.id(), "function", c.name(), c.arguments()))
-            .toList();
-        return org.springframework.ai.chat.messages.AssistantMessage.builder()
-            .content(s.getText())
-            .toolCalls(tc)
-            .build();
+        List<ChatOrchestrator.AccToolCall> calls = s.getToolCalls();
+        if (calls != null && !calls.isEmpty()) {
+            List<org.springframework.ai.chat.messages.AssistantMessage.ToolCall> tc = calls.stream()
+                .map(c -> new org.springframework.ai.chat.messages.AssistantMessage.ToolCall(
+                    c.id(), "function", c.name(), c.arguments()))
+                .toList();
+            builder.toolCalls(tc);
+        }
+        return builder.build();
     }
 
     private String parseQuestion(String arguments) {

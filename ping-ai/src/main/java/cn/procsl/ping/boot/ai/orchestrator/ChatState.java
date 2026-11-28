@@ -35,6 +35,8 @@ public class ChatState {
     /** 本轮 assistant 落库行（frame 归属） */
     private AiMessage row;
     private String text = "";
+    /** 本轮思维链（作为 ReasoningPart 入列 history，2026-11-28 重构） */
+    private String reasoning = "";
     private List<ChatOrchestrator.AccToolCall> toolCalls = List.of();
     /** 本轮已收工具结果（含 ask 的答案） */
     private List<Message> toolResults = new ArrayList<>();
@@ -144,6 +146,14 @@ public class ChatState {
 
     public void setText(String text) {
         this.text = text;
+    }
+
+    public String getReasoning() {
+        return reasoning;
+    }
+
+    public void setReasoning(String reasoning) {
+        this.reasoning = reasoning;
     }
 
     public List<ChatOrchestrator.AccToolCall> getToolCalls() {

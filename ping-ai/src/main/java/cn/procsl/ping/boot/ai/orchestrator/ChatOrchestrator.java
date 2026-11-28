@@ -159,14 +159,23 @@ public class ChatOrchestrator {
         if (output == null) {
             return;
         }
-        // 思维链：OpenAiChatModel 把 delta.reasoning_content 放 metadata（key=reasoningContent）
-        Object reasoning = output.getMetadata() == null ? null : output.getMetadata().get("reasoningContent");
-        if (reasoning instanceof String r && !r.isEmpty()) {
-            if (agg.reasoning.length() > 0 && r.startsWith(agg.reasoning.toString())) {
-                agg.reasoning.setLength(0);        // 累积覆盖风格
-                agg.reasoning.append(r);
+        // 思维链（Spring AI 2.1 原生 ReasoningPart；metadata 的 reasoningContent
+        // 已废弃、仅保留一版——取 part 优先，回退 metadata 兼容旧版）
+        String reasoning = output.getReasoning().stream()
+            .map(part -> part.text())
+            .filter(text -> text != null && !text.isEmpty())
+            .reduce(String::concat)
+            .orElse(null);
+        if (reasoning == null && output.getMetadata() != null) {
+            Object legacy = output.getMetadata().get("reasoningContent");
+            reasoning = legacy instanceof String s && !s.isEmpty() ? s : null;
+        }
+        if (reasoning != null) {
+            if (agg.reasoning.length() > 0 && reasoning.startsWith(agg.reasoning.toString())) {
+                agg.reasoning.setLength(0);        // 累积覆盖风格（metadata 回退）
+                agg.reasoning.append(reasoning);
             } else {
-                agg.reasoning.append(r);           // 分片追加风格
+                agg.reasoning.append(reasoning);   // 分片追加风格（ReasoningPart）
             }
         }
         String text = output.getText();
@@ -452,7 +461,9 @@ public class ChatOrchestrator {
                         case TYPE_ASSISTANT -> {
                             List<AccToolCall> calls = readToolCalls(content);
                             calls.forEach(c -> toolNames.put(c.id(), c.name()));
-                            messages.add(buildAssistantMessage(content.path("content").asText(""), calls));
+                            String reasoning = content.path("reasoning_content").asText("");
+                            messages.add(buildAssistantMessage(content.path("content").asText(""),
+                                calls, reasoning));
                         }
                         case TYPE_TOOL -> {
                             String id = content.path("tool_call_id").asText("");
@@ -518,17 +529,27 @@ public class ChatOrchestrator {
         };
     }
 
+    /**
+     * 构造 AssistantMessage（Spring AI 2.1）：文本 + 原生 {@link ReasoningPart}
+     * + 工具调用。历史回放时 reasoning 作为有序 part 保留（不再丢思维链）。
+     */
     Message buildAssistantMessage(String text, List<AccToolCall> toolCalls) {
-        if (toolCalls == null || toolCalls.isEmpty()) {
-            return new AssistantMessage(text == null ? "" : text);
+        return buildAssistantMessage(text, toolCalls, null);
+    }
+
+    Message buildAssistantMessage(String text, List<AccToolCall> toolCalls, String reasoning) {
+        AssistantMessage.Builder<?> builder = AssistantMessage.builder()
+            .content(text == null ? "" : text);
+        if (reasoning != null && !reasoning.isEmpty()) {
+            builder.reasoning(org.springframework.ai.chat.messages.part.ReasoningPart.of(reasoning));
         }
-        List<AssistantMessage.ToolCall> calls = toolCalls.stream()
-            .map(c -> new AssistantMessage.ToolCall(c.id(), "function", c.name(), c.arguments()))
-            .toList();
-        return AssistantMessage.builder()
-            .content(text == null ? "" : text)
-            .toolCalls(calls)
-            .build();
+        if (toolCalls != null && !toolCalls.isEmpty()) {
+            List<AssistantMessage.ToolCall> calls = toolCalls.stream()
+                .map(c -> new AssistantMessage.ToolCall(c.id(), "function", c.name(), c.arguments()))
+                .toList();
+            builder.toolCalls(calls);
+        }
+        return builder.build();
     }
 
     List<AccToolCall> readToolCalls(JsonNode content) {

@@ -6,6 +6,7 @@ import cn.procsl.ping.boot.web.cipher.filter.CipherFilter;
 import cn.procsl.ping.boot.web.cipher.id.CipherSecurityBuilder;
 import cn.procsl.ping.boot.web.component.CommonErrorAttributes;
 import cn.procsl.ping.boot.web.component.GlobalExceptionHandler;
+import io.swagger.v3.core.jackson.ModelResolver;
 import jakarta.annotation.Nonnull;
 import jakarta.servlet.Filter;
 import jakarta.servlet.ServletRequestListener;
@@ -29,6 +30,7 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.*;
 import org.springframework.format.FormatterRegistry;
+import org.springdoc.core.properties.SpringDocConfigProperties;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import tools.jackson.databind.ObjectMapper;
@@ -68,29 +70,26 @@ public class RestWebAutoConfiguration implements WebMvcConfigurer, BeanPostProce
         this.applicationContext = applicationContext;
     }
 
-    @Bean
-    @ConditionalOnProperty(name = "spring.jackson.property-naming-strategy", havingValue = "SNAKE_CASE", matchIfMissing = true)
-    @ConditionalOnClass(name = {"io.swagger.v3.core.jackson.ModelResolver",
-        "tools.jackson.databind.ObjectMapper",
-        "org.springdoc.core.properties.SpringDocConfigProperties"})
-//    @ConditionalOnBean(type = "org.springdoc.core.properties.SpringDocConfigProperties")
-    public Object modelResolver(ApplicationContext context) throws Exception {
-        log.info("加载解析: spring.jackson.property-naming-strategy Springdoc配置项 (Jackson 3)");
-        // 2. 动态加载 SpringDocConfigProperties 实例
-        Class<?> propertiesClass = Class.forName("org.springdoc.core.properties.SpringDocConfigProperties");
-        Object properties = context.getBean(propertiesClass);
-        boolean isOpenapi31 = (boolean) propertiesClass.getMethod("isOpenapi31").invoke(properties);
+    /**
+     * OpenAPI ModelResolver（可选依赖：swagger-core / springdoc）。
+     * 用嵌套配置类隔离——Spring Boot 通过 ASM 元数据读取条件，类缺失时
+     * 不会在解析外层自动配置类时触发 NoClassDefFoundError。
+     */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass({ModelResolver.class, SpringDocConfigProperties.class})
+    static class OpenApiModelResolverConfiguration {
 
-        // 3. 取 Boot 自动配置的 Jackson 3 ObjectMapper（properties 已配置 SNAKE_CASE，
-        //    swagger-core 3.0 的 ModelResolver 只接受 tools.jackson.databind.ObjectMapper）
-        Class<?> objectMapperClass = Class.forName("tools.jackson.databind.ObjectMapper");
-        Object mapper = context.getBean(objectMapperClass);
-
-        // 4. 组装并返回 ModelResolver
-        Class<?> resolverClass = Class.forName("io.swagger.v3.core.jackson.ModelResolver");
-        Object resolver = resolverClass.getConstructor(objectMapperClass).newInstance(mapper);
-
-        return resolverClass.getMethod("openapi31", boolean.class).invoke(resolver, isOpenapi31);
+        @Bean
+        @ConditionalOnProperty(name = "spring.jackson.property-naming-strategy", havingValue = "SNAKE_CASE", matchIfMissing = true)
+        public ModelResolver modelResolver(ApplicationContext context) {
+            log.info("加载解析: spring.jackson.property-naming-strategy Springdoc配置项 (Jackson 3)");
+            // Boot 自动配置的 Jackson 3 ObjectMapper（properties 已配 SNAKE_CASE）
+            ObjectMapper mapper = context.getBean(ObjectMapper.class);
+            // SpringDoc 配置（是否 OpenAPI 3.1）
+            boolean isOpenapi31 = context.getBean(SpringDocConfigProperties.class).isOpenapi31();
+            // swagger-core 3.0 的 ModelResolver 只接受 Jackson 3 mapper
+            return new ModelResolver(mapper).openapi31(isOpenapi31);
+        }
     }
 
     @Bean("cipherFilter")
