@@ -7,7 +7,6 @@ logs
 ### STS ###
 .apt_generated
 .classpath
-.factorypath
 .project
 .settings
 .springBeans
@@ -31,6 +30,12 @@ logs
 ### VS Code ###
 .vscode/
 /ping-admin-app/data/ping_app.mv.db
-/ping-distribute/src/main/resources/procsl
-/ping-distribute/src/main/resources/procsl/**
 /data/
+*/node_modules/
+*/node_modules/**
+**/node_modules/
+**/node_modules/**
+/ping-distribute/target2/
+
+### opencode ###
+.opencode/

@@ -4,124 +4,77 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <!--            <artifactId>spring-boot-dependencies</artifactId>-->
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.1</version>
+        <relativePath/>
+    </parent>
+
     <groupId>cn.procsl</groupId>
     <artifactId>ping</artifactId>
     <packaging>pom</packaging>
-    <version>0.0.5-SNAPSHOT</version>
+    <version>1.0.2-SNAPSHOT</version>
 
     <properties>
-        <java.version>11</java.version>
+        <java.version>25</java.version>
         <maven.compiler.target>${java.version}</maven.compiler.target>
         <maven.compiler.source>${java.version}</maven.compiler.source>
-        <maven.compiler.compilerVersion>${java.version}</maven.compiler.compilerVersion>
         <compiler.version>${java.version}</compiler.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <springboot.version>2.7.3</springboot.version>
-        <querydsl.version>5.0.0</querydsl.version>
-        <springdoc.version>1.6.9</springdoc.version>
-        <jpa-streamer-version>1.0.2</jpa-streamer-version>
-        <mapstruct.version>1.5.2.Final</mapstruct.version>
-        <native.version>0.12.0</native.version>
-        <server.port>10000</server.port>
+        <springboot.version>4.1.1</springboot.version>
+        <springai.version>2.0.2</springai.version>
+        <springdoc.version>3.1.1</springdoc.version>
+        <mapstruct.version>1.6.3</mapstruct.version>
+        <google.auto.version>1.1.1</google.auto.version>
+        <lombok.version>1.18.46</lombok.version>
+        <manifold.version>2026.1.6</manifold.version>
+        <web.server.port>10000</web.server.port>
+        <spring-dev>false</spring-dev>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <maven.compiler.encoding>UTF-8</maven.compiler.encoding>
+        <maven.resources.plugin.version>3.5.0</maven.resources.plugin.version>
+        <maven.surefire.plugin.version>3.5.5</maven.surefire.plugin.version>
+        <maven.compiler.plugin.version>3.15.0</maven.compiler.plugin.version>
+        <blaze-persistence.version>1.6.18</blaze-persistence.version>
     </properties>
 
     <modules>
-        <module>ping-product</module>
+        <module>ping-parent</module>
         <module>ping-common</module>
-        <module>ping-admin</module>
-        <module>ping-apt</module>
+        <module>ping-web</module>
+        <module>ping-jpa</module>
         <module>ping-distribute</module>
-        <module>ping-captcha</module>
-        <module>ping-connect</module>
-        <module>ping-im</module>
+        <!--        <module>ping-connect</module>-->
     </modules>
 
     <name>Ping 父模块</name>
-
-    <dependencies>
-
-        <dependency>
-            <groupId>org.projectlombok</groupId>
-            <artifactId>lombok</artifactId>
-            <optional>true</optional>
-            <scope>provided</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>javax.validation</groupId>
-            <artifactId>validation-api</artifactId>
-            <scope>provided</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>javax.inject</groupId>
-            <artifactId>javax.inject</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>javax.persistence</groupId>
-            <artifactId>javax.persistence-api</artifactId>
-            <scope>provided</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>javax.ws.rs</groupId>
-            <artifactId>javax.ws.rs-api</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>io.swagger.core.v3</groupId>
-            <artifactId>swagger-annotations</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>com.github.javafaker</groupId>
-            <artifactId>javafaker</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>com.github.jsonzou</groupId>
-            <artifactId>jmockdata</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>com.google.auto.service</groupId>
-            <artifactId>auto-service</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>com.querydsl</groupId>
-            <artifactId>querydsl-apt</artifactId>
-            <classifier>jpa</classifier>
-        </dependency>
-
-        <dependency>
-            <groupId>org.junit.platform</groupId>
-            <artifactId>junit-platform-launcher</artifactId>
-            <version>1.9.0</version>
-            <scope>test</scope>
-        </dependency>
-
-        <dependency>
-            <groupId>org.mapstruct</groupId>
-            <artifactId>mapstruct</artifactId>
-        </dependency>
-
-        <dependency>
-            <groupId>org.mapstruct</groupId>
-            <artifactId>mapstruct-processor</artifactId>
-        </dependency>
-
-    </dependencies>
 
     <dependencyManagement>
 
         <dependencies>
             <dependency>
-                <!-- 从 Spring Boot 导入依赖管理 -->
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-dependencies</artifactId>
-                <version>${springboot.version}</version>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${springai.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!--            <dependency>-->
+            <!--                &lt;!&ndash; 从 Spring Boot 导入依赖管理 &ndash;&gt;-->
+            <!--                <groupId>org.springframework.boot</groupId>-->
+            <!--                <artifactId>spring-boot-dependencies</artifactId>-->
+            <!--                <version>${springboot.version}</version>-->
+            <!--                <type>pom</type>-->
+            <!--                <scope>import</scope>-->
+            <!--            </dependency>-->
+
+            <dependency>
+                <groupId>com.blazebit</groupId>
+                <artifactId>blaze-persistence-bom</artifactId>
+                <version>${blaze-persistence.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -140,37 +93,23 @@
                 <optional>true</optional>
             </dependency>
 
+
             <dependency>
                 <groupId>org.springdoc</groupId>
-                <artifactId>springdoc-openapi-webmvc-core</artifactId>
+                <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
                 <version>${springdoc.version}</version>
             </dependency>
 
             <dependency>
                 <groupId>org.springdoc</groupId>
-                <artifactId>springdoc-openapi-ui</artifactId>
+                <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
                 <version>${springdoc.version}</version>
             </dependency>
 
             <dependency>
                 <groupId>org.springdoc</groupId>
-                <artifactId>springdoc-openapi-javadoc</artifactId>
+                <artifactId>springdoc-openapi-starter-common</artifactId>
                 <version>${springdoc.version}</version>
-            </dependency>
-
-            <dependency>
-                <groupId>org.springdoc</groupId>
-                <artifactId>springdoc-openapi-common</artifactId>
-                <version>${springdoc.version}</version>
-                <scope>provided</scope>
-            </dependency>
-
-            <dependency>
-                <groupId>cn.procsl</groupId>
-                <artifactId>ping-apt</artifactId>
-                <version>${project.version}</version>
-                <scope>provided</scope>
-                <optional>true</optional>
             </dependency>
 
             <dependency>
@@ -181,7 +120,19 @@
 
             <dependency>
                 <groupId>cn.procsl</groupId>
-                <artifactId>ping-admin</artifactId>
+                <artifactId>ping-jpa</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>cn.procsl</groupId>
+                <artifactId>ping-web</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>cn.procsl</groupId>
+                <artifactId>ping-system</artifactId>
                 <version>${project.version}</version>
             </dependency>
 
@@ -199,7 +150,7 @@
 
             <dependency>
                 <groupId>cn.procsl</groupId>
-                <artifactId>ping-im</artifactId>
+                <artifactId>ping-ui</artifactId>
                 <version>${project.version}</version>
             </dependency>
 
@@ -215,6 +166,12 @@
                 <version>1.0.2</version>
                 <scope>test</scope>
                 <optional>true</optional>
+                <exclusions>
+                    <exclusion>
+                        <groupId>org.yaml</groupId>
+                        <artifactId>snakeyaml</artifactId>
+                    </exclusion>
+                </exclusions>
             </dependency>
 
             <dependency>
@@ -226,93 +183,65 @@
             </dependency>
 
             <dependency>
-                <groupId>com.querydsl</groupId>
-                <artifactId>querydsl-apt</artifactId>
-                <version>${querydsl.version}</version>
-                <classifier>jpa</classifier>
-                <scope>provided</scope>
-                <optional>true</optional>
-            </dependency>
-
-            <dependency>
-                <groupId>com.querydsl</groupId>
-                <artifactId>querydsl-jpa</artifactId>
-                <version>${querydsl.version}</version>
-            </dependency>
-
-            <dependency>
-                <groupId>javax.inject</groupId>
-                <artifactId>javax.inject</artifactId>
-                <version>1</version>
-                <scope>provided</scope>
-            </dependency>
-
-            <dependency>
-                <groupId>javax.ws.rs</groupId>
-                <artifactId>javax.ws.rs-api</artifactId>
-                <version>2.1.1</version>
-                <type>jar</type>
-                <scope>provided</scope>
-            </dependency>
-
-            <dependency>
-                <groupId>io.swagger.core.v3</groupId>
-                <artifactId>swagger-annotations</artifactId>
-                <version>2.2.2</version>
-                <scope>provided</scope>
-            </dependency>
-
-            <dependency>
-                <groupId>org.casbin</groupId>
-                <artifactId>jcasbin</artifactId>
-                <version>1.22.1</version>
-            </dependency>
-
-            <dependency>
-                <groupId>com.github.wenhao</groupId>
-                <artifactId>jpa-spec</artifactId>
-                <version>3.2.5</version>
-                <scope>test</scope>
-            </dependency>
-
-            <dependency>
-                <groupId>com.squareup</groupId>
-                <artifactId>javapoet</artifactId>
-                <version>1.13.0</version>
-                <optional>true</optional>
-            </dependency>
-
-            <dependency>
-                <groupId>org.javassist</groupId>
-                <artifactId>javassist</artifactId>
-                <version>3.29.1-GA</version>
-            </dependency>
-
-            <dependency>
                 <groupId>com.google.auto.service</groupId>
                 <artifactId>auto-service</artifactId>
-                <version>1.0.1</version>
-                <scope>compile</scope>
+                <version>${google.auto.version}</version>
                 <optional>true</optional>
             </dependency>
 
             <dependency>
                 <groupId>io.socket</groupId>
                 <artifactId>socket.io-server</artifactId>
-                <version>4.0.1</version>
+                <version>4.0.2.ping</version>
+            </dependency>
+
+            <dependency>
+                <groupId>io.seruco.encoding</groupId>
+                <artifactId>base62</artifactId>
+                <version>0.1.3</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.immutables</groupId>
+                <artifactId>value</artifactId>
+                <version>2.9.2</version>
+                <scope>provided</scope>
+            </dependency>
+
+            <dependency>
+                <groupId>com.github.houbb</groupId>
+                <artifactId>junitperf</artifactId>
+                <version>2.0.7</version>
+                <scope>test</scope>
             </dependency>
 
         </dependencies>
 
     </dependencyManagement>
 
+    <dependencies>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+            <version>${lombok.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>systems.manifold</groupId>
+            <artifactId>manifold-rt</artifactId>
+            <version>${manifold.version}</version>
+        </dependency>
+
+    </dependencies>
+
 
     <build>
-        <finalName>${project.artifactId}-${project.version}</finalName>
+
 
         <testResources>
             <testResource>
-                <directory>${project.basedir}/src/test/resources</directory>
+                <directory>src/test/resources</directory>
                 <filtering>true</filtering>
                 <includes>
                     <include>**</include>
@@ -327,7 +256,7 @@
 
         <resources>
             <resource>
-                <directory>${project.basedir}/src/main/resources</directory>
+                <directory>src/main/resources</directory>
                 <filtering>true</filtering>
                 <includes>
                     <include>**</include>
@@ -336,27 +265,185 @@
                     <exclude>*.jks</exclude>
                     <exclude>*.pfx</exclude>
                     <exclude>*.txt</exclude>
+                    <!-- 抽象组件描述与类型定义不参与 @...@ 过滤：内容含 @ResourceReference: 引用语法 -->
+                    <exclude>ui/**</exclude>
+                    <exclude>META-INF/ping/ui/**</exclude>
                 </excludes>
 
             </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <includes>
+                    <include>ui/**</include>
+                    <include>META-INF/ping/ui/**</include>
+                </includes>
+            </resource>
         </resources>
+
 
         <pluginManagement>
 
-
             <plugins>
+
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-enforcer-plugin</artifactId>
+                    <version>3.4.1</version>
+                    <executions>
+                        <execution>
+                            <id>enforce-versions</id>
+                            <goals>
+                                <goal>enforce</goal>
+                            </goals>
+                            <configuration>
+                                <rules>
+                                    <requireJavaVersion>
+                                        <version>${java.version}</version>
+                                        <message>警告: 项目必须使用 JDK ${java.version} 或更高版本进行编译！</message>
+                                    </requireJavaVersion>
+                                    <requireMavenVersion>
+                                        <version>3.9.0</version>
+                                    </requireMavenVersion>
+                                </rules>
+                            </configuration>
+                        </execution>
+                    </executions>
+                </plugin>
+
+
+                <plugin>
+                    <groupId>org.codehaus.gmavenplus</groupId>
+                    <artifactId>gmavenplus-plugin</artifactId>
+                    <version>3.0.0</version>
+                    <executions>
+                        <execution>
+                            <phase>initialize</phase>
+                            <goals>
+                                <goal>execute</goal>
+                            </goals>
+                            <configuration>
+                                <scripts>
+                                    <!-- 关键点：使用 scriptFile 替代原来的内部 script -->
+                                    <scriptFile>${maven.multiModuleProjectDirectory}/build-profile-filter.groovy
+                                    </scriptFile>
+                                </scripts>
+                            </configuration>
+                        </execution>
+                    </executions>
+                    <dependencies>
+                        <dependency>
+                            <groupId>org.apache.groovy</groupId>
+                            <artifactId>groovy-all</artifactId>
+                            <version>5.0.6</version>
+                            <type>pom</type>
+                            <scope>runtime</scope>
+                        </dependency>
+                    </dependencies>
+                </plugin>
+
+
+                <plugin>
+                    <groupId>io.github.git-commit-id</groupId>
+                    <artifactId>git-commit-id-maven-plugin</artifactId>
+                    <version>10.0.0</version>
+                    <executions>
+                        <execution>
+                            <id>get-the-git-infos</id>
+                            <!-- 默认绑定阶段initialize -->
+                            <phase>initialize</phase>
+                            <goals>
+                                <!-- 目标：revision -->
+                                <goal>revision</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                    <configuration>
+                        <!-- 检查的仓库根目录，${project.basedir}：项目根目录，即包含pom.xml文件的目录 -->
+                        <dotGitDirectory>${project.basedir}/.git</dotGitDirectory>
+                        <!-- false：扫描路径时不打印更多信息，默认值false，可以不配置 -->
+                        <verbose>false</verbose>
+                        <!-- 定义插件中所有时间格式，默认值：yyyy-MM-dd’T’HH:mm:ssZ -->
+                        <dateFormat>yyyy-MM-dd HH:mm:ss</dateFormat>
+                        <!-- git属性文件中各属性前缀，默认值git，可以不配置 -->
+                        <prefix>git</prefix>
+                        <!-- 生成git属性文件，默认false：不生成 -->
+                        <generateGitPropertiesFile>true</generateGitPropertiesFile>
+                        <!-- 生成git属性文件路径及文件名，默认${project.build.outputDirectory}/git.properties -->
+                        <generateGitPropertiesFilename>
+                            ${project.build.outputDirectory}/${project.artifactId}.git.properties
+                        </generateGitPropertiesFilename>
+                        <!-- 生成git属性文件格式，默认值properties -->
+                        <format>json</format>
+                        <!-- 配置git-describe命令 -->
+                        <gitDescribe>
+                            <skip>false</skip>
+                            <always>false</always>
+                            <dirty>-dirty</dirty>
+                        </gitDescribe>
+                    </configuration>
+                </plugin>
+
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-compiler-plugin</artifactId>
-                    <version>3.10.1</version>
+                    <!--                    <version>${maven.compiler.plugin.version}</version>-->
                     <configuration>
-                        <generatedSourcesDirectory>
-                            ${project.build.directory}/generated-sources/java
-                        </generatedSourcesDirectory>
-                        <compilerVersion>${compiler.version}</compilerVersion>
-                        <verbose>true</verbose>
+                        <release>${java.version}</release>
+
+                        <annotationProcessorPaths>
+                            <path>
+                                <groupId>org.projectlombok</groupId>
+                                <artifactId>lombok</artifactId>
+                                <version>${lombok.version}</version>
+                            </path>
+
+                            <path>
+                                <groupId>systems.manifold</groupId>
+                                <artifactId>manifold</artifactId>
+                                <version>${manifold.version}</version>
+                            </path>
+
+                            <path>
+                                <groupId>org.mapstruct</groupId>
+                                <artifactId>mapstruct-processor</artifactId>
+                                <version>${mapstruct.version}</version>
+                            </path>
+
+                            <path>
+                                <groupId>cn.procsl</groupId>
+                                <artifactId>ping-apt</artifactId>
+                                <version>${project.version}</version>
+                            </path>
+
+                            <path>
+                                <groupId>com.google.auto.service</groupId>
+                                <artifactId>auto-service</artifactId>
+                                <version>${google.auto.version}</version>
+                            </path>
+
+                            <path>
+                                <groupId>org.hibernate.orm</groupId>
+                                <artifactId>hibernate-processor</artifactId>
+                                <version>7.4.5.Final</version>
+                            </path>
+
+                            <path>
+                                <groupId>org.springframework.boot</groupId>
+                                <artifactId>spring-boot-configuration-processor</artifactId>
+                                <version>${springboot.version}</version>
+                            </path>
+
+                            <path>
+                                <groupId>org.springframework</groupId>
+                                <artifactId>spring-context-indexer</artifactId>
+                            </path>
+
+                        </annotationProcessorPaths>
+
+                        <!--                        <verbose>true</verbose>-->
                         <showWarnings>true</showWarnings>
-                        <fork>true</fork>
+                        <!--                    <fork>true</fork>-->
                         <!--保留参数名称-->
                         <maxmem>2048m</maxmem>
                         <compilerArgs>
@@ -364,36 +451,32 @@
                             <arg>-Xlint:unchecked</arg>
                             <arg>-Xlint:deprecation</arg>
                             <arg>-parameters</arg>
+                            <arg>-proc:full</arg>
+                            <!--                        <arg>-Xplugin:Manifold</arg>-->
                         </compilerArgs>
                     </configuration>
                 </plugin>
 
                 <plugin>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-maven-plugin</artifactId>
-                    <version>${springboot.version}</version>
-                    <executions>
-                        <execution>
-                            <id>repackage</id>
-                            <goals>
-                                <goal>repackage</goal>
-                            </goals>
-                        </execution>
-                    </executions>
-                </plugin>
-
-                <!-- 必须显式的声明测试插件，否则无法执行测试 -->
-                <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
-                    <version>3.0.0-M7</version>
+                    <version>${maven.surefire.plugin.version}</version>
                 </plugin>
+
+                <!--                <plugin>-->
+                <!--                    <groupId>org.graalvm.buildtools</groupId>-->
+                <!--                    <artifactId>native-maven-plugin</artifactId>-->
+                <!--                </plugin>-->
+
 
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-resources-plugin</artifactId>
-                    <version>3.2.0</version>
+                    <version>${maven.resources.plugin.version}</version>
                     <configuration>
+                        <delimiters>
+                            <delimiter>@</delimiter>
+                        </delimiters>
                         <encoding>utf-8</encoding>
                         <!-- 解决Spring boot引起的profile失效问题 -->
                         <useDefaultDelimiters>true</useDefaultDelimiters>
@@ -408,49 +491,17 @@
                     </configuration>
                 </plugin>
 
-                <plugin>
-                    <groupId>org.owasp</groupId>
-                    <artifactId>dependency-check-maven</artifactId>
-                    <version>6.5.2</version>
-                    <configuration>
-                        <skipProvidedScope>true</skipProvidedScope>
-                    </configuration>
-
-                    <executions>
-                        <execution>
-                            <goals>
-                                <goal>check</goal>
-                            </goals>
-                        </execution>
-                    </executions>
-                </plugin>
-
-                <plugin>
-                    <groupId>org.hibernate.orm.tooling</groupId>
-                    <artifactId>hibernate-enhance-maven-plugin</artifactId>
-                    <version>6.1.0.Final</version>
-                    <executions>
-                        <execution>
-                            <configuration>
-                                <failOnError>true</failOnError>
-                                <enableLazyInitialization>true</enableLazyInitialization>
-                                <enableDirtyTracking>true</enableDirtyTracking>
-                                <enableAssociationManagement>true</enableAssociationManagement>
-                                <enableExtendedEnhancement>false</enableExtendedEnhancement>
-                            </configuration>
-                            <goals>
-                                <goal>enhance</goal>
-                            </goals>
-                        </execution>
-                    </executions>
-                </plugin>
-
             </plugins>
 
         </pluginManagement>
 
-
         <plugins>
+
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+            </plugin>
 
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -458,459 +509,35 @@
             </plugin>
 
             <plugin>
-                <groupId>org.hibernate.orm.tooling</groupId>
-                <artifactId>hibernate-enhance-maven-plugin</artifactId>
-            </plugin>
-
-            <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
             </plugin>
 
+            <plugin>
+                <groupId>io.github.git-commit-id</groupId>
+                <artifactId>git-commit-id-maven-plugin</artifactId>
+            </plugin>
 
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-resources-plugin</artifactId>
             </plugin>
 
+            <plugin>
+                <groupId>org.codehaus.gmavenplus</groupId>
+                <artifactId>gmavenplus-plugin</artifactId>
+            </plugin>
+
         </plugins>
 
+        <finalName>${project.artifactId}-${project.version}</finalName>
     </build>
-
-    <profiles>
-
-        <profile>
-            <id>springboot</id>
-            <activation>
-                <activeByDefault>true</activeByDefault>
-            </activation>
-            <dependencies>
-
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-starter-validation</artifactId>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-starter-data-jpa</artifactId>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-autoconfigure</artifactId>
-                    <scope>compile</scope>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-starter-web</artifactId>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-starter-test</artifactId>
-                    <scope>test</scope>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springframework</groupId>
-                    <artifactId>spring-context-indexer</artifactId>
-                    <optional>true</optional>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springframework.hateoas</groupId>
-                    <artifactId>spring-hateoas</artifactId>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springframework.security</groupId>
-                    <artifactId>spring-security-test</artifactId>
-                    <scope>test</scope>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-configuration-processor</artifactId>
-                    <optional>true</optional>
-                    <scope>provided</scope>
-                </dependency>
-
-            </dependencies>
-        </profile>
-
-        <profile>
-            <id>undertow</id>
-            <dependencies>
-
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-starter-undertow</artifactId>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-starter-web</artifactId>
-                    <exclusions>
-                        <exclusion>
-                            <groupId>org.springframework.boot</groupId>
-                            <artifactId>spring-boot-starter-tomcat</artifactId>
-                        </exclusion>
-
-                        <exclusion>
-                            <groupId>org.apache.tomcat.embed</groupId>
-                            <artifactId>tomcat-embed-websocket</artifactId>
-                        </exclusion>
-                    </exclusions>
-                </dependency>
-
-            </dependencies>
-        </profile>
-
-
-        <profile>
-            <id>h2</id>
-            <properties>
-                <database.type>h2</database.type>
-            </properties>
-
-            <dependencies>
-                <dependency>
-                    <groupId>com.h2database</groupId>
-                    <artifactId>h2</artifactId>
-                </dependency>
-            </dependencies>
-
-        </profile>
-
-        <profile>
-            <id>mysql8</id>
-            <properties>
-                <database.type>mysql8</database.type>
-            </properties>
-            <dependencies>
-                <dependency>
-                    <groupId>mysql</groupId>
-                    <artifactId>mysql-connector-java</artifactId>
-                </dependency>
-            </dependencies>
-        </profile>
-
-        <profile>
-            <id>postgresql</id>
-            <properties>
-                <database.type>postgresql</database.type>
-            </properties>
-            <dependencies>
-                <dependency>
-                    <groupId>org.postgresql</groupId>
-                    <artifactId>postgresql</artifactId>
-                </dependency>
-            </dependencies>
-        </profile>
-
-        <profile>
-            <id>dependency-check</id>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.owasp</groupId>
-                        <artifactId>dependency-check-maven</artifactId>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-
-        <profile>
-
-            <id>native</id>
-
-            <dependencies>
-                <dependency>
-                    <groupId>org.springframework.experimental</groupId>
-                    <artifactId>spring-native</artifactId>
-                </dependency>
-                <dependency>
-                    <groupId>org.springframework.experimental</groupId>
-                    <artifactId>spring-aot</artifactId>
-                </dependency>
-
-                <!--                <dependency>-->
-                <!--                    <groupId>org.graalvm.buildtools</groupId>-->
-                <!--                    <artifactId>junit-platform-native</artifactId>-->
-                <!--                    <version>${junit.platform.native.version}</version>-->
-                <!--                    <scope>test</scope>-->
-                <!--                </dependency>-->
-
-            </dependencies>
-
-
-            <dependencyManagement>
-                <dependencies>
-                    <dependency>
-                        <groupId>org.springframework.experimental</groupId>
-                        <artifactId>spring-native</artifactId>
-                        <version>${native.version}</version>
-                    </dependency>
-
-                    <dependency>
-                        <groupId>org.springframework.experimental</groupId>
-                        <artifactId>spring-aot</artifactId>
-                        <version>${native.version}</version>
-                        <scope>provided</scope>
-                    </dependency>
-
-                    <dependency>
-                        <groupId>org.jboss.logging</groupId>
-                        <artifactId>jboss-logging-annotations</artifactId>
-                        <version>2.2.1.Final</version>
-                    </dependency>
-
-                </dependencies>
-
-            </dependencyManagement>
-
-            <repositories>
-                <repository>
-                    <id>spring-release</id>
-                    <name>Spring release</name>
-                    <url>https://repo.spring.io/release</url>
-                </repository>
-
-            </repositories>
-
-            <pluginRepositories>
-                <pluginRepository>
-                    <id>spring-release</id>
-                    <name>Spring release</name>
-                    <url>https://repo.spring.io/release</url>
-                </pluginRepository>
-
-                <pluginRepository>
-                    <id>graalvm-native-build-tools-snapshots</id>
-                    <name>GraalVM native-build-tools Snapshots</name>
-                    <url>https://raw.githubusercontent.com/graalvm/native-build-tools/snapshots</url>
-                    <releases>
-                        <enabled>false</enabled>
-                    </releases>
-                    <snapshots>
-                        <enabled>true</enabled>
-                    </snapshots>
-                </pluginRepository>
-
-            </pluginRepositories>
-
-            <build>
-
-                <pluginManagement>
-                    <plugins>
-                        <plugin>
-                            <groupId>org.springframework.experimental</groupId>
-                            <artifactId>spring-aot-maven-plugin</artifactId>
-                            <version>${native.version}</version>
-                            <executions>
-                                <execution>
-                                    <id>generate</id>
-                                    <goals>
-                                        <goal>generate</goal>
-                                    </goals>
-                                </execution>
-                                <execution>
-                                    <id>test-generate</id>
-                                    <goals>
-                                        <goal>test-generate</goal>
-                                    </goals>
-                                </execution>
-                            </executions>
-                        </plugin>
-
-                        <plugin>
-                            <groupId>org.apache.maven.plugins</groupId>
-                            <artifactId>maven-dependency-plugin</artifactId>
-                            <version>3.3.0</version>
-                            <executions>
-                                <execution>
-                                    <id>unpack-dependencies</id>
-                                    <phase>package</phase>
-                                    <goals>
-                                        <goal>unpack-dependencies</goal>
-                                    </goals>
-                                    <configuration>
-                                        <excludeScope>system</excludeScope>
-                                        <excludes>META-INF/*.SF</excludes>
-                                        <excludes>META-INF/*.DSA</excludes>
-                                        <excludes>META-INF/*.RSA</excludes>
-                                        <excludeGroupIds>junit,org.mockito,org.hamcrest</excludeGroupIds>
-                                        <outputDirectory>${project.build.directory}/classes</outputDirectory>
-                                    </configuration>
-                                </execution>
-                            </executions>
-                        </plugin>
-
-                        <plugin>
-                            <groupId>org.apache.maven.plugins</groupId>
-                            <artifactId>maven-shade-plugin</artifactId>
-                            <version>3.2.4</version>
-
-                            <executions>
-                                <execution>
-                                    <phase>package</phase>
-                                    <goals>
-                                        <goal>shade</goal>
-                                    </goals>
-                                    <configuration>
-                                        <shadedArtifactAttached>true</shadedArtifactAttached>
-                                        <minimizeJar>true</minimizeJar>
-                                        <filters>
-                                            <filter>
-                                                <artifact>*:*</artifact>
-                                                <excludes>
-                                                    <exclude>META-INF/*.SF</exclude>
-                                                    <exclude>META-INF/*.DSA</exclude>
-                                                    <exclude>META-INF/*.RSA</exclude>
-                                                </excludes>
-                                            </filter>
-                                        </filters>
-                                    </configuration>
-                                </execution>
-                            </executions>
-                        </plugin>
-
-                        <plugin>
-                            <groupId>org.graalvm.buildtools</groupId>
-                            <artifactId>native-maven-plugin</artifactId>
-                            <version>0.9.11</version>
-                            <extensions>true</extensions>
-
-                            <configuration>
-                                <skip>false</skip>
-                                <useArgFile>false</useArgFile>
-                                <buildArgs>
-                                    <buildArg>--no-fallback</buildArg>
-                                    <buildArg>-H:+ReportExceptionStackTraces</buildArg>
-                                    <buildArg>--verbose</buildArg>
-                                    <buildArg>
-                                        --initialize-at-run-time=org.hibernate.validator.internal.util.Contracts
-                                    </buildArg>
-                                    <buildArg>
-                                        -H:+PrintAnalysisCallTree
-                                    </buildArg>
-                                    <buildArg>
-                                        -H:Log=registerResource:3
-                                    </buildArg>
-                                    <buildArg>--report-unsupported-elements-at-runtime</buildArg>
-                                    <buildArg>--link-at-build-time</buildArg>
-                                    <buildArg>
-                                        -H:ReportAnalysisForbiddenType=org.hibernate.validator.internal.util.Contracts
-                                    </buildArg>
-                                </buildArgs>
-
-                                <classpath>
-                                    <param>
-                                        ${project.build.directory}/${project.artifactId}-${project.version}-shaded.jar
-                                    </param>
-                                </classpath>
-
-                            </configuration>
-
-                            <executions>
-                                <execution>
-                                    <id>build-native</id>
-                                    <goals>
-                                        <goal>build</goal>
-                                    </goals>
-                                    <phase>package</phase>
-                                </execution>
-                                <execution>
-                                    <id>test-native</id>
-                                    <goals>
-                                        <goal>test</goal>
-                                    </goals>
-                                    <phase>test</phase>
-                                </execution>
-                            </executions>
-
-                        </plugin>
-                    </plugins>
-                </pluginManagement>
-            </build>
-
-        </profile>
-
-        <profile>
-            <id>openapi</id>
-            <dependencies>
-                <dependency>
-                    <groupId>org.springdoc</groupId>
-                    <artifactId>springdoc-openapi-webmvc-core</artifactId>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springdoc</groupId>
-                    <artifactId>springdoc-openapi-ui</artifactId>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springdoc</groupId>
-                    <artifactId>springdoc-openapi-javadoc</artifactId>
-                </dependency>
-
-                <dependency>
-                    <groupId>org.springdoc</groupId>
-                    <artifactId>springdoc-openapi-common</artifactId>
-                </dependency>
-
-                <dependency>
-                    <groupId>com.querydsl</groupId>
-                    <artifactId>querydsl-apt</artifactId>
-                    <classifier>jpa</classifier>
-                    <optional>true</optional>
-                    <exclusions>
-                        <exclusion>
-                            <groupId>io.github.classgraph</groupId>
-                            <artifactId>classgraph</artifactId>
-                        </exclusion>
-                    </exclusions>
-                </dependency>
-            </dependencies>
-
-            <build>
-                <pluginManagement>
-                    <plugins>
-                        <plugin>
-                            <groupId>org.springdoc</groupId>
-                            <artifactId>springdoc-openapi-maven-plugin</artifactId>
-                            <version>1.3</version>
-                            <executions>
-                                <execution>
-                                    <id>integration-test</id>
-                                    <goals>
-                                        <goal>generate</goal>
-                                    </goals>
-                                </execution>
-                            </executions>
-
-                            <configuration>
-                                <apiDocsUrl>http://localhost:${server.port}/v3/api-docs</apiDocsUrl>
-                                <outputFileName>openapi.json</outputFileName>
-                                <outputDir>${project.build.directory}/spring-doc</outputDir>
-                                <skip>false</skip>
-                            </configuration>
-                        </plugin>
-                    </plugins>
-                </pluginManagement>
-            </build>
-
-        </profile>
-
-    </profiles>
 
     <url>https://www.procsl.cn</url>
 
     <distributionManagement>
         <site>
-            <id>ping-admin</id>
+            <id>ping</id>
             <url>https://github.com/procsl/ping</url>
         </site>
     </distributionManagement>

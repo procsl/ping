@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xmlns="http://maven.apache.org/POM/4.0.0"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <parent>
+        <artifactId>ping-parent</artifactId>
+        <groupId>cn.procsl</groupId>
+        <version>1.0.2-SNAPSHOT</version>
+        <relativePath>../ping-parent</relativePath>
+    </parent>
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <artifactId>ping-system</artifactId>
+    <packaging>jar</packaging>
+    <name>Ping 系统模块</name>
+
+    <dependencies>
+
+        <dependency>
+            <groupId>cn.procsl</groupId>
+            <artifactId>ping-captcha</artifactId>
+        </dependency>
+
+        <!-- 基础层：抽象组件机制（@ResourceReference、组件描述接口）归口 ping-ui -->
+        <dependency>
+            <groupId>cn.procsl</groupId>
+            <artifactId>ping-ui</artifactId>
+        </dependency>
+
+        <!-- query POJO 参数平铺描述（@ParameterObject）：openapi 导出时展开为独立 query 参数 -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-common</artifactId>
+        </dependency>
+
+    </dependencies>
+
+</project>

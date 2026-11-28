@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+/* ===== 主题（Q56：亮色为主、主色靛蓝、正文14px、动效克制） ===== */
+:root {
+    color-scheme: light;
+    --ai-primary: #4f46e5;
+}
+
+* {
+    -webkit-tap-highlight-color: transparent;
+}
+
+html, body, #root {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+        "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    background: #f1f5f9;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior-y: none;   /* 移动端防橡皮筋（Q53 移动优先） */
+}
+
+/* 消息区最大宽度 48rem 居中（Q56），移动端全宽 */
+.message-column {
+    max-width: 48rem;
+    margin: 0 auto;
+    width: 100%;
+    flex: 1;
+}
+
+/* 打字机光标（running 状态，Q52） */
+.caret::after {
+    content: "▍";
+    animation: blink 1s steps(1) infinite;
+    color: #6366f1;
+}
+
+@keyframes blink {
+    50% { opacity: 0; }
+}
+
+/* 思维链卡片正文滚动限制（过长时折叠区可滚） */
+.reasoning-body {
+    max-height: 14rem;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* 观测面板展开动画（克制：淡入下移，2026-11-27） */
+.meta-panel {
+    animation: meta-in 0.15s ease-out;
+}
+
+@keyframes meta-in {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* 动效尊重减弱动效偏好（Q56） */
+@media (prefers-reduced-motion: reduce) {
+    .caret::after { animation: none; }
+    * { transition-duration: 0.01ms !important; }
+}
+
+/* 桌面端安全区（移动端由 viewport-fit 处理） */
+@supports (padding: env(safe-area-inset-bottom)) {
+    .composer-bar {
+        padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    }
+}
+
+/* 滚动条：细窄、不抢视觉 */
+.overflow-y-auto::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+.overflow-y-auto::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 3px;
+}
+.overflow-y-auto::-webkit-scrollbar-track {
+    background: transparent;
+}
