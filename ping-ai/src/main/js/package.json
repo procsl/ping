@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@assistant-ui/react": "0.10.1",
+    "@assistant-ui/react": "0.15.38",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
