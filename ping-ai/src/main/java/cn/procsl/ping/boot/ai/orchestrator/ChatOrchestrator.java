@@ -289,8 +289,11 @@ public class ChatOrchestrator {
     void handleRoundError(ChatState state, Long sessionId, Throwable e) {
         log.warn("对话执行出错 session={}", sessionId, e);
         boolean overflow = isContextOverflow(e);
-        String code = overflow ? "CONTEXT_OVERFLOW" : "MODEL_ERROR";
-        String message = overflow ? "上下文已超出模型上限，请新建会话" : safeMessage(e);
+        boolean streamBroken = isStreamBroken(e);
+        String code = overflow ? "CONTEXT_OVERFLOW" : (streamBroken ? "STREAM_INTERRUPTED" : "MODEL_ERROR");
+        String message = overflow ? "上下文已超出模型上限，请新建会话"
+            : streamBroken ? "模型响应中断（连接超时或服务断开），已输出的内容已保留，可重试或缩短问题"
+            : safeMessage(e);
 
         AiMessage currentRow = state == null ? null : state.getRow();
         if (currentRow != null) {
@@ -314,6 +317,25 @@ public class ChatOrchestrator {
                 || msg.contains("context window")
                 || msg.contains("too many tokens")
                 || msg.contains("上下文")) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 识别模型流中断（Socket 超时/断开）——与上下文溢出、普通模型错误区分，
+     * 前端据此给出专属文案（已输出内容保留）。
+     */
+    static boolean isStreamBroken(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String msg = t.getMessage() == null ? "" : t.getMessage().toLowerCase();
+            if (msg.contains("stream failed") || msg.contains("interruptedioexception")
+                || msg.contains("socket closed") || msg.contains("sockettimeout")
+                || msg.contains("timeout") && t instanceof java.io.IOException) {
                 return true;
             }
             if (t.getCause() == t) {
