@@ -25,7 +25,7 @@
 - 自动配置类登记到 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`（`spring.factories` 是遗留，不读）
 - 依赖方向（现状）：`common` ← `web`/`jpa` ← `ui`/`captcha`/`product`/`ai`；`system` 依赖 `captcha`/`ui`；`distribute` 依赖 `product`/`system`/`ui`（不含 `ping-ai`）。`ping-ai` 依赖 `web` + `jpa`（Q3，对话记忆走 JPA），无任何模块依赖它 —— 目标态见下方「架构要求」
 - 包名 `cn.procsl.ping.boot.<module>`（`ping-ai` 即 `cn.procsl.ping.boot.ai`，无例外）
-- `ping-ai` 已具备 LLM 对话能力（OpenAI 兼容 + WS 流式，见 `ping-ai/doc/AI Agent模块2026-11-25.md`），独立端口 10001，Spring AI 2.0.2（2.0.0 的 ChunkMerger 丢流式 reasoning）
+- `ping-ai` 已具备 LLM 对话能力（OpenAI 兼容 + WS 流式，见 `ping-ai/doc/AI Agent模块2026-11-25.md`），独立端口 10001，Spring AI **2.1.0**（2.0.0 的 ChunkMerger 丢流式 reasoning；2.1 起基线 Boot 4.2）
 - `ping-ai` 前端独立 js 工程 `ping-ai/src/main/js`（assistant-ui 0.10 + React 19 + Vite + Tailwind 4，Q47/Q49，
   不走 ping-ui 抽象组件机制 Q47）；构建产物 `target/dist` 由 pom 复制到 `META-INF/resources/assets/ai/`，
   薄壳 `META-INF/resources/ai/index.html`（vite base `/assets/ai/`，散访 `/ai/index.html`）；
@@ -98,6 +98,7 @@
 - `Dockerfile`：`openjdk:17` + `ping-distribute-1.0.0.jar`，均已过时
 - `.gitmodules`：路径不存在；vendored 源码实际在 `third/`
 - Liquibase 只在 `ping-ai` 启用（Q39：建表 + ai_prompt 初始数据，changelog 在 `ping-ai/src/main/resources/db/changelog/`），其余模块 schema 仍由 `ddl-auto=update` 管。**Boot 4 起必须依赖 `spring-boot-starter-liquibase`**——只写 `liquibase-core` 自动配置不注册（静默失效，建表退回 ddl-auto、seed 不进库；验证看库中有无 `DATABASECHANGELOG`）
+- Boot **4.2.0 + springdoc 3.2.1**：swagger-core 3.0 起 `ModelResolver` 只接受 Jackson 3 mapper（`tools.jackson.databind.ObjectMapper`）；`RestWebAutoConfiguration.modelResolver` 改为从容器取 Boot 自动配置的 Jackson 3 mapper（properties 已配 SNAKE_CASE）。swagger 注解 artifact `swagger-annotations-jakarta` 已改名回 `swagger-annotations`（3.0.0）
 - `ping-ai` 的 H2 是**文件库** `~/.lwl/db/ping_ai_db`（与媒体目录 `~/.lwl/files` 同居；同实例运行时文件被独占，无法另开 shell 直连）；可改设置（模型/默认提示词）走 `GET|PUT /v1/ai/config`，模型列表实时从供应商 `/v1/models` 加载（60s 缓存）
 - `ping-ai` 有**观测面板**（气泡下 `▤ N tokens`）：usage/response 进 content JSON、原始请求进 `ai_message.request_data` 独立列（防嵌套膨胀）；WS 零新增帧。取 usage 必须先于 `getResult()==null` 判空（流末尾 usage 帧 generations 为空）。无头截图注意：headless shell（arm64）`deviceScaleFactor:2` 合成异常，用 dsf=1
 - `.opencode/` 被 gitignore（skills/commands 仅本地）

@@ -71,29 +71,22 @@ public class RestWebAutoConfiguration implements WebMvcConfigurer, BeanPostProce
     @Bean
     @ConditionalOnProperty(name = "spring.jackson.property-naming-strategy", havingValue = "SNAKE_CASE", matchIfMissing = true)
     @ConditionalOnClass(name = {"io.swagger.v3.core.jackson.ModelResolver",
-        "com.fasterxml.jackson.databind.ObjectMapper",
+        "tools.jackson.databind.ObjectMapper",
         "org.springdoc.core.properties.SpringDocConfigProperties"})
 //    @ConditionalOnBean(type = "org.springdoc.core.properties.SpringDocConfigProperties")
     public Object modelResolver(ApplicationContext context) throws Exception {
-        log.info("加载解析: spring.jackson.property-naming-strategy Springdoc配置项");
+        log.info("加载解析: spring.jackson.property-naming-strategy Springdoc配置项 (Jackson 3)");
         // 2. 动态加载 SpringDocConfigProperties 实例
         Class<?> propertiesClass = Class.forName("org.springdoc.core.properties.SpringDocConfigProperties");
         Object properties = context.getBean(propertiesClass);
         boolean isOpenapi31 = (boolean) propertiesClass.getMethod("isOpenapi31").invoke(properties);
 
-        // 3. 动态创建 Jackson 2 的 ObjectMapper （完全由字符串驱动，躲过任何编译器的眼睛）
-        Class<?> objectMapperClass = Class.forName("com.fasterxml.jackson.databind.ObjectMapper");
-        Object mapper = objectMapperClass.getConstructor().newInstance();
+        // 3. 取 Boot 自动配置的 Jackson 3 ObjectMapper（properties 已配置 SNAKE_CASE，
+        //    swagger-core 3.0 的 ModelResolver 只接受 tools.jackson.databind.ObjectMapper）
+        Class<?> objectMapperClass = Class.forName("tools.jackson.databind.ObjectMapper");
+        Object mapper = context.getBean(objectMapperClass);
 
-        // 4. 动态获取 Jackson 2 的 SNAKE_CASE 策略
-        Class<?> namingStrategiesClass = Class.forName("com.fasterxml.jackson.databind.PropertyNamingStrategies");
-        Object snakeCaseStrategy = namingStrategiesClass.getField("SNAKE_CASE").get(null);
-
-        // 5. 将策略注入到 Jackson 2 的 ObjectMapper 中
-        Class<?> strategyClass = Class.forName("com.fasterxml.jackson.databind.PropertyNamingStrategy");
-        objectMapperClass.getMethod("setPropertyNamingStrategy", strategyClass).invoke(mapper, snakeCaseStrategy);
-
-        // 6. 组装并返回 ModelResolver
+        // 4. 组装并返回 ModelResolver
         Class<?> resolverClass = Class.forName("io.swagger.v3.core.jackson.ModelResolver");
         Object resolver = resolverClass.getConstructor(objectMapperClass).newInstance(mapper);
 

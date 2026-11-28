@@ -63,17 +63,12 @@
             <version>1</version>
         </dependency>
 
+        <!-- swagger-core 3.0 / springdoc 3.2 起注解 artifact 改名回 swagger-annotations
+             （原 swagger-annotations-jakarta 已移除），版本由 springdoc/BOM 管理，不显式固定 2.2.x -->
         <dependency>
             <groupId>io.swagger.core.v3</groupId>
             <artifactId>swagger-annotations</artifactId>
-            <version>2.2.47</version>
-        </dependency>
-
-        <dependency>
-            <groupId>io.swagger.core.v3</groupId>
-            <artifactId>swagger-annotations-jakarta</artifactId>
-            <version>2.2.47</version>
-            <scope>compile</scope>
+            <version>3.0.0</version>
         </dependency>
 
 
