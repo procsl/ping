@@ -21,8 +21,6 @@ export default function ReasoningCard({ text, running }: Props) {
 
   if (!text) return null;
 
-  const label = running ? "思考中…" : "使用了 1 个 思考";
-
   return (
     <div className="my-1.5 text-sm">
       <button
@@ -31,10 +29,17 @@ export default function ReasoningCard({ text, running }: Props) {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        <span className={running ? "text-[#007aff]" : "text-[#248a3d]"}>
-          {running ? "⟳" : "✓"}
-        </span>
-        <span>{label}</span>
+        {running ? (
+          <span>
+            使用了 1 个{" "}
+            <strong className="font-semibold text-[#201d1d]">思考</strong> 中…
+          </span>
+        ) : (
+          <span>
+            使用了 1 个{" "}
+            <strong className="font-semibold text-[#201d1d]">思考</strong>
+          </span>
+        )}
         <span className="text-xs text-[#9a9898]">{open ? "▴" : "▾"}</span>
       </button>
       {open && (

@@ -19,7 +19,7 @@ export default function AskCard({ ask, onAnswer }: Props) {
     return (
       <div className="my-2 overflow-hidden rounded-[4px] border border-[#248a3d]/30 bg-[#248a3d]/10 ">
         <div className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#248a3d]">
-          ✓ 已回答
+          已回答
         </div>
         <div className="whitespace-pre-wrap break-words px-3 pb-2.5 text-sm text-[#3a3737]">
           {ask.answered}
@@ -34,7 +34,7 @@ export default function AskCard({ ask, onAnswer }: Props) {
   return (
     <div className="my-2 overflow-hidden rounded-[4px] border border-[#007aff]/30 bg-[#007aff]/10 ">
       <div className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#0056b3]">
-        ❓ 模型向你提问
+        模型向你提问
       </div>
       <div className="whitespace-pre-wrap break-words px-3 pb-2 text-sm text-[#3a3737]">
         {ask.question}

@@ -43,7 +43,7 @@ export default function ComposerMedia(_props: Props) {
               {item.status === "uploading" && (
                 <div className="absolute inset-0 flex items-center justify-center rounded-[4px] bg-black/40">
                   <span className="inline-block animate-spin text-sm text-[#201d1d]">
-                    ⟳
+                    …
                   </span>
                 </div>
               )}
@@ -56,7 +56,7 @@ export default function ComposerMedia(_props: Props) {
                   title={`${item.error ?? "上传失败"}，点击重试`}
                   onClick={() => mediaUploader.retry(item.localId)}
                 >
-                  <span className="text-base">⚠</span>
+                  <span className="text-base">!</span>
                   <span>重试</span>
                 </button>
               )}
@@ -68,7 +68,7 @@ export default function ComposerMedia(_props: Props) {
                 className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#d8d5d2] text-xs text-[#201d1d] hover:bg-[#ffffff]"
                 onClick={() => mediaUploader.remove(item.localId)}
               >
-                ✕
+                ×
               </button>
             </div>
           ))}

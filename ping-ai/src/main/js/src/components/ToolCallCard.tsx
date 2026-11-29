@@ -43,7 +43,7 @@ export default function ToolCallCard({ tool }: Props) {
     return (
       <div className="my-1.5 text-sm">
         <div className="flex items-center gap-1.5 text-[#6f6c6c]">
-          <span className="text-[#007aff]">❓</span>
+          <span className="text-[#007aff]">?</span>
           <span>模型提问</span>
         </div>
         {question && (
@@ -63,11 +63,6 @@ export default function ToolCallCard({ tool }: Props) {
     );
   }
 
-  const label =
-    tool.status === "running"
-      ? `使用了 1 个 ${displayName(tool.toolName)} …`
-      : `使用了 1 个 ${displayName(tool.toolName)}`;
-
   return (
     <div className="my-1.5 text-sm">
       {/* 折叠行：轻量、无外框，点击后仅下方内容撑开 */}
@@ -77,16 +72,13 @@ export default function ToolCallCard({ tool }: Props) {
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
       >
-        <span
-          className={
-            tool.status === "running"
-              ? "animate-pulse text-[#007aff]"
-              : "text-[#248a3d]"
-          }
-        >
-          {tool.status === "running" ? "⟳" : "✓"}
+        <span>
+          使用了 1 个{" "}
+          <strong className="font-semibold text-[#201d1d]">
+            {displayName(tool.toolName)}
+          </strong>
+          {tool.status === "running" && " …"}
         </span>
-        <span>{label}</span>
         <span className="text-xs text-[#9a9898]">{expanded ? "▴" : "▾"}</span>
       </button>
       {/* 展开内容：正常文档流，只把下方内容挤开，不影响上方 */}

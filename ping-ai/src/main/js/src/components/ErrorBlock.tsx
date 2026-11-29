@@ -24,7 +24,7 @@ export default function ErrorBlock({ error, onNewSession }: Props) {
       role="alert"
     >
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 font-bold">{isStream ? "⚠" : "✕"}</span>
+        <span className="mt-0.5 font-bold">"!"</span>
         <div className="flex-1">
           <div>
             {isOverflow ? "上下文已超出模型上限，请新建会话" : error.message}

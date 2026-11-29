@@ -145,7 +145,7 @@ export default function MarkdownContent({ text, running }: Props) {
     [value],
   );
   return (
-    <div className="markdown-body break-words text-sm leading-7 text-[#201d1d]">
+    <div className="markdown-body break-words text-base leading-7 text-[#111111]">
       {rendered}
       {running && <span className="caret ml-0.5" />}
     </div>
