@@ -22,16 +22,16 @@ function tokenize(json: string): Seg[] {
     if (m[1] !== undefined) {
       if (m[2] !== undefined) {
         segs.push({ text: m[1], cls: "text-[#007aff]" }); // key
-        segs.push({ text: m[2], cls: "text-[#7a7777]" }); // 冒号
+        segs.push({ text: m[2], cls: "text-[#9a9898]" }); // 冒号
       } else {
-        segs.push({ text: m[1], cls: "text-[#30d158]" }); // string
+        segs.push({ text: m[1], cls: "text-[#248a3d]" }); // string
       }
     } else if (m[3] !== undefined) {
-      segs.push({ text: m[3], cls: "text-[#ff9f0a]" }); // number
+      segs.push({ text: m[3], cls: "text-[#a8071a]" }); // number
     } else if (m[4] !== undefined) {
-      segs.push({ text: m[4], cls: "text-[#ff7b72]" }); // true/false/null
+      segs.push({ text: m[4], cls: "text-[#d70015]" }); // true/false/null
     } else if (m[5] !== undefined) {
-      segs.push({ text: m[5], cls: "text-[#7a7777]" }); // 结构符
+      segs.push({ text: m[5], cls: "text-[#9a9898]" }); // 结构符
     }
     last = TOKEN_RE.lastIndex;
   }
@@ -82,16 +82,16 @@ export default function JsonView({ data, label }: Props) {
   return (
     <div className="mt-2.5">
       <div className="mb-1 flex items-center justify-between">
-        <span className="text-xs font-medium text-[#9a9898]">{label}</span>
+        <span className="text-xs font-medium text-[#6f6c6c]">{label}</span>
         <button
           type="button"
-          className="rounded px-1.5 py-0.5 text-xs text-[#7a7777] transition hover:bg-[#2e2a2a] hover:text-[#b5b2b2]"
+          className="rounded px-1.5 py-0.5 text-xs text-[#9a9898] transition hover:bg-[#f0efef] hover:text-[#6a6767]"
           onClick={copy}
         >
           {copied ? "已复制" : "复制"}
         </button>
       </div>
-      <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-[4px] bg-[#252222] p-2.5 font-mono text-xs leading-5 text-[#e0dddd]">
+      <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-[4px] bg-[#f8f7f7] p-2.5 font-mono text-xs leading-5 text-[#3a3737]">
         {segs.map((s, i) => (
           <span key={i} className={s.cls}>
             {s.text}

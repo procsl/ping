@@ -18,8 +18,8 @@ export default function ErrorBlock({ error, onNewSession }: Props) {
     <div
       className={`message-column my-3 rounded-[4px] border px-4 py-3 text-sm ${
         isStream
-          ? "border-[#ff9f0a]/30 bg-[#ff9f0a]/10 text-[#ffb340]"
-          : "border-[#ff453a]/30 bg-[#ff453a]/10 text-[#ff6b63]"
+          ? "border-[#a8071a]/30 bg-[#a8071a]/10 text-[#a8071a]"
+          : "border-[#d70015]/30 bg-[#d70015]/10 text-[#ff453a]"
       }`}
       role="alert"
     >
@@ -37,7 +37,7 @@ export default function ErrorBlock({ error, onNewSession }: Props) {
         {isOverflow && onNewSession && (
           <button
             type="button"
-            className="shrink-0 rounded-[4px] bg-[#ff453a] px-3 py-1.5 text-xs font-medium text-[#fdfcfc] hover:bg-[#d9362f]"
+            className="shrink-0 rounded-[4px] bg-[#d70015] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#d9362f]"
             onClick={onNewSession}
           >
             新建会话

@@ -31,10 +31,10 @@ export default function ComposerMedia(_props: Props) {
                 <img
                   src={item.previewUrl}
                   alt={item.name}
-                  className="h-16 w-16 rounded-[4px] border border-[#383232] object-cover"
+                  className="h-16 w-16 rounded-[4px] border border-[#e5e2e0] object-cover"
                 />
               ) : (
-                <div className="flex h-16 w-28 items-center justify-center rounded-[4px] border border-[#383232] bg-[#252222] px-2 text-xs text-[#9a9898]">
+                <div className="flex h-16 w-28 items-center justify-center rounded-[4px] border border-[#e5e2e0] bg-[#f8f7f7] px-2 text-xs text-[#6f6c6c]">
                   <span className="truncate">{item.name}</span>
                 </div>
               )}
@@ -42,7 +42,7 @@ export default function ComposerMedia(_props: Props) {
               {/* 上传中遮罩 */}
               {item.status === "uploading" && (
                 <div className="absolute inset-0 flex items-center justify-center rounded-[4px] bg-black/40">
-                  <span className="inline-block animate-spin text-sm text-[#fdfcfc]">
+                  <span className="inline-block animate-spin text-sm text-[#201d1d]">
                     ⟳
                   </span>
                 </div>
@@ -52,7 +52,7 @@ export default function ComposerMedia(_props: Props) {
               {item.status === "error" && (
                 <button
                   type="button"
-                  className="absolute inset-0 flex flex-col items-center justify-center rounded-[4px] bg-[#ff453a]/80 text-xs text-[#fdfcfc]"
+                  className="absolute inset-0 flex flex-col items-center justify-center rounded-[4px] bg-[#d70015]/80 text-xs text-white"
                   title={`${item.error ?? "上传失败"}，点击重试`}
                   onClick={() => mediaUploader.retry(item.localId)}
                 >
@@ -65,7 +65,7 @@ export default function ComposerMedia(_props: Props) {
               <button
                 type="button"
                 aria-label={`移除 ${item.name}`}
-                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#4a4444] text-xs text-[#fdfcfc] hover:bg-[#1a1818]"
+                className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#d8d5d2] text-xs text-[#201d1d] hover:bg-[#ffffff]"
                 onClick={() => mediaUploader.remove(item.localId)}
               >
                 ✕

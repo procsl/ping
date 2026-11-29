@@ -154,7 +154,7 @@ function UserMessage() {
     <MessagePrimitive.Root className="flex justify-start px-3 py-1.5">
       <div className="flex max-w-[92%] gap-2 md:max-w-[80%]">
         <span className="shrink-0 text-[#007aff]">›</span>
-        <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[#fdfcfc]">
+        <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[#201d1d]">
           <MessagePrimitive.Content
             components={{
               Text: UserText,
@@ -264,20 +264,20 @@ function AssistantText({
       <button
         type="button"
         aria-expanded={open}
-        className="flex min-h-6 w-full items-center gap-2 text-left text-[11px] text-[#7a7777] transition hover:text-[#9a9898]"
+        className="flex min-h-6 w-full items-center gap-2 text-left text-[11px] text-[#9a9898] transition hover:text-[#6f6c6c]"
         onClick={() => setOpen((v) => !v)}
       >
         <span className="text-[#007aff]">◆</span>
         <span>assistant</span>
-        {running && <span className="text-[#5aa9ff]">● streaming</span>}
-        {incomplete && <span className="text-[#ff9f0a]">interrupted</span>}
+        {running && <span className="text-[#0056b3]">● streaming</span>}
+        {incomplete && <span className="text-[#a8071a]">interrupted</span>}
         <span className="ml-auto">
           {text.length} chars {open ? "▾" : "▸"}
         </span>
       </button>
       {open && (
         <div
-          className={`whitespace-pre-wrap break-words py-1.5 pl-5 text-sm leading-relaxed text-[#fdfcfc] ${running ? "caret" : ""}`}
+          className={`whitespace-pre-wrap break-words py-1.5 pl-5 text-sm leading-relaxed text-[#201d1d] ${running ? "caret" : ""}`}
         >
           {text}
         </div>
@@ -333,62 +333,79 @@ function ChatComposer({ mediaBusy }: { mediaBusy: boolean }) {
   const canSend = !mediaBusy;
 
   return (
-    <ComposerPrimitive.Root className="composer-bar border-t border-[#383232] bg-[#1a1818] px-3 py-2">
+    <ComposerPrimitive.Root className="composer-bar border-t border-[#e5e2e0] bg-[#ffffff] px-3 py-3">
       <ComposerMedia />
-      <div className="mx-auto flex w-full max-w-[48rem] items-end gap-2">
-        <span className="flex h-9 shrink-0 items-center text-lg text-[#007aff]">
-          ›
-        </span>
-        <ComposerPrimitive.Input
-          className="max-h-36 min-h-9 flex-1 resize-none border-0 bg-transparent py-1.5 text-sm leading-6 text-[#fdfcfc] outline-none placeholder:text-[#5a5757] focus:ring-0"
-          rows={1}
-          minRows={1}
-          maxRows={6}
-          submitOnEnter
-          cancelOnEscape
-          placeholder="输入消息…"
-        />
-        <button
-          type="button"
-          aria-label="添加图片或音频"
-          title="添加图片或音频"
-          className="flex h-9 w-9 shrink-0 items-center justify-center text-base text-[#7a7777] transition hover:text-[#fdfcfc]"
-          onClick={() =>
-            document
-              .querySelector<HTMLInputElement>("[data-ai-file-input]")
-              ?.click()
-          }
-        >
-          +
-        </button>
-        {snap.running ? (
-          <button
-            type="button"
-            aria-label="停止生成"
-            title="停止生成"
-            className="flex h-9 w-9 shrink-0 items-center justify-center border border-[#ff453a]/50 bg-[#ff453a]/10 text-xs text-[#ff453a] transition hover:bg-[#ff453a]/20"
-            onClick={() => aiTransport.stop()}
-          >
-            ■
-          </button>
-        ) : (
-          <button
-            type="button"
-            aria-label="发送"
-            title="发送"
-            disabled={!canSend}
-            className="flex h-9 w-9 shrink-0 items-center justify-center bg-[#007aff] text-sm text-[#fdfcfc] transition hover:bg-[#0066d9] disabled:cursor-not-allowed disabled:opacity-40"
-            onClick={() => composer.send()}
-          >
-            ↵
-          </button>
-        )}
-      </div>
-      {snap.queuePosition != null && (
-        <div className="mx-auto w-full max-w-[48rem] pt-1 text-xs text-[#ff9f0a]">
-          已排队，第 {snap.queuePosition} 位…
+      <div className="mx-auto w-full max-w-[48rem]">
+        {/* opencode 风格：大圆角输入框 + 清晰 placeholder */}
+        <div className="composer-input flex items-end gap-2 border border-[#e5e2e0] bg-[#f8f7f7] px-3 py-2.5 transition focus-within:border-[#007aff]/50">
+          <ComposerPrimitive.Input
+            className="max-h-40 min-h-10 flex-1 resize-none border-0 bg-transparent text-[15px] leading-6 text-[#201d1d] outline-none placeholder:text-[#9a9898] focus:ring-0"
+            rows={1}
+            minRows={1}
+            maxRows={6}
+            submitOnEnter
+            cancelOnEscape
+            placeholder="添加后续消息，输入 / 使用命令，输入 @ 添加上下文…"
+          />
+          {snap.running ? (
+            <button
+              type="button"
+              aria-label="停止生成"
+              title="停止生成"
+              className="flex h-11 shrink-0 items-center gap-2 rounded-lg border border-[#d70015]/40 bg-[#d70015]/10 px-4 text-sm font-medium text-[#d70015] transition hover:bg-[#d70015]/20"
+              onClick={() => aiTransport.stop()}
+            >
+              <span className="text-base leading-none">■</span> 停止
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label="发送"
+              title="发送"
+              disabled={!canSend}
+              className="flex h-11 shrink-0 items-center gap-2 rounded-lg bg-[#007aff] px-5 text-sm font-medium text-white transition hover:bg-[#0056b3] disabled:cursor-not-allowed disabled:opacity-40"
+              onClick={() => composer.send()}
+            >
+              发送 <span className="text-base leading-none">↵</span>
+            </button>
+          )}
         </div>
-      )}
+        {/* 快捷工具栏（大触摸目标） */}
+        <div className="mt-2 flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="添加图片或音频"
+            title="添加图片或音频"
+            className="flex h-10 w-10 items-center justify-center text-xl text-[#6f6c6c] transition hover:text-[#201d1d]"
+            onClick={() =>
+              document
+                .querySelector<HTMLInputElement>("[data-ai-file-input]")
+                ?.click()
+            }
+          >
+            +
+          </button>
+          <button
+            type="button"
+            aria-label="使用命令"
+            className="flex h-10 w-10 items-center justify-center text-lg text-[#6f6c6c] transition hover:text-[#201d1d]"
+          >
+            /
+          </button>
+          <button
+            type="button"
+            aria-label="添加上下文"
+            className="flex h-10 w-10 items-center justify-center text-lg text-[#6f6c6c] transition hover:text-[#201d1d]"
+          >
+            @
+          </button>
+          {snap.queuePosition != null && (
+            <span className="ml-auto text-xs text-[#a8071a]">
+              已排队，第 {snap.queuePosition} 位…
+            </span>
+          )}
+        </div>
+      </div>
     </ComposerPrimitive.Root>
   );
 }
@@ -553,12 +570,12 @@ export default function App() {
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <div className="flex h-dvh flex-col overflow-hidden bg-[#2e2a2a] text-[#fdfcfc]">
+      <div className="flex h-dvh flex-col overflow-hidden bg-[#f0efef] text-[#201d1d]">
         <ConnectionBanner status={connStatus} />
 
         <div className="flex min-h-0 flex-1">
           {/* 桌面：左侧固定列表（≥768px，Q53.1） */}
-          <aside className="hidden w-72 shrink-0 border-r border-[#383232] bg-[#252222] md:block">
+          <aside className="hidden w-72 shrink-0 border-r border-[#e5e2e0] bg-[#f8f7f7] md:block">
             {list}
           </aside>
 
@@ -581,7 +598,7 @@ export default function App() {
               role="presentation"
             />
             <div
-              className={`absolute left-0 top-0 h-full w-72 max-w-[85%] bg-[#252222] transition-transform duration-200 ease-out ${
+              className={`absolute left-0 top-0 h-full w-72 max-w-[85%] bg-[#f8f7f7] transition-transform duration-200 ease-out ${
                 drawerOpen ? "translate-x-0" : "-translate-x-full"
               }`}
             >
@@ -592,25 +609,25 @@ export default function App() {
           {/* 右侧对话区 */}
           <main className="flex min-w-0 flex-1 flex-col">
             {/* 顶栏：移动端汉堡 + 标题 + 新会话 + 设置；桌面端仅标题 + 新会话 + 设置 */}
-            <header className="flex h-10 shrink-0 items-center gap-2 border-b border-[#383232] bg-[#1f1c1c] px-3">
+            <header className="flex h-10 shrink-0 items-center gap-2 border-b border-[#e5e2e0] bg-[#f8f7f7] px-3">
               <button
                 type="button"
                 aria-label="打开会话列表"
-                className="text-sm text-[#9a9898] transition hover:text-[#fdfcfc] md:hidden"
+                className="text-sm text-[#6f6c6c] transition hover:text-[#201d1d] md:hidden"
                 onClick={() => setDrawerOpen(true)}
               >
                 ☰
               </button>
-              <span className="flex-1 truncate text-xs text-[#9a9898]">
+              <span className="flex-1 truncate text-xs text-[#6f6c6c]">
                 <span className="text-[#007aff]">~/session</span>
-                <span className="mx-1.5 text-[#5a5757]">›</span>
-                <span className="text-[#f0eeee]">{currentTitle}</span>
+                <span className="mx-1.5 text-[#b5b2b2]">›</span>
+                <span className="text-[#2d2a2a]">{currentTitle}</span>
               </span>
               <button
                 type="button"
                 aria-label="新建会话"
                 title="新建会话"
-                className="text-sm text-[#9a9898] transition hover:text-[#fdfcfc]"
+                className="text-sm text-[#6f6c6c] transition hover:text-[#201d1d]"
                 onClick={newDraft}
               >
                 +
@@ -619,7 +636,7 @@ export default function App() {
                 type="button"
                 aria-label="设置"
                 title="设置"
-                className="text-sm text-[#9a9898] transition hover:text-[#fdfcfc]"
+                className="text-sm text-[#6f6c6c] transition hover:text-[#201d1d]"
                 onClick={() => setSettingsOpen(true)}
               >
                 ⚙

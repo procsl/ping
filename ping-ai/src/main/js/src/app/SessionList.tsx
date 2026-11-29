@@ -70,14 +70,14 @@ export default function SessionList({
   };
 
   return (
-    <div className="flex h-full flex-col bg-[#1f1c1c]">
+    <div className="flex h-full flex-col bg-[#f8f7f7]">
       {/* terminal 风格标题栏 */}
-      <div className="border-b border-[#383232] px-3 py-2.5">
-        <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-[#7a7777]">
+      <div className="border-b border-[#e5e2e0] px-3 py-2.5">
+        <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-[#9a9898]">
           <span>session / {sessions.length}</span>
           <button
             type="button"
-            className="text-[#007aff] transition hover:text-[#5aa9ff]"
+            className="text-[#007aff] transition hover:text-[#0056b3]"
             onClick={onCreate}
             aria-label="新建会话"
           >
@@ -89,7 +89,7 @@ export default function SessionList({
       {/* 列表 */}
       <nav className="flex-1 overflow-y-auto" aria-label="会话列表">
         {sessions.length === 0 && (
-          <div className="px-4 py-6 text-center text-xs text-[#7a7777]">
+          <div className="px-4 py-6 text-center text-xs text-[#9a9898]">
             暂无会话，发送首条消息将自动创建
           </div>
         )}
@@ -101,7 +101,7 @@ export default function SessionList({
               className={`group relative cursor-pointer border-l-2 px-3 py-2 transition ${
                 active
                   ? "border-[#007aff] bg-[#007aff]/10"
-                  : "border-transparent hover:bg-[#2e2a2a]"
+                  : "border-transparent hover:bg-[#f0efef]"
               }`}
               onClick={() => {
                 if (editingId !== s.id) pick(s.id);
@@ -130,14 +130,14 @@ export default function SessionList({
               ) : (
                 <>
                   <div className="flex items-baseline gap-2">
-                    <span className="shrink-0 text-[11px] text-[#5a5757]">
+                    <span className="shrink-0 text-[11px] text-[#b5b2b2]">
                       {String(i + 1).padStart(2, "0")}
                     </span>
-                    <span className="truncate text-sm text-[#f0eeee]">
+                    <span className="truncate text-sm text-[#2d2a2a]">
                       {s.title?.trim() || "新会话"}
                     </span>
                   </div>
-                  <div className="mt-0.5 text-xs text-[#7a7777]">
+                  <div className="mt-0.5 text-xs text-[#9a9898]">
                     {relativeTime(s.create_date)}
                   </div>
                 </>
@@ -165,19 +165,19 @@ export default function SessionList({
               {/* 移动端长按菜单（Q53.1） */}
               {menuId === s.id && editingId !== s.id && (
                 <div
-                  className="absolute right-2 top-full z-20 w-28 overflow-hidden rounded-[4px] border border-[#383232] bg-[#252222] group-hover:hidden"
+                  className="absolute right-2 top-full z-20 w-28 overflow-hidden rounded-[4px] border border-[#e5e2e0] bg-[#f8f7f7] group-hover:hidden"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
                     type="button"
-                    className="block w-full px-3 py-2 text-left text-sm hover:bg-[#252222]"
+                    className="block w-full px-3 py-2 text-left text-sm hover:bg-[#f8f7f7]"
                     onClick={() => startRename(s)}
                   >
                     重命名
                   </button>
                   <button
                     type="button"
-                    className="block w-full px-3 py-2 text-left text-sm text-[#ff453a] hover:bg-[#ff453a]/10"
+                    className="block w-full px-3 py-2 text-left text-sm text-[#d70015] hover:bg-[#d70015]/10"
                     onClick={() => {
                       setConfirmId(s.id);
                       setMenuId(null);
@@ -200,29 +200,29 @@ export default function SessionList({
           role="presentation"
         >
           <div
-            className="w-full max-w-xs rounded-[4px] bg-[#252222] p-5 "
+            className="w-full max-w-xs rounded-[4px] bg-[#f8f7f7] p-5 "
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-label="确认删除会话"
           >
-            <div className="mb-1 text-base font-medium text-[#f0eeee]">
+            <div className="mb-1 text-base font-medium text-[#2d2a2a]">
               删除会话？
             </div>
-            <div className="mb-4 text-sm text-[#9a9898]">
+            <div className="mb-4 text-sm text-[#6f6c6c]">
               历史消息将一并删除且不可恢复。
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                className="rounded-[4px] px-3 py-1.5 text-sm text-[#b5b2b2] hover:bg-[#2e2a2a]"
+                className="rounded-[4px] px-3 py-1.5 text-sm text-[#6a6767] hover:bg-[#f0efef]"
                 onClick={() => setConfirmId(null)}
               >
                 取消
               </button>
               <button
                 type="button"
-                className="rounded-[4px] bg-[#ff453a] px-3 py-1.5 text-sm font-medium text-[#fdfcfc] hover:bg-[#d9362f]"
+                className="rounded-[4px] bg-[#d70015] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#d9362f]"
                 onClick={() => void doDelete()}
               >
                 删除
@@ -253,8 +253,8 @@ function IconButton({
       title={label}
       className={`h-6 w-6 rounded text-xs leading-none ${
         danger
-          ? "text-[#7a7777] hover:bg-[#ff453a]/10 hover:text-[#ff453a]"
-          : "text-[#7a7777] hover:bg-[#2e2a2a] hover:text-[#e0dddd]"
+          ? "text-[#9a9898] hover:bg-[#d70015]/10 hover:text-[#d70015]"
+          : "text-[#9a9898] hover:bg-[#f0efef] hover:text-[#3a3737]"
       }`}
       onClick={onClick}
     >

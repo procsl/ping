@@ -1,6 +1,7 @@
 /**
- * 工具调用卡片（Q52）：工具名 + 状态（转圈/✓/✗），默认折叠、点击展开 args 与 result。
- * ask_user 特殊：直接展示「模型提问 + 用户回答」（历史回看可见），不再藏在折叠 JSON 里。
+ * 工具调用卡片（opencode 风格）：「使用了 1 个 XXX ▾」轻量折叠行——
+ * 展开只在自身下方撑开内容（正常文档流，不影响上方文字），无外框包裹。
+ * ask_user 特殊：直接展示「模型提问 + 你的回答」（历史回看可见）。
  */
 
 import { useState } from "react";
@@ -20,69 +21,83 @@ function askQuestion(argsText: string): string {
   }
 }
 
+/** 工具显示名：execute_shell → Shell / read_file → 读取 */
+function displayName(name: string): string {
+  const map: Record<string, string> = {
+    execute_shell: "Shell",
+    getCurrentTime: "时间",
+    ask_user: "提问",
+    read_file: "读取",
+    write_file: "写入",
+    edit_file: "编辑",
+  };
+  return map[name] ?? name;
+}
+
 export default function ToolCallCard({ tool }: Props) {
   const [expanded, setExpanded] = useState(false);
-
-  const icon =
-    tool.status === "running" ? (
-      <span className="inline-block animate-spin text-[#5aa9ff]">⟳</span>
-    ) : tool.status === "done" ? (
-      <span className="text-[#30d158]">✓</span>
-    ) : (
-      <span className="text-[#ff453a]">✗</span>
-    );
 
   // ask_user：问答直接可见（历史回看核心需求）
   if (tool.toolName === "ask_user") {
     const question = askQuestion(tool.argsText);
     return (
-      <div className="overflow-hidden rounded-[4px] border border-[#007aff]/30 bg-[#007aff]/10 text-sm ">
-        <div className="flex min-h-8 items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#5aa9ff]">
-          <span>❓</span>
+      <div className="my-1.5 text-sm">
+        <div className="flex items-center gap-1.5 text-[#6f6c6c]">
+          <span className="text-[#007aff]">❓</span>
           <span>模型提问</span>
-          {tool.status === "running" && (
-            <span className="ml-auto text-[#8ac0ff]">等待回答…</span>
-          )}
         </div>
         {question && (
-          <div className="whitespace-pre-wrap break-words border-t border-[#007aff]/20 px-3 py-2 text-sm leading-relaxed text-[#e0dddd]">
+          <div className="whitespace-pre-wrap break-words py-1 pl-5 text-[#201d1d]">
             {question}
           </div>
         )}
         {tool.result !== undefined && (
-          <div className="border-t border-[#007aff]/20 bg-[#252222]/60 px-3 py-2">
-            <div className="mb-1 text-xs text-[#7a7777]">你的回答</div>
-            <div className="whitespace-pre-wrap break-words text-sm text-[#f0eeee]">
+          <div className="border-l-2 border-[#e5e2e0] py-1 pl-5 text-sm text-[#6f6c6c]">
+            <span className="text-[#9a9898]">你的回答：</span>
+            <span className="whitespace-pre-wrap break-words text-[#201d1d]">
               {tool.result}
-            </div>
+            </span>
           </div>
         )}
       </div>
     );
   }
 
+  const label =
+    tool.status === "running"
+      ? `使用了 1 个 ${displayName(tool.toolName)} …`
+      : `使用了 1 个 ${displayName(tool.toolName)}`;
+
   return (
-    <div className="overflow-hidden rounded-[4px] border border-[#383232] bg-[#252222]/80 text-sm ">
+    <div className="my-1.5 text-sm">
+      {/* 折叠行：轻量、无外框，点击后仅下方内容撑开 */}
       <button
         type="button"
-        className="flex min-h-8 w-full items-center gap-2 px-3 py-2 text-left transition active:bg-[#2e2a2a]"
+        className="inline-flex min-h-8 items-center gap-1.5 text-left text-[#6f6c6c] transition hover:text-[#201d1d]"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
       >
-        {icon}
-        <span className="font-medium text-[#e0dddd]">{tool.toolName}</span>
-        <span className="ml-auto text-xs text-[#7a7777]">
-          {expanded ? "收起" : "详情"}
+        <span
+          className={
+            tool.status === "running"
+              ? "animate-pulse text-[#007aff]"
+              : "text-[#248a3d]"
+          }
+        >
+          {tool.status === "running" ? "⟳" : "✓"}
         </span>
+        <span>{label}</span>
+        <span className="text-xs text-[#9a9898]">{expanded ? "▴" : "▾"}</span>
       </button>
+      {/* 展开内容：正常文档流，只把下方内容挤开，不影响上方 */}
       {expanded && (
-        <div className="border-t border-[#383232] px-3 py-2 text-xs">
-          <div className="mb-1 font-medium text-[#9a9898]">参数</div>
-          <pre className="mb-2 overflow-x-auto whitespace-pre-wrap break-all text-[#e0dddd]">
+        <div className="mt-1 border-l-2 border-[#e5e2e0] py-1 pl-5 text-xs">
+          <div className="mb-1 text-[#9a9898]">参数</div>
+          <pre className="mb-2 whitespace-pre-wrap break-all text-[#201d1d]">
             {formatJson(tool.argsText)}
           </pre>
-          <div className="mb-1 font-medium text-[#9a9898]">结果</div>
-          <pre className="overflow-x-auto whitespace-pre-wrap break-all text-[#e0dddd]">
+          <div className="mb-1 text-[#9a9898]">结果</div>
+          <pre className="whitespace-pre-wrap break-all text-[#201d1d]">
             {tool.status === "running" ? "执行中…" : (tool.result ?? "")}
           </pre>
         </div>

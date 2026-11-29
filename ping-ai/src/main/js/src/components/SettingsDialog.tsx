@@ -88,17 +88,17 @@ export default function SettingsDialog({ open, onClose }: Props) {
       />
       {/* 面板：移动端底部滑入、限高可滚（小屏防溢出，Q53 移动优先）；桌面居中卡片 */}
       <div
-        className="relative flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-[4px] bg-[#252222] p-5 md:rounded-[4px]"
+        className="relative flex max-h-[85dvh] w-full max-w-lg flex-col rounded-t-[4px] bg-[#f8f7f7] p-5 md:rounded-[4px]"
         role="dialog"
         aria-modal="true"
         aria-label="设置"
       >
         <div className="mb-4 flex items-center justify-between">
-          <span className="text-base font-semibold text-[#f0eeee]">设置</span>
+          <span className="text-base font-semibold text-[#2d2a2a]">设置</span>
           <button
             type="button"
             aria-label="关闭设置"
-            className="flex h-10 w-10 items-center justify-center rounded-[4px] text-lg text-[#7a7777] transition hover:bg-[#2e2a2a] hover:text-[#b5b2b2]"
+            className="flex h-10 w-10 items-center justify-center rounded-[4px] text-lg text-[#9a9898] transition hover:bg-[#f0efef] hover:text-[#6a6767]"
             onClick={onClose}
           >
             ×
@@ -106,16 +106,16 @@ export default function SettingsDialog({ open, onClose }: Props) {
         </div>
 
         {loading ? (
-          <div className="py-8 text-center text-sm text-[#7a7777]">加载中…</div>
+          <div className="py-8 text-center text-sm text-[#9a9898]">加载中…</div>
         ) : (
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
             {/* 模型 */}
             <label className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium text-[#b5b2b2]">模型</span>
+              <span className="text-sm font-medium text-[#6a6767]">模型</span>
               <select
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="rounded-[4px] border border-[#383232] bg-[#252222] px-3 py-2.5 text-sm text-[#f0eeee] outline-none transition focus:border-[#007aff]/50 focus:ring-2 focus:ring-[#007aff]/20"
+                className="rounded-[4px] border border-[#e5e2e0] bg-[#f8f7f7] px-3 py-2.5 text-sm text-[#2d2a2a] outline-none transition focus:border-[#007aff]/50 focus:ring-2 focus:ring-[#007aff]/20"
               >
                 {/* 当前模型不在供应商列表时补一项，避免 select 无法回显 */}
                 {model && !models.some((m) => m.id === model) && (
@@ -132,14 +132,14 @@ export default function SettingsDialog({ open, onClose }: Props) {
                   </option>
                 )}
               </select>
-              <span className="text-xs text-[#7a7777]">
+              <span className="text-xs text-[#9a9898]">
                 列表来自模型供应商，下一轮对话生效
               </span>
             </label>
 
             {/* 默认系统提示词 */}
             <label className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium text-[#b5b2b2]">
+              <span className="text-sm font-medium text-[#6a6767]">
                 默认系统提示词
               </span>
               <textarea
@@ -148,15 +148,15 @@ export default function SettingsDialog({ open, onClose }: Props) {
                 rows={5}
                 maxLength={20000}
                 placeholder="例如：你是一个乐于助人的 AI 助手…"
-                className="resize-none rounded-[4px] border border-[#383232] bg-[#252222] px-3 py-2.5 text-sm leading-6 text-[#f0eeee] outline-none transition focus:border-[#007aff]/50 focus:ring-2 focus:ring-[#007aff]/20"
+                className="resize-none rounded-[4px] border border-[#e5e2e0] bg-[#f8f7f7] px-3 py-2.5 text-sm leading-6 text-[#2d2a2a] outline-none transition focus:border-[#007aff]/50 focus:ring-2 focus:ring-[#007aff]/20"
               />
-              <span className="text-xs text-[#7a7777]">
+              <span className="text-xs text-[#9a9898]">
                 {systemPrompt.length}/20000 · 新会话与下次对话生效
               </span>
             </label>
 
             {error && (
-              <div className="rounded-[4px] bg-[#ff453a]/10 px-3 py-2 text-sm text-[#ff453a]">
+              <div className="rounded-[4px] bg-[#d70015]/10 px-3 py-2 text-sm text-[#d70015]">
                 {error}
               </div>
             )}
@@ -164,7 +164,7 @@ export default function SettingsDialog({ open, onClose }: Props) {
             <div className="flex justify-end gap-2.5">
               <button
                 type="button"
-                className="rounded-[4px] border border-[#383232] px-4 py-2 text-sm text-[#b5b2b2] transition hover:bg-[#252222] active:scale-95"
+                className="rounded-[4px] border border-[#e5e2e0] px-4 py-2 text-sm text-[#6a6767] transition hover:bg-[#f8f7f7] active:scale-95"
                 onClick={onClose}
               >
                 取消
@@ -172,7 +172,7 @@ export default function SettingsDialog({ open, onClose }: Props) {
               <button
                 type="button"
                 disabled={saving}
-                className="rounded-[4px] bg-[#007aff] px-5 py-2 text-sm font-medium text-[#fdfcfc] transition hover:bg-[#0066d9] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-[4px] bg-[#007aff] px-5 py-2 text-sm font-medium text-white transition hover:bg-[#0056b3] active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => void save()}
               >
                 {saving ? "保存中…" : "保存"}

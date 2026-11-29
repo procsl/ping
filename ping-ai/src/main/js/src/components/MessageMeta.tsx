@@ -34,10 +34,10 @@ function Row({
 }) {
   return (
     <div className="flex items-center justify-between gap-3 py-1.5">
-      <span className="text-[#9a9898]">{label}</span>
+      <span className="text-[#6f6c6c]">{label}</span>
       <span
         className={
-          strong ? "text-sm font-semibold text-[#f0eeee]" : "text-[#e0dddd]"
+          strong ? "text-sm font-semibold text-[#2d2a2a]" : "text-[#3a3737]"
         }
       >
         {value}
@@ -69,21 +69,21 @@ export default function MessageMeta({ usage, response, requestData }: Props) {
       <button
         type="button"
         aria-expanded={open}
-        className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[#383232] bg-[#252222] px-3 py-1 text-xs text-[#9a9898] transition hover:border-[#007aff]/50 hover:text-[#007aff] active:scale-95"
+        className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-[#e5e2e0] bg-[#f8f7f7] px-3 py-1 text-sm text-[#6f6c6c] transition hover:border-[#007aff]/50 hover:text-[#007aff]"
         onClick={() => setOpen((v) => !v)}
       >
         ▤ {label}
-        <span className="text-[10px]">{open ? "▲" : "▼"}</span>
+        <span className="text-xs text-[#9a9898]">{open ? "▴" : "▾"}</span>
       </button>
 
       {open && (
-        <div className="meta-panel mt-1.5 overflow-hidden rounded-[4px] border border-[#383232] bg-[#252222] ">
+        <div className="meta-panel mt-2 text-sm">
           {usage && (
             <div className="px-3 pt-2.5">
-              <div className="mb-0.5 text-xs font-medium text-[#7a7777]">
+              <div className="mb-0.5 text-xs font-medium text-[#9a9898]">
                 消耗
               </div>
-              <div className="divide-y divide-[#383232]">
+              <div className="divide-y divide-[#e5e2e0]">
                 <Row
                   label="总计"
                   value={`${fmt(usage.total_tokens)} tokens`}
@@ -93,20 +93,20 @@ export default function MessageMeta({ usage, response, requestData }: Props) {
                 <Row label="输出" value={fmt(usage.completion_tokens)} />
                 <div className="py-1.5">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-[#9a9898]">缓存命中</span>
-                    <span className="text-[#e0dddd]">
+                    <span className="text-[#6f6c6c]">缓存命中</span>
+                    <span className="text-[#3a3737]">
                       {fmt(cached)}
                       {cachePct != null && (
-                        <span className="text-[#7a7777]">
+                        <span className="text-[#9a9898]">
                           （{cachePct.toFixed(1)}%）
                         </span>
                       )}
                     </span>
                   </div>
                   {cachePct != null && (
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#2e2a2a]">
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#f0efef]">
                       <div
-                        className="h-full rounded-full bg-[#30d158] transition-[width] duration-500"
+                        className="h-full rounded-full bg-[#248a3d] transition-[width] duration-500"
                         style={{ width: `${cachePct}%` }}
                       />
                     </div>

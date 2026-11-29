@@ -23,7 +23,7 @@ export default function MediaParts({ media }: Props) {
             <button
               key={i}
               type="button"
-              className="block overflow-hidden rounded-[4px] border border-[#383232]"
+              className="block overflow-hidden rounded-[4px] border border-[#e5e2e0]"
               onClick={() => setLightbox(m.url)}
               title={m.name}
             >

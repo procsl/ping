@@ -15,10 +15,10 @@ export default function EmptyState({ hasSession, onPick }: Props) {
       <div className="mb-5 select-none font-mono text-lg font-bold tracking-[0.25em] text-[#007aff]">
         PING / AI AGENT
       </div>
-      <div className="mb-2 text-sm text-[#fdfcfc]">
+      <div className="mb-2 text-sm text-[#201d1d]">
         {hasSession ? "开始对话" : "选择或新建一个会话"}
       </div>
-      <div className="mb-5 text-xs text-[#7a7777]">
+      <div className="mb-5 text-xs text-[#9a9898]">
         {hasSession
           ? "输入问题回车发送 · 支持图片、语音与工具调用"
           : "点击左上角 ☰ 管理会话，或直接在下方输入"}
@@ -29,7 +29,7 @@ export default function EmptyState({ hasSession, onPick }: Props) {
             <button
               key={s}
               type="button"
-              className="border border-[#383232] px-3 py-1.5 text-left text-xs text-[#9a9898] transition hover:border-[#007aff]/50 hover:text-[#fdfcfc]"
+              className="border border-[#e5e2e0] px-3 py-1.5 text-left text-xs text-[#6f6c6c] transition hover:border-[#007aff]/50 hover:text-[#201d1d]"
               onClick={() => onPick(s)}
             >
               <span className="mr-2 text-[#007aff]">›</span>

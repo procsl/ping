@@ -1,16 +1,16 @@
 @import "tailwindcss";
 
-/* ===== opencode 风格主题（terminal-native / monospace-first / 暖近黑） ===== */
+/* ===== opencode 风格（用户截图：浅色、清晰、大输入框/大按钮） ===== */
 :root {
-  color-scheme: dark;
-  --oc-bg: #201d1d; /* 暖近黑，略带 reddish-brown */
-  --oc-surface: #252222; /* 面板表面 */
-  --oc-surface-2: #2e2a2a; /* 次级表面 */
-  --oc-border: rgba(253, 252, 252, 0.1); /* 暖透明边框 */
-  --oc-fg: #fdfcfc; /* 暖白正文 */
-  --oc-muted: #9a9898; /* 中灰次要文字 */
+  color-scheme: light;
+  --oc-bg: #fdfcfc; /* 暖白背景 */
+  --oc-surface: #f8f7f7; /* 次级表面 */
+  --oc-surface-2: #f0efef; /* 三级表面 */
+  --oc-border: rgba(15, 0, 0, 0.12); /* 暖透明边框 */
+  --oc-fg: #201d1d; /* 暖近黑正文 */
+  --oc-muted: #6f6c6c; /* 次要文字 */
+  --oc-faint: #9a9898; /* 弱文字 */
   --oc-accent: #007aff; /* Apple HIG 蓝 */
-  --oc-radius: 4px;
 }
 
 * {
@@ -25,27 +25,29 @@ body,
 
 body {
   margin: 0;
-  /* Berkeley Mono 优先，中文回退到系统等宽 */
   font-family:
     "Berkeley Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo,
     Monaco, Consolas, "Liberation Mono", "PingFang SC", "Microsoft YaHei",
-    monospace;
-  font-size: 14px;
+    sans-serif;
+  font-size: 15px;
   background: var(--oc-bg);
   color: var(--oc-fg);
   -webkit-font-smoothing: antialiased;
-  overscroll-behavior-y: none; /* 移动端防橡皮筋 */
+  overscroll-behavior-y: none;
 }
 
-/* 圆角统一 4px（opencode utilitarian），覆盖 Tailwind 残留的大圆角 */
+/* opencode 圆角：按钮/卡片 8px，输入框 12px */
 .rounded-\[4px\],
 .rounded-lg,
 .rounded-xl,
-.rounded-2xl {
-  border-radius: var(--oc-radius) !important;
+.rounded-2xl,
+.rounded-md {
+  border-radius: 8px !important;
+}
+.composer-input {
+  border-radius: 14px !important;
 }
 
-/* 消息区最大宽度 48rem 居中，移动端全宽 */
 .message-column {
   max-width: 48rem;
   margin: 0 auto;
@@ -53,7 +55,7 @@ body {
   flex: 1;
 }
 
-/* 打字机光标（running 状态）—— terminal 方块光标 */
+/* terminal 方块光标 */
 .caret::after {
   content: "▍";
   animation: blink 1s steps(1) infinite;
@@ -66,19 +68,16 @@ body {
   }
 }
 
-/* 思维链正文滚动限制 */
 .reasoning-body {
-  max-height: 14rem;
+  max-height: 16rem;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-/* 观测面板展开动画（克制） */
 .meta-panel {
   animation: meta-in 0.15s ease-out;
 }
-
 @keyframes meta-in {
   from {
     opacity: 0;
@@ -90,7 +89,6 @@ body {
   }
 }
 
-/* 尊重减弱动效偏好 */
 @media (prefers-reduced-motion: reduce) {
   .caret::after {
     animation: none;
@@ -100,27 +98,24 @@ body {
   }
 }
 
-/* 移动端安全区 */
 @supports (padding: env(safe-area-inset-bottom)) {
   .composer-bar {
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
   }
 }
 
-/* 滚动条：细窄、暖灰 */
 .overflow-y-auto::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 .overflow-y-auto::-webkit-scrollbar-thumb {
-  background: #4a4444;
+  background: #d8d5d2;
   border-radius: 4px;
 }
 .overflow-y-auto::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* terminal 细节：代码块无圆角、等宽 */
 pre,
 code {
   font-family:

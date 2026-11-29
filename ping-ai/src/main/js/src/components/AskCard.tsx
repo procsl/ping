@@ -17,11 +17,11 @@ export default function AskCard({ ask, onAnswer }: Props) {
 
   if (ask.answered != null) {
     return (
-      <div className="my-2 overflow-hidden rounded-[4px] border border-[#30d158]/30 bg-[#30d158]/10 ">
-        <div className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#30d158]">
+      <div className="my-2 overflow-hidden rounded-[4px] border border-[#248a3d]/30 bg-[#248a3d]/10 ">
+        <div className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#248a3d]">
           ✓ 已回答
         </div>
-        <div className="whitespace-pre-wrap break-words px-3 pb-2.5 text-sm text-[#e0dddd]">
+        <div className="whitespace-pre-wrap break-words px-3 pb-2.5 text-sm text-[#3a3737]">
           {ask.answered}
         </div>
       </div>
@@ -33,10 +33,10 @@ export default function AskCard({ ask, onAnswer }: Props) {
 
   return (
     <div className="my-2 overflow-hidden rounded-[4px] border border-[#007aff]/30 bg-[#007aff]/10 ">
-      <div className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#5aa9ff]">
+      <div className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#0056b3]">
         ❓ 模型向你提问
       </div>
-      <div className="whitespace-pre-wrap break-words px-3 pb-2 text-sm text-[#e0dddd]">
+      <div className="whitespace-pre-wrap break-words px-3 pb-2 text-sm text-[#3a3737]">
         {ask.question}
       </div>
       <div className="flex items-end gap-2 px-3 pb-3">
@@ -49,20 +49,20 @@ export default function AskCard({ ask, onAnswer }: Props) {
               submit();
             }
           }}
-          rows={2}
+          rows={3}
           placeholder="输入回答，回车发送…"
-          className="min-h-9 flex-1 resize-none rounded-[4px] border border-[#383232] bg-[#252222] px-2.5 py-1.5 text-sm leading-5 text-[#f0eeee] outline-none transition focus:border-[#007aff]/50 focus:ring-2 focus:ring-[#007aff]/20"
+          className="min-h-14 flex-1 resize-none rounded-lg border border-[#e5e2e0] bg-[#f8f7f7] px-3 py-2.5 text-[15px] leading-6 text-[#2d2a2a] outline-none transition focus:border-[#007aff]/50 focus:ring-2 focus:ring-[#007aff]/20"
         />
         <button
           type="button"
-          className="min-h-9 shrink-0 rounded-[4px] bg-[#007aff] px-3 py-1.5 text-sm font-medium text-[#fdfcfc] transition hover:bg-[#0066d9] active:scale-95"
+          className="min-h-11 shrink-0 rounded-lg bg-[#007aff] px-5 py-2 text-sm font-medium text-white transition hover:bg-[#0056b3]"
           onClick={submit}
         >
           回答
         </button>
         <button
           type="button"
-          className="min-h-9 shrink-0 rounded-[4px] border border-[#383232] bg-[#252222] px-3 py-1.5 text-sm text-[#9a9898] transition hover:bg-[#252222] active:scale-95"
+          className="min-h-11 shrink-0 rounded-lg border border-[#e5e2e0] bg-[#f8f7f7] px-4 py-2 text-sm text-[#6f6c6c] transition hover:bg-[#f0efef]"
           onClick={skip}
         >
           跳过

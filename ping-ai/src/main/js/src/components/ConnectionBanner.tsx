@@ -13,7 +13,7 @@ export default function ConnectionBanner({ status }: Props) {
   if (status === "open") return null;
   return (
     <div
-      className="flex items-center justify-center gap-2 bg-[#ff9f0a]/20 px-4 py-1.5 text-xs text-[#ffb340]"
+      className="flex items-center justify-center gap-2 bg-[#a8071a]/20 px-4 py-1.5 text-xs text-[#a8071a]"
       role="status"
     >
       <span className="inline-block animate-pulse">●</span>
