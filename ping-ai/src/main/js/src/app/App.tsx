@@ -602,7 +602,7 @@ export default function App() {
               <button
                 type="button"
                 aria-label="打开会话列表"
-                className="text-sm text-[#6f6c6c] transition hover:text-[#201d1d] md:hidden"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#e5e2e0] bg-white text-lg text-[#6f6c6c] transition hover:border-[#007aff]/50 hover:text-[#007aff] md:hidden"
                 onClick={() => setDrawerOpen(true)}
               >
                 ☰
@@ -616,7 +616,7 @@ export default function App() {
                 type="button"
                 aria-label="新建会话"
                 title="新建会话"
-                className="text-sm text-[#6f6c6c] transition hover:text-[#201d1d]"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#e5e2e0] bg-white text-lg text-[#6f6c6c] transition hover:border-[#007aff]/50 hover:text-[#007aff]"
                 onClick={newDraft}
               >
                 +
@@ -625,10 +625,11 @@ export default function App() {
                 type="button"
                 aria-label="设置"
                 title="设置"
-                className="text-sm text-[#6f6c6c] transition hover:text-[#201d1d]"
+                className="flex h-9 items-center gap-1.5 rounded-lg border border-[#e5e2e0] bg-white px-3 text-sm text-[#6f6c6c] transition hover:border-[#007aff]/50 hover:text-[#007aff]"
                 onClick={() => setSettingsOpen(true)}
               >
-                ⚙
+                <span className="text-base leading-none">⚙</span>
+                <span>设置</span>
               </button>
             </header>
 
