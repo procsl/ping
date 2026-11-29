@@ -1,13 +1,11 @@
 /**
- * 消息功能列表（2026-11-29）：轻量行内功能入口（将来可扩展更多功能），
- * 当前只有一个「请求/响应」按钮——点击浮出面板（popover，锚定按钮），
- * 展示本次请求的消耗明细与原始请求/响应 JSON。
- *
- * 浮出式：absolute 定位在按钮附近，不用全屏遮罩、不遮挡底部输入区；
- * 点击外部或 Esc 关闭。
+ * 消息功能栏（2026-11-29）：每条助手消息下方的一排功能按钮区——
+ * 将来可扩展更多功能，当前只有一个「调试信息」按钮（代码图标 </>）；
+ * 点击后居中弹出请求信息面板（modal），点外部/Esc/关闭按钮收起，
+ * 面板不改变消息流的 DOM 布局（不影响聊天面板与滚动位置）。
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import JsonView from "./JsonView";
 import type { UsageInfo } from "../transport/aiTransport";
 
@@ -48,23 +46,15 @@ export default function MessageFeatures({
   requestData,
 }: Props) {
   const [show, setShow] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
 
-  // 点击外部 / Esc 关闭浮层
+  // Esc 收起（点外部由遮罩层处理）；面板打开时锁定 body 滚动，关闭后恢复
   useEffect(() => {
     if (!show) return;
-    const onDown = (e: MouseEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setShow(false);
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setShow(false);
     };
-    document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
+    return () => document.removeEventListener("keydown", onKey);
   }, [show]);
 
   if (!usage && !response && !requestData) return null;
@@ -75,90 +65,106 @@ export default function MessageFeatures({
     prompt && prompt > 0 && cached != null
       ? Math.min(100, (cached / prompt) * 100)
       : null;
-  const shortTokens =
-    usage?.total_tokens != null
-      ? usage.total_tokens >= 1000
-        ? `${(usage.total_tokens / 1000).toFixed(1)}k`
-        : String(usage.total_tokens)
-      : null;
 
   return (
-    <div ref={wrapRef} className="relative mt-1 inline-block text-xs">
-      {/* 轻量功能入口：图标 + 名称 + 用量（单行、极小占用） */}
-      <button
-        type="button"
-        aria-expanded={show}
-        className="inline-flex min-h-6 items-center gap-1.5 text-[#9a9898] transition hover:text-[#007aff]"
-        onClick={() => setShow((v) => !v)}
-      >
-        <span className="text-[#007aff]">▤</span>
-        <span>功能</span>
-        {shortTokens && <span className="text-[#b5b2b2]">{shortTokens}</span>}
-        <span className="text-[10px]">{show ? "▴" : "▾"}</span>
-      </button>
+    <>
+      {/* 功能按钮栏（当前：调试信息；将来在此追加更多按钮） */}
+      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          aria-label="调试信息"
+          title="查看本次请求/响应信息"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#e5e2e0] bg-[#f8f7f7] px-2 text-[#6f6c6c] transition hover:border-[#007aff]/50 hover:text-[#007aff]"
+          onClick={() => setShow(true)}
+        >
+          <span
+            aria-hidden="true"
+            className="font-mono text-xs tracking-tighter"
+          >
+            &lt;/&gt;
+          </span>
+        </button>
+      </div>
 
-      {/* 浮出面板：锚定按钮、absolute 定位——不遮挡底部输入 */}
+      {/* 居中弹层：fixed 覆盖层，不进入消息流——不改变聊天面板布局/滚动 */}
       {show && (
-        <div className="absolute left-0 top-full z-50 mt-1 max-h-[62vh] w-[min(88vw,42rem)] overflow-y-auto rounded-xl border border-[#e5e2e0] bg-[#fdfcfc] p-4 text-sm shadow-lg">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="font-semibold text-[#201d1d]">本次请求信息</span>
-            <button
-              type="button"
-              aria-label="关闭"
-              className="flex h-7 w-7 items-center justify-center text-lg text-[#9a9898] hover:text-[#201d1d]"
-              onClick={() => setShow(false)}
-            >
-              ×
-            </button>
-          </div>
-
-          {usage && (
-            <div className="mb-4">
-              <div className="mb-1 text-xs font-medium text-[#9a9898]">
-                消耗
-              </div>
-              <div className="divide-y divide-[#e5e2e0]">
-                <Row
-                  label="总计"
-                  value={`${fmt(usage.total_tokens)} tokens`}
-                  strong
-                />
-                <Row label="输入" value={fmt(usage.prompt_tokens)} />
-                <Row label="输出" value={fmt(usage.completion_tokens)} />
-                <div className="py-1">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[#6f6c6c]">缓存命中</span>
-                    <span className="text-[#3a3737]">
-                      {fmt(cached)}
-                      {cachePct != null && (
-                        <span className="text-[#9a9898]">
-                          （{cachePct.toFixed(1)}%）
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  {cachePct != null && (
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#f0efef]">
-                      <div
-                        className="h-full rounded-full bg-[#248a3d]"
-                        style={{ width: `${cachePct}%` }}
-                      />
-                    </div>
-                  )}
-                </div>
-                <Row label="推理" value={fmt(usage.reasoning_tokens)} />
-              </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-black/30"
+            onClick={() => setShow(false)}
+            role="presentation"
+          />
+          <div
+            className="relative flex max-h-[70vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#e5e2e0] bg-[#fdfcfc] shadow-lg"
+            role="dialog"
+            aria-modal="true"
+            aria-label="本次请求信息"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-[#e5e2e0] px-4 py-3">
+              <span className="text-sm font-semibold text-[#201d1d]">
+                本次请求信息
+              </span>
+              <button
+                type="button"
+                aria-label="关闭"
+                className="flex h-8 w-8 items-center justify-center text-lg text-[#9a9898] hover:text-[#201d1d]"
+                onClick={() => setShow(false)}
+              >
+                ×
+              </button>
             </div>
-          )}
-          {requestData && <JsonView label="原始请求数据" data={requestData} />}
-          {response !== undefined && response !== null && (
-            <JsonView label="原始响应数据" data={response} />
-          )}
-          {!usage && !requestData && response == null && (
-            <div className="text-[#9a9898]">本次请求暂无详细信息</div>
-          )}
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
+              {usage && (
+                <div className="mb-4">
+                  <div className="mb-1 text-xs font-medium text-[#9a9898]">
+                    消耗
+                  </div>
+                  <div className="divide-y divide-[#e5e2e0]">
+                    <Row
+                      label="总计"
+                      value={`${fmt(usage.total_tokens)} tokens`}
+                      strong
+                    />
+                    <Row label="输入" value={fmt(usage.prompt_tokens)} />
+                    <Row label="输出" value={fmt(usage.completion_tokens)} />
+                    <div className="py-1">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-[#6f6c6c]">缓存命中</span>
+                        <span className="text-[#3a3737]">
+                          {fmt(cached)}
+                          {cachePct != null && (
+                            <span className="text-[#9a9898]">
+                              （{cachePct.toFixed(1)}%）
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      {cachePct != null && (
+                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#f0efef]">
+                          <div
+                            className="h-full rounded-full bg-[#248a3d]"
+                            style={{ width: `${cachePct}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <Row label="推理" value={fmt(usage.reasoning_tokens)} />
+                  </div>
+                </div>
+              )}
+              {requestData && (
+                <JsonView label="原始请求数据" data={requestData} />
+              )}
+              {response !== undefined && response !== null && (
+                <JsonView label="原始响应数据" data={response} />
+              )}
+              {!usage && !requestData && response == null && (
+                <div className="text-[#9a9898]">本次请求暂无详细信息</div>
+              )}
+            </div>
+          </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
