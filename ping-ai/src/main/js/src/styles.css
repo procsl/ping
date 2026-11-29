@@ -116,6 +116,130 @@ body {
   background: transparent;
 }
 
+/* ===== Markdown 正文 + 代码高亮（opencode 浅色） ===== */
+.markdown-body > *:first-child {
+  margin-top: 0;
+}
+.markdown-body > *:last-child {
+  margin-bottom: 0;
+}
+.markdown-body p {
+  margin: 0.5rem 0;
+}
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  margin: 1rem 0 0.5rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #201d1d;
+}
+.markdown-body h1 {
+  font-size: 1.4rem;
+}
+.markdown-body h2 {
+  font-size: 1.2rem;
+}
+.markdown-body h3 {
+  font-size: 1.1rem;
+}
+.markdown-body ul,
+.markdown-body ol {
+  margin: 0.5rem 0;
+  padding-left: 1.5rem;
+}
+.markdown-body ul {
+  list-style: disc;
+}
+.markdown-body ol {
+  list-style: decimal;
+}
+.markdown-body li {
+  margin: 0.2rem 0;
+}
+.markdown-body blockquote {
+  margin: 0.5rem 0;
+  padding: 0.2rem 0.8rem;
+  border-left: 3px solid #007aff;
+  color: #6a6767;
+}
+.markdown-body table {
+  margin: 0.5rem 0;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid #e5e2e0;
+  padding: 0.35rem 0.6rem;
+  text-align: left;
+}
+.markdown-body th {
+  background: #f0efef;
+  font-weight: 600;
+}
+.markdown-body :not(pre) > code {
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+  background: #f0efef;
+  color: #d70015;
+  font-size: 0.9em;
+}
+.markdown-body pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+
+/* highlight.js 主题（github-light 风格，与 opencode 浅色一致） */
+.hljs {
+  color: #201d1d;
+  background: transparent;
+}
+.hljs-comment,
+.hljs-quote {
+  color: #9a9898;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-link {
+  color: #d70015;
+}
+.hljs-string,
+.hljs-title,
+.hljs-name,
+.hljs-type,
+.hljs-attribute,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-addition {
+  color: #248a3d;
+}
+.hljs-number,
+.hljs-meta,
+.hljs-built_in,
+.hljs-builtin-name,
+.hljs-params {
+  color: #a8071a;
+}
+.hljs-attr,
+.hljs-variable,
+.hljs-template-variable {
+  color: #0056b3;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+
 pre,
 code {
   font-family:

@@ -41,6 +41,7 @@ import ToolCallCard from "../components/ToolCallCard";
 import ReasoningCard from "../components/ReasoningCard";
 import SettingsDialog from "../components/SettingsDialog";
 import MessageMeta from "../components/MessageMeta";
+import MarkdownContent from "../components/MarkdownContent";
 import AskCard from "../components/AskCard";
 
 // ---------------------------------------------------------------------------
@@ -272,13 +273,7 @@ function AssistantText({
           {text.length} chars {open ? "▾" : "▸"}
         </span>
       </button>
-      {open && (
-        <div
-          className={`whitespace-pre-wrap break-words py-1.5 pl-5 text-sm leading-relaxed text-[#201d1d] ${running ? "caret" : ""}`}
-        >
-          {text}
-        </div>
-      )}
+      {open && <MarkdownContent text={text} running={running} />}
     </div>
   );
 }
