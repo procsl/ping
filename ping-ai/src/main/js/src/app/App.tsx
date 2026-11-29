@@ -146,23 +146,20 @@ function extractText(content: AppendMessage["content"]): string {
 }
 
 // ---------------------------------------------------------------------------
-// 消息渲染（opencode terminal 风格：用户输入 › prompt，助手正文纯文本流）
+// 消息渲染（用户消息右对齐气泡，AI 消息左侧纯文本流）
 // ---------------------------------------------------------------------------
 
 function UserMessage() {
   return (
-    <MessagePrimitive.Root className="flex justify-start px-3 py-1.5">
-      <div className="flex max-w-[92%] gap-2 md:max-w-[80%]">
-        <span className="shrink-0 text-[#007aff]">›</span>
-        <div className="whitespace-pre-wrap break-words text-sm leading-relaxed text-[#201d1d]">
-          <MessagePrimitive.Content
-            components={{
-              Text: UserText,
-              Image: UserImage,
-              Unstable_Audio: UserAudio,
-            }}
-          />
-        </div>
+    <MessagePrimitive.Root className="flex justify-end px-3 py-1.5">
+      <div className="max-w-[85%] rounded-lg bg-[#007aff]/10 px-4 py-2.5 text-sm leading-relaxed text-[#201d1d] md:max-w-[70%]">
+        <MessagePrimitive.Content
+          components={{
+            Text: UserText,
+            Image: UserImage,
+            Unstable_Audio: UserAudio,
+          }}
+        />
       </div>
     </MessagePrimitive.Root>
   );
