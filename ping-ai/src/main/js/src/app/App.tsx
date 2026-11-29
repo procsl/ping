@@ -40,7 +40,7 @@ import ErrorBlock from "../components/ErrorBlock";
 import ToolCallCard from "../components/ToolCallCard";
 import ReasoningCard from "../components/ReasoningCard";
 import SettingsDialog from "../components/SettingsDialog";
-import MessageMeta from "../components/MessageMeta";
+import MessageFeatures from "../components/MessageFeatures";
 import MarkdownContent from "../components/MarkdownContent";
 import AskCard from "../components/AskCard";
 
@@ -221,8 +221,8 @@ function AssistantMessage() {
             tools: { Fallback: ToolFallback },
           }}
         />
-        {/* 气泡下：消耗徽标 + 请求/响应详情面板（2026-11-27 观测面板） */}
-        <MessageMeta
+        {/* 功能列表：请求/响应详情弹出面板（2026-11-29） */}
+        <MessageFeatures
           usage={meta?.usage}
           response={meta?.response}
           requestData={meta?.requestData}
