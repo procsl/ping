@@ -13,6 +13,8 @@ type Props = {
   usage?: UsageInfo;
   response?: unknown;
   requestData?: string;
+  showSource?: boolean;
+  onToggleSource?: () => void;
 };
 
 function fmt(n?: number): string {
@@ -44,6 +46,8 @@ export default function MessageFeatures({
   usage,
   response,
   requestData,
+  showSource,
+  onToggleSource,
 }: Props) {
   const [show, setShow] = useState(false);
 
@@ -57,7 +61,8 @@ export default function MessageFeatures({
     return () => document.removeEventListener("keydown", onKey);
   }, [show]);
 
-  if (!usage && !response && !requestData) return null;
+  const hasDebug = !!(usage || response || requestData);
+  if (!hasDebug && !onToggleSource) return null;
 
   const prompt = usage?.prompt_tokens;
   const cached = usage?.cached_tokens;
@@ -84,6 +89,17 @@ export default function MessageFeatures({
             &lt;/&gt;
           </span>
         </button>
+        {onToggleSource && (
+          <button
+            type="button"
+            aria-label={showSource ? "显示渲染效果" : "显示 Markdown 源码"}
+            title={showSource ? "显示渲染效果" : "显示 Markdown 源码"}
+            className="inline-flex h-7 items-center rounded-md border border-[#e5e2e0] bg-[#f8f7f7] px-2 font-mono text-xs text-[#6f6c6c] transition hover:border-[#007aff]/50 hover:text-[#007aff]"
+            onClick={onToggleSource}
+          >
+            {showSource ? "渲染" : "源码"}
+          </button>
+        )}
       </div>
 
       {/* 居中弹层：fixed 覆盖层，不进入消息流——不改变聊天面板布局/滚动 */}

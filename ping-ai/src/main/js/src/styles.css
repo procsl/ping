@@ -34,6 +34,16 @@ body {
   color: var(--oc-fg);
   -webkit-font-smoothing: antialiased;
   overscroll-behavior-y: none;
+  overflow-x: hidden; /* 移动端禁止任何横向滚动条 */
+}
+
+/* 兜底：任何元素不得撑破视口宽度 */
+#root,
+main,
+.message-column,
+.markdown-body {
+  max-width: 100vw;
+  overflow-x: clip;
 }
 
 /* opencode 圆角：按钮/卡片 8px，输入框 12px */
@@ -170,12 +180,18 @@ body {
   margin: 0.5rem 0;
   border-collapse: collapse;
   font-size: 0.9rem;
+  width: 100%;
+  table-layout: fixed;
+  display: block;
+  overflow-x: auto;
 }
 .markdown-body th,
 .markdown-body td {
   border: 1px solid #e5e2e0;
   padding: 0.35rem 0.6rem;
   text-align: left;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .markdown-body th {
   background: #f0efef;
@@ -187,6 +203,8 @@ body {
   background: #f0efef;
   color: #d70015;
   font-size: 0.9em;
+  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 .markdown-body pre code {
   background: transparent;

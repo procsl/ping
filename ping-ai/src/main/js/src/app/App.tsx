@@ -43,6 +43,10 @@ import SettingsDialog from "../components/SettingsDialog";
 import MessageFeatures from "../components/MessageFeatures";
 import MarkdownContent from "../components/MarkdownContent";
 import AskCard from "../components/AskCard";
+import { createContext, useContext } from "react";
+
+/** 每条消息独立的「源码/渲染」切换状态（Text 与功能栏共享） */
+const ShowSourceContext = createContext(false);
 
 // ---------------------------------------------------------------------------
 // content（OpenAI 格式）→ assistant-ui ThreadMessage 转换
@@ -207,28 +211,33 @@ function AssistantMessage() {
     aiTransport.getSnapshot,
   );
   const meta = snap.messages.find((m) => m.key === message.id);
+  const [showSource, setShowSource] = useState(false);
   return (
-    <MessagePrimitive.Root className="flex justify-start px-3 py-1.5">
-      {/* 平级面板容器（Q53 移动优先重构）：不再套外层大白卡，
+    <ShowSourceContext.Provider value={showSource}>
+      <MessagePrimitive.Root className="flex justify-start px-3 py-1.5">
+        {/* 平级面板容器（Q53 移动优先重构）：不再套外层大白卡，
  思维链/正文/工具/消耗各自独立折叠、互不影响，单层间距不嵌套 */}
-      <div className="w-full space-y-1.5 md:max-w-[85%]">
-        <MessagePrimitive.Content
-          components={{
-            Text: AssistantText,
-            Image: UserImage,
-            Unstable_Audio: UserAudio,
-            Reasoning: AssistantReasoning,
-            tools: { Fallback: ToolFallback },
-          }}
-        />
-        {/* 功能列表：请求/响应详情弹出面板（2026-11-29） */}
-        <MessageFeatures
-          usage={meta?.usage}
-          response={meta?.response}
-          requestData={meta?.requestData}
-        />
-      </div>
-    </MessagePrimitive.Root>
+        <div className="w-full space-y-1.5 md:max-w-[85%]">
+          <MessagePrimitive.Content
+            components={{
+              Text: AssistantText,
+              Image: UserImage,
+              Unstable_Audio: UserAudio,
+              Reasoning: AssistantReasoning,
+              tools: { Fallback: ToolFallback },
+            }}
+          />
+          {/* 功能列表：请求/响应详情弹出面板（2026-11-29） */}
+          <MessageFeatures
+            usage={meta?.usage}
+            response={meta?.response}
+            requestData={meta?.requestData}
+            showSource={showSource}
+            onToggleSource={() => setShowSource((v) => !v)}
+          />
+        </div>
+      </MessagePrimitive.Root>
+    </ShowSourceContext.Provider>
   );
 }
 
@@ -244,7 +253,7 @@ function AssistantReasoning({
 }
 
 /**
- * 正文：直接输出 Markdown（无 assistant 状态行、无卡片边框）。
+ * 正文：默认 Markdown 渲染；功能栏「源码/渲染」切换后展示原始 Markdown 文本。
  */
 function AssistantText({
   text,
@@ -254,6 +263,15 @@ function AssistantText({
   status?: { type: string };
 }) {
   const running = status?.type === "running";
+  const showSource = useContext(ShowSourceContext);
+  if (showSource) {
+    return (
+      <pre className="my-1 whitespace-pre-wrap break-words rounded-lg border border-[#e5e2e0] bg-[#f8f7f7] p-3 font-mono text-base leading-7 text-[#111111]">
+        {text}
+        {running && <span className="caret ml-0.5" />}
+      </pre>
+    );
+  }
   return <MarkdownContent text={text} running={running} />;
 }
 
@@ -617,7 +635,7 @@ export default function App() {
             <ThreadPrimitive.Root className="flex min-h-0 flex-1 flex-col">
               <ThreadPrimitive.Viewport
                 ref={viewportRef}
-                className="min-h-0 flex-1 overflow-y-auto"
+                className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
                 onScroll={onViewportScroll}
               >
                 <div className="message-column flex min-h-full flex-col py-2">
