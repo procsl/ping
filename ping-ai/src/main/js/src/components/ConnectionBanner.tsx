@@ -3,21 +3,21 @@
  * resumed-by-api 场景不出横幅（该场景连接正常，只有数据恢复）。
  */
 
-import type {ChannelStatus} from '../transport/wsChannel';
+import type { ChannelStatus } from "../transport/wsChannel";
 
 type Props = {
-    status: ChannelStatus;
+  status: ChannelStatus;
 };
 
-export default function ConnectionBanner({status}: Props) {
-    if (status === 'open') return null;
-    return (
-        <div
-            className="flex items-center justify-center gap-2 bg-amber-100 px-4 py-1.5 text-xs text-amber-800"
-            role="status"
-        >
-            <span className="inline-block animate-pulse">●</span>
-            {status === 'connecting' ? '连接中…' : '连接断开，重连中…'}
-        </div>
-    );
+export default function ConnectionBanner({ status }: Props) {
+  if (status === "open") return null;
+  return (
+    <div
+      className="flex items-center justify-center gap-2 bg-[#ff9f0a]/20 px-4 py-1.5 text-xs text-[#ffb340]"
+      role="status"
+    >
+      <span className="inline-block animate-pulse">●</span>
+      {status === "connecting" ? "连接中…" : "连接断开，重连中…"}
+    </div>
+  );
 }

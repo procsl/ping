@@ -101,5 +101,6 @@
 - Boot **4.2.0 + springdoc 3.2.1**：swagger-core 3.0 起 `ModelResolver` 只接受 Jackson 3 mapper（`tools.jackson.databind.ObjectMapper`）；`RestWebAutoConfiguration.modelResolver` 改为从容器取 Boot 自动配置的 Jackson 3 mapper（properties 已配 SNAKE_CASE）。swagger 注解 artifact `swagger-annotations-jakarta` 已改名回 `swagger-annotations`（3.0.0）
 - `ping-ai` 的 H2 是**文件库** `~/.lwl/db/ping_ai_db`（与媒体目录 `~/.lwl/files` 同居；同实例运行时文件被独占，无法另开 shell 直连）；可改设置（模型/默认提示词）走 `GET|PUT /v1/ai/config`，模型列表实时从供应商 `/v1/models` 加载（60s 缓存）
 - `ping-ai` 有**观测面板**（气泡下 `▤ N tokens`）：usage/response 进 content JSON、原始请求进 `ai_message.request_data` 独立列（防嵌套膨胀）；WS 零新增帧。取 usage 必须先于 `getResult()==null` 判空（流末尾 usage 帧 generations 为空）。无头截图注意：headless shell（arm64）`deviceScaleFactor:2` 合成异常，用 dsf=1
+- `ping-ai` 前端 UI 为 **opencode terminal-native 风格**（S9）：暖近黑 `#201d1d`、等宽优先、4px 圆角、无阴影、`›` prompt 输入行——用户明确要求"专业正统"，勿退回亮色气泡风格
 - `.opencode/` 被 gitignore（skills/commands 仅本地）
 - 拷问类 skill `grill-me`、`grill-with-docs` 在 `.agents/skills/`，根目录 `skills-lock.json` 跟踪，更新用 `npx skills update`
