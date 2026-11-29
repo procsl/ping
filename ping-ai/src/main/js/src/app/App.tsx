@@ -244,8 +244,7 @@ function AssistantReasoning({
 }
 
 /**
- * 正文（opencode terminal 风格）：纯文本流，无卡片边框；
- * 顶部保留极简状态行（生成中 / 已中断 / 字数），默认展开可收起。
+ * 正文：直接输出 Markdown（无 assistant 状态行、无卡片边框）。
  */
 function AssistantText({
   text,
@@ -254,28 +253,8 @@ function AssistantText({
   text: string;
   status?: { type: string };
 }) {
-  const [open, setOpen] = useState(true);
   const running = status?.type === "running";
-  const incomplete = status?.type === "incomplete";
-  return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        className="flex min-h-6 w-full items-center gap-2 text-left text-[11px] text-[#9a9898] transition hover:text-[#6f6c6c]"
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="text-[#007aff]">◆</span>
-        <span>assistant</span>
-        {running && <span className="text-[#0056b3]">● streaming</span>}
-        {incomplete && <span className="text-[#a8071a]">interrupted</span>}
-        <span className="ml-auto">
-          {text.length} chars {open ? "▾" : "▸"}
-        </span>
-      </button>
-      {open && <MarkdownContent text={text} running={running} />}
-    </div>
-  );
+  return <MarkdownContent text={text} running={running} />;
 }
 
 /** 工具 part → 折叠卡片（Q52 默认折叠） */

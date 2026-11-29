@@ -1,7 +1,7 @@
 /**
- * 思维链（opencode 风格）：「已思考 · N 字 ▾」轻量折叠行——
- * 展开内容在自身下方撑开（正常文档流，不影响上方文字），无外框包裹。
- * 流式思考默认展开，结束后折叠；尊重 prefers-reduced-motion。
+ * 思维链（opencode 风格）：「使用了 1 个 思考 ▾」轻量折叠行，
+ * 与工具调用行同款；展开内容在自身下方撑开（正常文档流，不影响上方文字）。
+ * 流式思考默认展开，结束后折叠。
  */
 
 import { useEffect, useState } from "react";
@@ -21,7 +21,7 @@ export default function ReasoningCard({ text, running }: Props) {
 
   if (!text) return null;
 
-  const summary = running ? "思考中…" : `已思考 · ${text.length} 字`;
+  const label = running ? "思考中…" : "使用了 1 个 思考";
 
   return (
     <div className="my-1.5 text-sm">
@@ -31,20 +31,16 @@ export default function ReasoningCard({ text, running }: Props) {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        <span
-          className={
-            running ? "animate-pulse text-[#007aff]" : "text-[#9a9898]"
-          }
-        >
-          🧠
+        <span className={running ? "text-[#007aff]" : "text-[#248a3d]"}>
+          {running ? "⟳" : "✓"}
         </span>
-        <span>{summary}</span>
+        <span>{label}</span>
         <span className="text-xs text-[#9a9898]">{open ? "▴" : "▾"}</span>
       </button>
       {open && (
-        <div className="reasoning-body mt-1 border-l-2 border-[#e5e2e0] py-1 pl-5 text-sm italic leading-relaxed text-[#6f6c6c]">
+        <div className="reasoning-body mt-1 border-l-2 border-[#e5e2e0] py-1 pl-5 text-sm leading-relaxed text-[#6f6c6c]">
           {text}
-          {running && <span className="caret ml-0.5 not-italic" />}
+          {running && <span className="caret ml-0.5" />}
         </div>
       )}
     </div>
