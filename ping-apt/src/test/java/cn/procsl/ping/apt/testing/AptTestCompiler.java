@@ -194,13 +194,18 @@ public final class AptTestCompiler {
         }
         try (Stream<Path> stream = Files.walk(root)) {
             for (Path path : (Iterable<Path>) stream::iterator) {
-                if (Files.isRegularFile(path) && path.getFileName().toString().endsWith(".java")) {
+                if (Files.isRegularFile(path) && isGenerated(path)) {
                     String relative = root.relativize(path).toString().replace('\\', '/');
                     result.put(relative, Files.readString(path, StandardCharsets.UTF_8));
                 }
             }
         }
         return result;
+    }
+
+    private static boolean isGenerated(Path path) {
+        String name = path.getFileName().toString();
+        return name.endsWith(".java") || name.endsWith(".properties") || name.endsWith(".xml");
     }
 
     /** 基于字符串的源文件。 */

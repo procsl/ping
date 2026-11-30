@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 由 ping-apt 从模板生成; 占位符 ${...}/@...@ 取 Maven 项目属性; 项目已有同名 logback.xml 则不覆盖 -->
+<configuration scan="false">
+    <!-- 模块名称 -->
+    <contextName>${module.name}</contextName>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss} %-5level %red([%thread]) %boldMagenta(%logger{50}) %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>
