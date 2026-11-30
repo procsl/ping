@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.ai.service;
 
+import cn.procsl.ping.boot.ai.config.AgentProperties;
 import cn.procsl.ping.boot.ai.domain.AiMessage;
 import cn.procsl.ping.boot.ai.domain.repository.AiMessageRepository;
 import cn.procsl.ping.boot.ai.dto.MessageDTO;
@@ -9,13 +10,9 @@ import tools.jackson.databind.ObjectMapper;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,7 +30,7 @@ public class MessageQueryService {
     final SessionService sessionService;
     final MediaService mediaService;
     final ObjectMapper objectMapper;
-    final cn.procsl.ping.boot.ai.config.PingAiProperties properties;
+    final AgentProperties properties;
 
     @Transactional(readOnly = true)
     public List<MessageDTO> history(Long sessionId, Long cursorId, String direction, Integer limit) {

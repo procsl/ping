@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.orchestrator;
 
-import cn.procsl.ping.boot.ai.config.PingAiProperties;
+import cn.procsl.ping.boot.ai.config.AgentProperties;
 import cn.procsl.ping.boot.ai.tools.AskUserTool;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import tools.jackson.databind.JsonNode;
@@ -20,10 +20,10 @@ import java.util.List;
  */
 public class ChatStateMachine {
 
-    final PingAiProperties properties;
+    final AgentProperties properties;
     final ObjectMapper objectMapper;
 
-    public ChatStateMachine(PingAiProperties properties, ObjectMapper objectMapper) {
+    public ChatStateMachine(AgentProperties properties, ObjectMapper objectMapper) {
         this.properties = properties;
         this.objectMapper = objectMapper;
     }

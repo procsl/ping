@@ -1,8 +1,7 @@
 package cn.procsl.ping.boot.ai.channel;
 
-import cn.procsl.ping.boot.ai.config.PingAiProperties;
+import cn.procsl.ping.boot.ai.config.AgentProperties;
 import cn.procsl.ping.boot.ai.orchestrator.ChatRuntime;
-import cn.procsl.ping.boot.ai.orchestrator.ChatOrchestrator;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -29,12 +28,12 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class AiWebSocketHandler extends TextWebSocketHandler {
+public class AgentWebSocketHandler extends TextWebSocketHandler {
 
     final ChatRuntime runtime;
     final ChannelRegistry registry;
     final ObjectMapper objectMapper;
-    final PingAiProperties properties;
+    final AgentProperties properties;
 
     /**
      * 连接 id → 活跃连接与最后收帧时间

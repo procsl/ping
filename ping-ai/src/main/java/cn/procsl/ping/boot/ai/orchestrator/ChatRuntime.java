@@ -3,9 +3,8 @@ package cn.procsl.ping.boot.ai.orchestrator;
 import cn.procsl.ping.boot.ai.channel.ChannelRegistry;
 import cn.procsl.ping.boot.ai.channel.WsFrames.AskFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.DoneFrame;
-import cn.procsl.ping.boot.ai.channel.WsFrames.ErrorFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.QueuedFrame;
-import cn.procsl.ping.boot.ai.config.PingAiProperties;
+import cn.procsl.ping.boot.ai.config.AgentProperties;
 import cn.procsl.ping.boot.ai.tools.AskUserTool;
 import cn.procsl.ping.boot.ai.domain.AiMessage;
 import lombok.extern.slf4j.Slf4j;
@@ -41,7 +40,7 @@ public class ChatRuntime {
     final ChatOrchestrator helpers;
     final ChatStateMachine machine;
     final ChannelRegistry registry;
-    final PingAiProperties properties;
+    final AgentProperties properties;
 
     /** sessionId → 状态机状态（每会话一份，短临界区串行化事件） */
     final ConcurrentMap<Long, ChatState> states = new ConcurrentHashMap<>();
@@ -56,7 +55,7 @@ public class ChatRuntime {
     });
 
     public ChatRuntime(ChatOrchestrator helpers, ChannelRegistry registry,
-                       PingAiProperties properties, ObjectMapper objectMapper) {
+                       AgentProperties properties, ObjectMapper objectMapper) {
         this.helpers = helpers;
         this.registry = registry;
         this.properties = properties;

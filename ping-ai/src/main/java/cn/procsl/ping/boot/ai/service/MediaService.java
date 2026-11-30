@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.service;
 
-import cn.procsl.ping.boot.ai.config.PingAiProperties;
+import cn.procsl.ping.boot.ai.config.AgentProperties;
 import cn.procsl.ping.boot.ai.dto.UploadDTO;
 import cn.procsl.ping.boot.common.utils.Base62;
 import cn.procsl.ping.boot.web.cipher.CipherLockupService;
@@ -24,8 +24,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
-import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -49,7 +47,7 @@ public class MediaService {
 
     static final Map<String, String> ALLOWED_PREFIX = Map.of("image", "image", "audio", "audio");
 
-    final PingAiProperties properties;
+    final AgentProperties properties;
     final CipherLockupService cipherLockupService;
     final ObjectMapper objectMapper;
 

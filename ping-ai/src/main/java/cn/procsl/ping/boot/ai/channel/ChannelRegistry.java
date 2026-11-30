@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.channel;
 
-import cn.procsl.ping.boot.ai.config.PingAiProperties;
+import cn.procsl.ping.boot.ai.config.AgentProperties;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
@@ -12,7 +12,6 @@ import org.springframework.web.socket.WebSocketSession;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -32,7 +31,7 @@ import java.util.concurrent.TimeUnit;
 public class ChannelRegistry {
 
     final ObjectMapper objectMapper;
-    final PingAiProperties properties;
+    final AgentProperties properties;
 
     /**
      * sessionId → 当前绑定的连接

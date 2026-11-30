@@ -1,26 +1,19 @@
 package cn.procsl.ping.boot.ai.orchestrator;
 
 import cn.procsl.ping.boot.ai.channel.ChannelRegistry;
-import cn.procsl.ping.boot.ai.channel.WsFrames.AskFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.DoneFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.ErrorFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.MessageEnvelope;
 import cn.procsl.ping.boot.ai.channel.WsFrames.MessageFrame;
-import cn.procsl.ping.boot.ai.channel.WsFrames.QueuedFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.ReasoningFrame;
-import cn.procsl.ping.boot.ai.channel.WsFrames.ResumedByApiFrame;
 import cn.procsl.ping.boot.ai.channel.WsFrames.TokenFrame;
-import cn.procsl.ping.boot.ai.channel.WsFrames.ToolEndFrame;
-import cn.procsl.ping.boot.ai.channel.WsFrames.ToolStartFrame;
-import cn.procsl.ping.boot.ai.config.PingAiProperties;
+import cn.procsl.ping.boot.ai.config.AgentProperties;
 import cn.procsl.ping.boot.ai.domain.AiMessage;
-import cn.procsl.ping.boot.ai.domain.AiSession;
 import cn.procsl.ping.boot.ai.domain.repository.AiMessageRepository;
 import cn.procsl.ping.boot.ai.service.ConfigService;
 import cn.procsl.ping.boot.ai.service.MediaService;
 import cn.procsl.ping.boot.ai.service.PromptService;
 import cn.procsl.ping.boot.ai.service.SessionService;
-import cn.procsl.ping.boot.ai.tools.AskUserTool;
 import cn.procsl.ping.boot.ai.tools.ToolProvider;
 import cn.procsl.ping.boot.jpa.domain.id.SegmentIdentifierGenerator;
 import com.openai.models.completions.CompletionUsage;
@@ -50,25 +43,13 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.MimeType;
-import org.springframework.web.socket.WebSocketSession;
 import reactor.core.Disposable;
-import reactor.core.publisher.Flux;
 
 import java.time.LocalDateTime;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 一轮对话的编排（Q20 排队、Q11 工具循环上限、Q26 stop、Q40 断线继续、Q43 边生成边写、Q44 副本）。
@@ -94,7 +75,7 @@ public class ChatOrchestrator {
     /** ask_user 等待回答上限（分钟，闹钟兜底） */
     static final long ASK_TIMEOUT_MINUTES = 5;
 
-    final PingAiProperties properties;
+    final AgentProperties properties;
     final PromptService promptService;
     final ConfigService configService;
     final SessionService sessionService;

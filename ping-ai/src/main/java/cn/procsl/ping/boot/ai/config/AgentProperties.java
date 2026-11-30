@@ -12,7 +12,7 @@ import org.springframework.util.unit.DataUnit;
  */
 @Getter
 @Component
-public class PingAiProperties {
+public class AgentProperties {
 
     /**
      * 工具循环上限（Q11，默认 10 次）
