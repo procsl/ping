@@ -10,6 +10,9 @@ import javax.lang.model.type.TypeMirror;
 import java.util.List;
 import java.util.function.BiFunction;
 
+/**
+ * 可组合的 {@link AnnotationValueVisitor}: 每种注解值类型对应一个可选回调, 未设置时返回 {@code null}。
+ */
 @NoArgsConstructor
 public class SimpleAnnotationValueVisitor<OUT, IN> implements AnnotationValueVisitor<OUT, IN> {
 
@@ -28,25 +31,6 @@ public class SimpleAnnotationValueVisitor<OUT, IN> implements AnnotationValueVis
     private BiFunction<AnnotationMirror, IN, OUT> visitAnnotation;
     private BiFunction<List<? extends AnnotationValue>, IN, OUT> visitArray;
     private BiFunction<AnnotationValue, IN, OUT> visitUnknown;
-
-
-    {
-        BiFunction<AnnotationValue, Object, AnnotationValue> visitSelf = (e, s) -> e;
-        BiFunction<Boolean, Object, Boolean> visitBooleanSelf = (e, s) -> e;
-        BiFunction<Byte, Object, Byte> visitByteSelf = (e, s) -> e;
-        BiFunction<Character, Object, Character> visitCharSelf = (e, s) -> e;
-        BiFunction<Double, Object, Double> visitDoubleSelf = (e, s) -> e;
-        BiFunction<Float, Object, Float> visitFloatSelf = (e, s) -> e;
-        BiFunction<Integer, Object, Integer> visitIntSelf = (e, s) -> e;
-        BiFunction<Long, Object, Long> visitLongSelf = (e, s) -> e;
-        BiFunction<Short, Object, Short> visitShortSelf = (e, s) -> e;
-        BiFunction<String, Object, String> visitStringSelf = (e, s) -> e;
-        BiFunction<TypeMirror, Object, TypeMirror> visitTypeSelf = (e, s) -> e;
-        BiFunction<VariableElement, Object, VariableElement> visitEnumConstantSelf = (e, s) -> e;
-        BiFunction<AnnotationMirror, Object, AnnotationMirror> visitAnnotationSelf = (e, s) -> e;
-        BiFunction<List<? extends AnnotationValue>, Object, List<? extends AnnotationValue>> visitArraySelf = (e, s) -> e;
-        BiFunction<AnnotationValue, Object, AnnotationValue> visitUnknownSelf = (e, s) -> e;
-    }
 
     @Override
     public OUT visit(AnnotationValue av, IN in) {

@@ -3,6 +3,7 @@ package cn.procsl.ping.apt.repository;
 import cn.procsl.ping.apt.AptUtils;
 import cn.procsl.ping.apt.SimpleAnnotationValueVisitor;
 import cn.procsl.ping.apt.SimpleElementVisitor;
+import cn.procsl.ping.apt.SimpleTypeVisitor;
 import com.squareup.javapoet.AnnotationSpec;
 import com.squareup.javapoet.ClassName;
 import com.squareup.javapoet.CodeBlock;
@@ -10,146 +11,237 @@ import com.squareup.javapoet.TypeSpec;
 
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.annotation.processing.RoundEnvironment;
-import javax.lang.model.element.*;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.AnnotationMirror;
+import javax.lang.model.element.AnnotationValue;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Elements;
-import java.text.SimpleDateFormat;
-import java.util.*;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import static cn.procsl.ping.apt.SimpleAnnotationValueVisitor.ofVisitArray;
-import static cn.procsl.ping.apt.SimpleAnnotationValueVisitor.ofVisitString;
-import static cn.procsl.ping.apt.SimpleElementVisitor.ofVisitPackage;
-import static cn.procsl.ping.apt.SimpleElementVisitor.ofVisitType;
 import static cn.procsl.ping.apt.SimpleTypeVisitor.ofVisitDeclared;
 import static javax.tools.Diagnostic.Kind.ERROR;
 import static javax.tools.Diagnostic.Kind.WARNING;
 
+/**
+ * 处理 {@code cn.procsl.ping.boot.jpa.support.RepositoryCreator} 注解的 {@link TargetElementProcessor}。
+ * <p>
+ * 为标注的实体生成一个 Spring Data JPA Repository 接口。
+ * <p>
+ * 相比原实现修复的 case:
+ * <ul>
+ *   <li>{@code @Indexed} 条件判断**反转**(原代码在类不存在时才添加);</li>
+ *   <li>类存在性检查不再用 {@code Class.forName}(检查的是处理器 classloader),
+ *       改用 {@link Elements#getTypeElement(CharSequence)}(检查被编译代码的 classpath);</li>
+ *   <li>{@code repositories = {}} 显式空数组不再回落到默认值;</li>
+ *   <li>嵌套实体包名解析改用 {@link Elements#getPackageOf(Element)}(原实现取 enclosing element 会 NPE);</li>
+ *   <li>匿名包实体生成到 {@code repository} 包而不是非法的 {@code .repository};</li>
+ *   <li>{@code @Generated} 输出**可复现**(移除时间戳);</li>
+ *   <li>注解镜像为 {@code null} 时不再 NPE;</li>
+ *   <li>仓库名/包名合法性校验。</li>
+ * </ul>
+ */
 final class RepositoryCreatorVisitor implements TargetElementProcessor {
 
-    final String repository_creator_class = "cn.procsl.ping.boot.jpa.support.RepositoryCreator";
-    final String entity_class = "jakarta.persistence.Entity";
-    final String id = "jakarta.persistence.Id";
-    final String type_spec = "com.squareup.javapoet.TypeSpec";
-    final SimpleElementVisitor<TypeElement, Object> visitor = SimpleElementVisitor.ofVisitType((e, s) -> e);
-    final Map<String, RepositoryProcessor> processor = new HashMap<>();
+    /** RepositoryCreator 注解规范名 */
+    static final String REPOSITORY_CREATOR_CLASS = "cn.procsl.ping.boot.jpa.support.RepositoryCreator";
+    /** jakarta.persistence.Entity 注解规范名 */
+    static final String JPA_ENTITY_CLASS = "jakarta.persistence.Entity";
+    /** Spring @Repository 注解规范名 */
+    static final String SPRING_REPOSITORY_CLASS = "org.springframework.stereotype.Repository";
+    /** Spring @Indexed 注解规范名 */
+    static final String SPRING_INDEXED_CLASS = "org.springframework.stereotype.Indexed";
+    /** JDK @Generated 注解规范名 */
+    static final String JAVAX_GENERATED_CLASS = "javax.annotation.processing.Generated";
 
-    final RepositoryProcessor empty = (a, b, c, d, e, f, g, h) ->
-        a.getMessager().printMessage(ERROR, "无法处理的类型: " + g.toString(), c);
+    private static final SimpleElementVisitor<TypeElement, Object> TYPE_ELEMENT_VISITOR =
+        SimpleElementVisitor.ofVisitType((e, s) -> e);
+    private static final SimpleAnnotationValueVisitor<String, Object> STRING_VALUE =
+        SimpleAnnotationValueVisitor.ofVisitString((s, a) -> s);
+    private static final SimpleAnnotationValueVisitor<TypeMirror, Object> TYPE_VALUE =
+        SimpleAnnotationValueVisitor.ofVisitType((e, o) -> e);
+    private static final SimpleTypeVisitor<DeclaredType, Object> DECLARED_VALUE = ofVisitDeclared((e, o) -> e);
+
+    /** Spring Data 仓库接口 -> 处理器 */
+    private final Map<String, RepositoryProcessor> processors = new HashMap<>();
+
+    /** JPA 主键解析器 */
+    private final JpaIdResolver idResolver = new JpaIdResolver();
+
+    /** 未知仓库接口处理器: 输出错误诊断 */
+    private final RepositoryProcessor unknownRepository = (env, roundEnv, entity, mirror, builder, repositoryValue,
+                                                           repositoryElement, idMirror) ->
+        env.getMessager().printMessage(ERROR, "无法处理的仓库类型: " + repositoryElement.getQualifiedName()
+            + "(支持: " + processors.keySet() + ")", entity);
 
     {
-        var a = new JpaIdAndEntityRepositoryProcessor("org.springframework.data.jpa.repository.JpaRepository");
-        var b = new JpaIdAndEntityRepositoryProcessor("org.springframework.data.jpa.repository.ListCrudRepository");
-        var c = new JpaIdAndEntityRepositoryProcessor("org.springframework.data.jpa.repository.ListPagingAndSortingRepository");
-        var d = new JpaIdAndEntityRepositoryProcessor("org.springframework.data.jpa.repository.CrudRepository");
-        var e = new JpaIdAndEntityRepositoryProcessor("org.springframework.data.jpa.repository.Repository");
-        var f = new EntityRepositoryProcessor("org.springframework.data.jpa.repository.JpaSpecificationExecutor");
-        var g = new EntityRepositoryProcessor("org.springframework.data.jpa.repository.QueryByExampleExecutor");
-        processor.put(a.getName(), a);
-        processor.put(b.getName(), b);
-        processor.put(c.getName(), c);
-        processor.put(d.getName(), d);
-        processor.put(e.getName(), e);
-        processor.put(f.getName(), f);
-        processor.put(g.getName(), g);
+        // JPA 专属仓库
+        register("org.springframework.data.jpa.repository.JpaRepository",
+            new JpaIdAndEntityRepositoryProcessor("org.springframework.data.jpa.repository.JpaRepository"));
+        register("org.springframework.data.jpa.repository.JpaSpecificationExecutor",
+            new EntityRepositoryProcessor("org.springframework.data.jpa.repository.JpaSpecificationExecutor"));
+        // Spring Data Commons 通用仓库(注意包名是 org.springframework.data.repository.*, 不是 ...jpa.repository.*)
+        register("org.springframework.data.repository.ListCrudRepository",
+            new JpaIdAndEntityRepositoryProcessor("org.springframework.data.repository.ListCrudRepository"));
+        register("org.springframework.data.repository.ListPagingAndSortingRepository",
+            new JpaIdAndEntityRepositoryProcessor("org.springframework.data.repository.ListPagingAndSortingRepository"));
+        register("org.springframework.data.repository.CrudRepository",
+            new JpaIdAndEntityRepositoryProcessor("org.springframework.data.repository.CrudRepository"));
+        register("org.springframework.data.repository.Repository",
+            new JpaIdAndEntityRepositoryProcessor("org.springframework.data.repository.Repository"));
+        register("org.springframework.data.repository.PagingAndSortingRepository",
+            new JpaIdAndEntityRepositoryProcessor("org.springframework.data.repository.PagingAndSortingRepository"));
+        register("org.springframework.data.repository.query.QueryByExampleExecutor",
+            new EntityRepositoryProcessor("org.springframework.data.repository.query.QueryByExampleExecutor"));
     }
 
+    private void register(String name, RepositoryProcessor processor) {
+        processors.put(name, processor);
+    }
 
     @Override
     public void build(ProcessingEnvironment env, RoundEnvironment roundEnv, TypeElement anno, Element target) {
-
-        TypeElement entity = target.accept(visitor, null);
+        TypeElement entity = target == null ? null : target.accept(TYPE_ELEMENT_VISITOR, null);
         if (entity == null) {
             return;
         }
 
-        var mirrors = entity.getAnnotationMirrors();
-        var annotationMirror = AptUtils.findAnnotation(env.getElementUtils(), mirrors, this.repository_creator_class);
+        // 从实体上重新定位 @RepositoryCreator 镜像(单注解形式; 重复注解形式由 RepositoryCreatorsVisitor 处理)
+        AnnotationMirror annotationMirror = AptUtils.findAnnotation(
+            env.getElementUtils(), entity.getAnnotationMirrors(), REPOSITORY_CREATOR_CLASS);
         this.build(env, roundEnv, entity, annotationMirror);
     }
 
-    private boolean check(ProcessingEnvironment env, TypeElement entity) {
-        var messager = env.getMessager();
-        if (!AptUtils.isAvailable(entity_class)) {
-            messager.printMessage(WARNING, "class_path环境找不到注解: " + entity, entity);
-            return true;
-        }
-
-        if (!AptUtils.isAvailable(type_spec)) {
-            messager.printMessage(ERROR, "class_path环境找不到注解: " + type_spec);
-            return true;
-        }
-        return false;
-    }
-
+    /**
+     * @param annotationMirror {@code @RepositoryCreator} 镜像; 为 {@code null} 时安全跳过
+     */
     public void build(ProcessingEnvironment env, RoundEnvironment roundEnv, TypeElement entity, AnnotationMirror annotationMirror) {
-        if (check(env, entity)) return;
+        if (annotationMirror == null) {
+            // 找不到 @RepositoryCreator 镜像(例如通过重复注解容器触发), 交由 RepositoryCreatorsVisitor 处理
+            return;
+        }
+        if (!check(env, entity)) {
+            return;
+        }
 
-        String className = this.createRepositoryClassName(env.getElementUtils(), entity, annotationMirror);
+        Elements elements = env.getElementUtils();
 
-        var builder = TypeSpec.interfaceBuilder(className).addModifiers(Modifier.PUBLIC);
+        // 警告: @RepositoryCreator 应标在 JPA 实体上
+        if (AptUtils.findAnnotation(elements, entity.getAnnotationMirrors(), JPA_ENTITY_CLASS) == null) {
+            env.getMessager().printMessage(WARNING,
+                "@RepositoryCreator 标注的类未标注 @jakarta.persistence.Entity, 生成的仓库可能无法被 Spring Data 使用: "
+                    + entity.getQualifiedName(), entity);
+        }
 
-        Supplier<Map<String, CodeBlock>> sup = () -> {
-            var value = CodeBlock.of("$S", this.getClass().getName());
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ");
-            sdf.setTimeZone(TimeZone.getTimeZone("UTC+8"));
-            String formattedDate = sdf.format(new Date());
-            var date = CodeBlock.of("$S", formattedDate);
-            return Map.of("value", value, "date", date);
-        };
+        // JPA 实体不应是泛型类
+        if (!entity.getTypeParameters().isEmpty()) {
+            env.getMessager().printMessage(ERROR,
+                "@RepositoryCreator 不支持泛型实体(JPA 实体不可含类型参数): " + entity.getQualifiedName(), entity);
+        }
 
-        this.addRequiredAnnotation(builder, "javax.annotation.processing.Generated", sup);
-        this.addRequiredAnnotation(builder, "org.springframework.stereotype.Repository", null);
-        this.addAnnotationIfExistsOnClassPath(builder, "org.springframework.stereotype.Indexed", null);
+        String className = createRepositoryClassName(env, elements, entity, annotationMirror);
+        if (className == null) {
+            return;
+        }
 
-        AnnotationValue value = AptUtils.findAnnotationValueOrDefaultValue(env.getElementUtils(), annotationMirror, "repositories");
+        TypeSpec.Builder builder = TypeSpec.interfaceBuilder(className).addModifiers(Modifier.PUBLIC);
 
-        do {
+        Supplier<Map<String, CodeBlock>> generatedArgs = () ->
+            Map.of("value", CodeBlock.of("$S", RepositoryCreatorVisitor.class.getName()));
 
-            if (value == null) {
-                break;
-            }
+        addRequiredAnnotation(builder, JAVAX_GENERATED_CLASS, generatedArgs);
+        addRequiredAnnotation(builder, SPRING_REPOSITORY_CLASS, null);
+        // @Indexed 仅在**确实存在**于 classpath 时添加(修复原反转判断)
+        addAnnotationIfExistsOnClassPath(elements, builder, SPRING_INDEXED_CLASS, null);
 
-            var arrays = value.accept(ofVisitArray((e, o) -> e), null);
-            if (arrays == null) {
-                break;
-            }
-            var visitType = SimpleAnnotationValueVisitor.ofVisitType((e, o) -> e);
-            var declared = ofVisitDeclared((e, o) -> e);
-            TypeMirror idMirror = this.findIdAnnotationMirror(env.getElementUtils(), entity, id);
-            for (AnnotationValue item : arrays) {
-                TypeMirror inf = item.accept(visitType, null);
-                if (inf == null) {
-                    continue;
-                }
-                DeclaredType repo = inf.accept(declared, null);
-                if (repo == null) {
-                    continue;
-                }
-                TypeElement repositoryType = repo.asElement().accept(ofVisitType((e, o) -> e), null);
-                if (repositoryType == null) {
-                    continue;
-                }
+        // 主键类型(懒计算: 只有需要 ID 的仓库才要求能解析出主键)
+        TypeMirror idMirror = null;
+        boolean idResolved = false;
 
-                try {
+        AnnotationValue value = AptUtils.findAnnotationValueOrDefaultValue(elements, annotationMirror, "repositories");
+        if (value != null) {
+            List<? extends AnnotationValue> arrays = value.accept(ofVisitArray((e, o) -> e), null);
+            if (arrays != null && !arrays.isEmpty()) {
+                for (AnnotationValue item : arrays) {
+                    TypeMirror inf = item.accept(TYPE_VALUE, null);
+                    if (inf == null) {
+                        continue;
+                    }
+                    DeclaredType repo = inf.accept(DECLARED_VALUE, null);
+                    if (repo == null) {
+                        continue;
+                    }
+                    if (!(repo.asElement() instanceof TypeElement repositoryType)) {
+                        continue;
+                    }
+
                     String key = repositoryType.getQualifiedName().toString();
-                    this.processor.getOrDefault(key, empty)
-                        .processor(env, roundEnv, entity, annotationMirror, builder, repo, repositoryType, idMirror);
-                } catch (RuntimeException ex) {
-                    env.getMessager().printMessage(ERROR, ex.getMessage(), entity);
+                    RepositoryProcessor processor = processors.getOrDefault(key, unknownRepository);
+                    boolean needsId = processor instanceof JpaIdAndEntityRepositoryProcessor;
+
+                    TypeMirror id = null;
+                    if (needsId) {
+                        if (!idResolved) {
+                            idMirror = findIdType(env, entity);
+                            idResolved = true;
+                        }
+                        id = idMirror;
+                    }
+
+                    try {
+                        processor.processor(env, roundEnv, entity, annotationMirror, builder, repo, repositoryType, id);
+                    } catch (RuntimeException ex) {
+                        env.getMessager().printMessage(ERROR,
+                            "处理仓库 " + key + " 失败: " + ex.getClass().getSimpleName() + ": " + ex.getMessage(), entity);
+                    }
                 }
             }
+        }
 
-        } while (false);
-
-        String packageName = this.createRepositoryPackageName(env.getElementUtils(), entity, annotationMirror);
+        String packageName = createRepositoryPackageName(elements, entity, annotationMirror);
+        if (packageName == null) {
+            return;
+        }
         AptUtils.writer(env.getMessager(), env.getFiler(), packageName, builder.build());
     }
 
+    /**
+     * 环境检查; 返回 {@code false} 表示跳过生成。
+     */
+    private boolean check(ProcessingEnvironment env, TypeElement entity) {
+        // @RepositoryCreator 本身就要求 classpath 上有 JPA + 本注解, 这里只校验 JPA 是否可见
+        if (!AptUtils.isAvailable(env.getElementUtils(), JPA_ENTITY_CLASS)) {
+            env.getMessager().printMessage(ERROR, "class_path 环境找不到注解: " + JPA_ENTITY_CLASS, entity);
+            return false;
+        }
+        return true;
+    }
 
+    private TypeMirror findIdType(ProcessingEnvironment env, TypeElement entity) {
+        Optional<TypeMirror> id = idResolver.findIdType(env.getElementUtils(), env.getTypeUtils(), entity);
+        if (id.isEmpty()) {
+            env.getMessager().printMessage(ERROR,
+                "无法确定主键类型: 实体 " + entity.getQualifiedName()
+                    + " 缺少 @jakarta.persistence.Id / @EmbeddedId / @IdClass, 无法生成带 ID 的仓库", entity);
+            return null;
+        }
+        return id.get();
+    }
+
+    /**
+     * 添加注解(必须存在, JavaPoet 仅引用其名字)。
+     */
     public void addRequiredAnnotation(TypeSpec.Builder builder, String clazz, Supplier<Map<String, CodeBlock>> getter) {
-
         AnnotationSpec.Builder annotation = AnnotationSpec.builder(ClassName.bestGuess(clazz));
         Map<String, CodeBlock> arguments = (getter != null) ? getter.get() : Collections.emptyMap();
         if (arguments != null) {
@@ -158,92 +250,64 @@ final class RepositoryCreatorVisitor implements TargetElementProcessor {
         builder.addAnnotation(annotation.build());
     }
 
-    public void addAnnotationIfExistsOnClassPath(TypeSpec.Builder builder, String clazz, Supplier<Map<String, CodeBlock>> arguments) {
-        if (!AptUtils.isAvailable(clazz)) {
-            this.addRequiredAnnotation(builder, clazz, arguments);
+    /**
+     * 仅当注解类在**被编译代码**的 classpath 上时才添加。
+     */
+    public void addAnnotationIfExistsOnClassPath(Elements elements, TypeSpec.Builder builder, String clazz,
+                                                 Supplier<Map<String, CodeBlock>> arguments) {
+        if (AptUtils.isAvailable(elements, clazz)) {
+            addRequiredAnnotation(builder, clazz, arguments);
         }
     }
-
 
     @Override
     public Set<String> getSupportedAnnotationTypes() {
-        return Collections.singleton(repository_creator_class);
+        return Collections.singleton(REPOSITORY_CREATOR_CLASS);
     }
 
-    private String createRepositoryClassName(Elements utils, TypeElement entity, AnnotationMirror repo) {
-
-        AnnotationValue annotation = AptUtils.findAnnotationValueOrDefaultValue(utils, repo, "repositoryName");
+    /**
+     * 计算生成的仓库接口名; 非法返回 {@code null}。
+     */
+    private String createRepositoryClassName(ProcessingEnvironment env, Elements elements, TypeElement entity, AnnotationMirror repo) {
         String name = null;
+        AnnotationValue annotation = AptUtils.findAnnotationValueOrDefaultValue(elements, repo, "repositoryName");
         if (annotation != null) {
-            name = annotation.accept(ofVisitString((s, a) -> s), null);
+            name = annotation.accept(STRING_VALUE, null);
+        }
+        if (name == null || name.isEmpty()) {
+            return entity.getSimpleName().toString() + "Repository";
+        }
+        if (!isSimpleName(name)) {
+            env.getMessager().printMessage(ERROR,
+                "非法的 repositoryName: [" + name + "], 必须是合法的 Java 简单类名", entity);
+            return null;
+        }
+        return name;
+    }
+
+    private boolean isSimpleName(String name) {
+        return !name.contains(".") && SourceVersion.isName(name);
+    }
+
+    /**
+     * 计算生成的仓库接口包名; 非法返回 {@code null}。
+     */
+    private String createRepositoryPackageName(Elements elements, TypeElement entity, AnnotationMirror repo) {
+        String name = null;
+        AnnotationValue annotation = AptUtils.findAnnotationValueOrDefaultValue(elements, repo, "packageName");
+        if (annotation != null) {
+            name = annotation.accept(STRING_VALUE, null);
         }
         if (name != null && !name.isEmpty()) {
-            return name;
+            return name; // 显式指定; 不做过度校验(交由 javac 校验包名合法性)
         }
-        return entity.getSimpleName().toString() + "Repository";
-    }
-
-    private String createRepositoryPackageName(Elements utils, TypeElement entity, AnnotationMirror repo) {
-        AnnotationValue annotation = AptUtils.findAnnotationValueOrDefaultValue(utils, repo, "packageName");
-        String name = null;
-        if (annotation != null) {
-            name = annotation.accept(ofVisitString((s, a) -> s), null);
+        // 用 getPackageOf 而不是 getEnclosingElement: 嵌套实体的 enclosing 是外层类, 不是 package
+        String packageName = elements.getPackageOf(entity).getQualifiedName().toString();
+        if (packageName.isEmpty()) {
+            // 匿名包: 不能生成 `.repository`, 退化为顶层 `repository` 包
+            return "repository";
         }
-        if (name != null && !name.isEmpty()) {
-            return name;
-        }
-        var packageType = entity.getEnclosingElement().accept(ofVisitPackage((s, p) -> s), null);
-        name = packageType.getQualifiedName().toString();
-        return name + ".repository";
-    }
-
-    private TypeMirror findIdAnnotationMirror(Elements utils, TypeElement entity, String id) {
-        List<? extends Element> elements = entity.getEnclosedElements();
-        for (Element element : elements) {
-            List<? extends AnnotationMirror> mirrors = element.getAnnotationMirrors();
-            AnnotationMirror mirror = AptUtils.findAnnotation(utils, mirrors, id);
-            if (mirror != null) {
-                return element.asType();
-            }
-        }
-
-        TypeMirror superClass = entity.getSuperclass();
-        if (superClass == null) {
-            return null;
-        }
-
-        DeclaredType superType = superClass.accept(ofVisitDeclared((e, a) -> e), null);
-        if (superType == null) {
-            return null;
-        }
-
-        TypeElement typeElement = superType.asElement().accept(ofVisitType((e, a) -> e), null);
-        if (typeElement == null) {
-            return null;
-        }
-
-        final String abstract_persistable = "org.springframework.data.jpa.domain.AbstractPersistable";
-
-        Name className = typeElement.getQualifiedName();
-        var ap = utils.getName(abstract_persistable);
-
-        if (ap.equals(className)) {
-            List<? extends TypeMirror> arguments = superType.getTypeArguments();
-            if (!arguments.isEmpty()) {
-                return arguments.getFirst();
-            }
-        }
-
-        final String persistable = "org.springframework.data.domain.Persistable";
-        var p = utils.getName(persistable);
-        if (p.equals(className)) {
-            List<? extends TypeMirror> arguments = superType.getTypeArguments();
-            if (!arguments.isEmpty()) {
-                return arguments.getFirst();
-            }
-        }
-
-        return findIdAnnotationMirror(utils, typeElement, id);
+        return packageName + ".repository";
     }
 
 }

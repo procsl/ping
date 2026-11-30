@@ -13,6 +13,14 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 @AutoService(Processor.class)
+/**
+ * ping-apt 的核心注解处理器。
+ * <p>
+ * 处理 {@code @RepositoryCreator} 及其重复注解容器 {@code @RepositoryCreator.RepositoryCreators},
+ * 为 JPA 实体生成 Spring Data JPA Repository 接口。
+ * <p>
+ * 说明: 支持的注解类型使用 javax.lang.model 的**规范名**(嵌套类型用 {@code .} 分隔, 不是 {@code $})。
+ */
 public class RepositoryAptProcessor extends AbstractProcessor {
 
     final ComposeProcessor processor = new ComposeProcessor();

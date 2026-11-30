@@ -67,6 +67,19 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- 单元测试 -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- 测试生成的 Spring Data JPA 仓库能否编译; 仅测试范围, 不污染处理器运行时 -->
+        <dependency>
+            <groupId>org.springframework.data</groupId>
+            <artifactId>spring-data-jpa</artifactId>
+            <scope>test</scope>
+        </dependency>
 
     </dependencies>
 
@@ -106,6 +119,15 @@
                         <arg>-parameters</arg>
                         <arg>-proc:full</arg>
                     </compilerArgs>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.4</version>
+                <configuration>
+                    <!-- 不要用 manifest-only booter jar, 否则内嵌编译拿不到完整 classpath -->
+                    <useManifestOnlyJar>false</useManifestOnlyJar>
                 </configuration>
             </plugin>
         </plugins>

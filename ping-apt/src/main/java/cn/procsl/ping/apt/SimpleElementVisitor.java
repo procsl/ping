@@ -2,9 +2,22 @@ package cn.procsl.ping.apt;
 
 import lombok.NoArgsConstructor;
 
-import javax.lang.model.element.*;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementVisitor;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.ModuleElement;
+import javax.lang.model.element.PackageElement;
+import javax.lang.model.element.RecordComponentElement;
+import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.TypeParameterElement;
+import javax.lang.model.element.VariableElement;
 import java.util.function.BiFunction;
 
+/**
+ * 可组合的 {@link ElementVisitor}: 每种元素类型对应一个可选回调, 未设置时返回 {@code null}。
+ * <p>
+ * 未命中任何具体回调时, 默认返回 {@code null}; {@link #visitUnknown} 回调单独处理未知元素。
+ */
 @NoArgsConstructor
 public class SimpleElementVisitor<OUT, IN> implements ElementVisitor<OUT, IN> {
 
@@ -14,6 +27,8 @@ public class SimpleElementVisitor<OUT, IN> implements ElementVisitor<OUT, IN> {
     private BiFunction<VariableElement, IN, OUT> visitVariable;
     private BiFunction<ExecutableElement, IN, OUT> visitExecutable;
     private BiFunction<TypeParameterElement, IN, OUT> visitTypeParameter;
+    private BiFunction<ModuleElement, IN, OUT> visitModule;
+    private BiFunction<RecordComponentElement, IN, OUT> visitRecordComponent;
     private BiFunction<Element, IN, OUT> visitUnknown;
 
     @Override
@@ -65,6 +80,22 @@ public class SimpleElementVisitor<OUT, IN> implements ElementVisitor<OUT, IN> {
     }
 
     @Override
+    public OUT visitModule(ModuleElement e, IN in) {
+        if (visitModule != null) {
+            return visitModule.apply(e, in);
+        }
+        return null;
+    }
+
+    @Override
+    public OUT visitRecordComponent(RecordComponentElement e, IN in) {
+        if (visitRecordComponent != null) {
+            return visitRecordComponent.apply(e, in);
+        }
+        return null;
+    }
+
+    @Override
     public OUT visitUnknown(Element e, IN in) {
         if (visitUnknown != null) {
             return visitUnknown.apply(e, in);
@@ -103,16 +134,27 @@ public class SimpleElementVisitor<OUT, IN> implements ElementVisitor<OUT, IN> {
     }
 
     public static <OUT, IN> SimpleElementVisitor<OUT, IN> ofVisitTypeParameter(final BiFunction<TypeParameterElement, IN, OUT> visitTypeParameter) {
-        SimpleElementVisitor<OUT, IN> tmp = new SimpleElementVisitor<OUT, IN>();
+        SimpleElementVisitor<OUT, IN> tmp = new SimpleElementVisitor<>();
         tmp.visitTypeParameter = visitTypeParameter;
         return tmp;
     }
 
-    public static <OUT, IN> SimpleElementVisitor<OUT, IN> ofVisitUnknown(final BiFunction<Element, IN, OUT> visitUnknown) {
-        SimpleElementVisitor<OUT, IN> tmp = new SimpleElementVisitor<OUT, IN>();
-        tmp.visitUnknown = visitUnknown;
+    public static <OUT, IN> SimpleElementVisitor<OUT, IN> ofVisitModule(final BiFunction<ModuleElement, IN, OUT> visitModule) {
+        SimpleElementVisitor<OUT, IN> tmp = new SimpleElementVisitor<>();
+        tmp.visitModule = visitModule;
         return tmp;
     }
 
+    public static <OUT, IN> SimpleElementVisitor<OUT, IN> ofVisitRecordComponent(final BiFunction<RecordComponentElement, IN, OUT> visitRecordComponent) {
+        SimpleElementVisitor<OUT, IN> tmp = new SimpleElementVisitor<>();
+        tmp.visitRecordComponent = visitRecordComponent;
+        return tmp;
+    }
+
+    public static <OUT, IN> SimpleElementVisitor<OUT, IN> ofVisitUnknown(final BiFunction<Element, IN, OUT> visitUnknown) {
+        SimpleElementVisitor<OUT, IN> tmp = new SimpleElementVisitor<>();
+        tmp.visitUnknown = visitUnknown;
+        return tmp;
+    }
 
 }

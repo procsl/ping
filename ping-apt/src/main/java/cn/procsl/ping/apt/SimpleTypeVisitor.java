@@ -3,6 +3,9 @@ package cn.procsl.ping.apt;
 import javax.lang.model.type.*;
 import java.util.function.BiFunction;
 
+/**
+ * 可组合的 {@link TypeVisitor}: 每种类型对应一个可选回调, 未设置时返回 {@code null}。
+ */
 public class SimpleTypeVisitor<OUT, IN> implements TypeVisitor<OUT, IN> {
 
 
