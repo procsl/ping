@@ -1,9 +1,11 @@
 /**
  * 会话列表：大号「新建会话」按钮 + 每行可见的删除按钮（opencode 风格清晰列表）。
  * 重命名 = 行内编辑（右键/长按菜单）；删除 = 确认弹窗（Q24 不可恢复）。
+ * 确认层用 Portal 挂到 body——避免抽屉 transform 导致 fixed 定位错乱。
  */
 
 import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Session } from "../hooks/useSessions";
 
 type Props = {
@@ -30,6 +32,7 @@ export default function SessionList({
   const [draftTitle, setDraftTitle] = useState("");
   const [confirmId, setConfirmId] = useState<number | null>(null);
   const [menuId, setMenuId] = useState<number | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const pressTimer = useRef<number | null>(null);
 
   const pick = (id: number) => {
@@ -51,10 +54,17 @@ export default function SessionList({
   };
 
   const doDelete = async () => {
-    if (confirmId == null) return;
-    await onDelete(confirmId);
-    setConfirmId(null);
-    setMenuId(null);
+    const id = confirmId;
+    if (id == null) return;
+    setDeleteError(null);
+    try {
+      await onDelete(id);
+      setConfirmId(null);
+      setMenuId(null);
+    } catch (e) {
+      // 失败时保留弹层并提示（不再让状态静默卡死）
+      setDeleteError(e instanceof Error ? e.message : "删除失败，请重试");
+    }
   };
 
   // 长按（350ms）打开重命名菜单（删除已常驻可见，不必依赖长按）
@@ -115,7 +125,14 @@ export default function SessionList({
               onClick={() => {
                 if (editingId !== s.id) pick(s.id);
               }}
-              onPointerDown={() => onPointerDown(s.id)}
+              onPointerDown={(e) => {
+                // 删除按钮不参与长按（避免菜单与确认层同时出现）
+                if (
+                  (e.target as HTMLElement).closest('[aria-label="删除会话"]')
+                )
+                  return;
+                onPointerDown(s.id);
+              }}
               onPointerUp={cancelPress}
               onPointerLeave={cancelPress}
               onContextMenu={(e) => {
@@ -191,36 +208,49 @@ export default function SessionList({
         })}
       </nav>
 
-      {/* 删除确认弹层 */}
-      {confirmId != null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div
-            className="absolute inset-0 bg-black/30"
-            onClick={() => setConfirmId(null)}
-          />
-          <div className="relative w-full max-w-xs rounded-xl border border-[#e5e2e0] bg-white p-5 shadow-xl">
-            <div className="mb-4 text-sm text-[#201d1d]">
-              确定删除这个会话？此操作不可恢复。
+      {/* 删除确认弹层：Portal 挂到 body，脱离抽屉 transform（否则 fixed 相对抽屉定位会错位） */}
+      {confirmId != null &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+            <div
+              className="absolute inset-0 bg-black/30"
+              onClick={() => {
+                setConfirmId(null);
+                setDeleteError(null);
+              }}
+            />
+            <div className="relative w-full max-w-xs rounded-xl border border-[#e5e2e0] bg-white p-5 shadow-xl">
+              <div className="mb-4 text-sm text-[#201d1d]">
+                确定删除这个会话？此操作不可恢复。
+              </div>
+              {deleteError && (
+                <div className="mb-3 rounded-lg bg-[#d70015]/10 px-3 py-2 text-xs text-[#d70015]">
+                  {deleteError}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  className="rounded-lg px-3 py-2 text-sm text-[#6f6c6c] hover:bg-[#f0efef]"
+                  onClick={() => {
+                    setConfirmId(null);
+                    setDeleteError(null);
+                  }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="rounded-lg bg-[#d70015] px-3 py-2 text-sm font-medium text-white hover:bg-[#b50012]"
+                  onClick={() => void doDelete()}
+                >
+                  删除
+                </button>
+              </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                className="rounded-lg px-3 py-2 text-sm text-[#6f6c6c] hover:bg-[#f0efef]"
-                onClick={() => setConfirmId(null)}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="rounded-lg bg-[#d70015] px-3 py-2 text-sm font-medium text-white hover:bg-[#b50012]"
-                onClick={() => void doDelete()}
-              >
-                删除
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
