@@ -21,7 +21,7 @@
 - reactor：`ping-parent`（→ `ping-product` `ping-system` `ping-captcha` `ping-ai` `ping-ui`）、`ping-common`、`ping-web`、`ping-jpa`、`ping-distribute`
 - 已停用（pom 中注释，不参与构建）：`ping-connect` `ping-im` `ping-editor` `ping-batch`
 - 独立工程（只能 `-f` 构建）：`ping-apt`、`ping-tool`
-- 聚合应用唯一入口：`cn.procsl.ping.app.DistributeApplication`，端口 10000（`ping-ai` 另有自己的启动壳 `PingAiLauncher`，不进聚合）
+- 聚合应用唯一入口：`cn.procsl.ping.app.DistributeApplication`，端口 10000（`ping-ai` 另有自己的启动类 `AgentApplication`，不进聚合）
 - 自动配置类登记到 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`（`spring.factories` 是遗留，不读）
 - 依赖方向（现状）：`common` ← `web`/`jpa` ← `ui`/`captcha`/`product`/`ai`；`system` 依赖 `captcha`/`ui`；`distribute` 依赖 `product`/`system`/`ui`（不含 `ping-ai`）。`ping-ai` 依赖 `web` + `jpa`（Q3，对话记忆走 JPA），无任何模块依赖它 —— 目标态见下方「架构要求」
 - 包名 `cn.procsl.ping.boot.<module>`（`ping-ai` 即 `cn.procsl.ping.boot.ai`，无例外）
@@ -45,7 +45,7 @@
 **散/聚打包**
 
 - 散：业务模块独立出可执行 jar；聚：`ping-distribute` 大单体，兼作 GraalVM `-Pnative` 发布
-- `mainClass` 由 `ping-apt` 生成 `<Module>Launcher`，`repackage` 自动发现 → **业务模块 pom 不写 `<mainClass>`**；开关 `ping.standalone`（根 pom `false`、`ping-parent` `true`、`ping-distribute` `false`）。现状例外：`ping-ai` 手写了 `<mainClass>` 和 `PingAiLauncher.main`（启动壳）
+- `mainClass` 由 `ping-apt` 生成 `<Module>Launcher`，`repackage` 自动发现 → **业务模块 pom 不写 `<mainClass>`**；开关 `ping.standalone`（根 pom `false`、`ping-parent` `true`、`ping-distribute` `false`）。现状例外：`ping-ai` 手写了 `<mainClass>`（`cn.procsl.ping.boot.ai.AgentApplication`，2026-11-30 重构前的 `PingAiLauncher` 已删除）
 - 业务模块 `src/main` 不得自带 `main`
 
 **构建期产物**
