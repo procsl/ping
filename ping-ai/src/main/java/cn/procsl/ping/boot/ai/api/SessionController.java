@@ -8,36 +8,37 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import tools.jackson.databind.ObjectMapper;
 
-/** 对话入口：SSE 流式输出。 */
+import java.util.Map;
+
+/** 对话入口：SSE 流式输出，历史由 Spring AI Session 管理。 */
 @RestController
 @RequestMapping
 @RequiredArgsConstructor
 public class SessionController {
 
     private final Agent agent;
+    private final ObjectMapper objectMapper;
 
-    /**
-     * @param sessionId 会话（命名空间）
-     * @param historyId 可选；指定则加载该历史继续对话，不传则新建
-     * @param question  本轮问题（text/plain）
-     */
     @PostMapping(value = "/v1/ai/sessions/{sessionId}", consumes = MediaType.TEXT_PLAIN_VALUE,
         produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<String>> chat(@PathVariable long sessionId,
-                                              @RequestParam(required = false) Long historyId,
+    public Flux<ServerSentEvent<String>> chat(@PathVariable String sessionId,
                                               @RequestBody String question) {
         try {
-            Agent.Reply reply = agent.chat(sessionId, historyId, question);
-            return Flux.fromIterable(reply.chunks())
+            Agent.Reply reply = agent.chat(sessionId, question);
+            return reply.chunks()
                 .map(text -> ServerSentEvent.builder(text).build())
                 .concatWith(Mono.fromSupplier(() -> ServerSentEvent
-                    .builder("{\"history_id\":" + reply.historyId() + "}")
-                    .event("history")
+                    .builder(objectMapper.writeValueAsString(Map.of("session_id", sessionId)))
+                    .event("session")
+                    .build()))
+                .onErrorResume(ex -> Flux.just(ServerSentEvent
+                    .builder(ex.getMessage())
+                    .event("error")
                     .build()));
         } catch (RuntimeException ex) {
             return Flux.just(ServerSentEvent.builder(ex.getMessage()).event("error").build());
