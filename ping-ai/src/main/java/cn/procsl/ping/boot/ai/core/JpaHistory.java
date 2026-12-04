@@ -5,7 +5,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -18,7 +17,6 @@ import java.util.Map;
 
 /** 基于 MessageRepository 持久化的 History 实现。 */
 @Component("jpaHistory")
-@Primary
 @RequiredArgsConstructor
 @Transactional
 public class JpaHistory implements History {
@@ -66,7 +64,7 @@ public class JpaHistory implements History {
             chain.addFirst(toEntry(entity));
             cursor = entity.getParentId();
         }
-        int size = Math.max(0, limit);
+        int size = limit;
         List<Entry> items = new ArrayList<>(chain.subList(Math.max(0, chain.size() - size), chain.size()));
         return new QueryResult(sessionId, lastId, chain.size(), limit, items);
     }
