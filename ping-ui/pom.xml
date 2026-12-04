@@ -62,12 +62,28 @@
         </resources>
 
         <plugins>
-            <!-- 前端构建：npm run build（vite） -->
+            <!-- 前端构建：npm install 对齐依赖，再 npm run test / build（vite） -->
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>exec-maven-plugin</artifactId>
                 <version>3.1.0</version>
                 <executions>
+                    <!-- npm 自行跳过已满足依赖，并安装新增或版本变化的依赖；早于 npm-run-test -->
+                    <execution>
+                        <id>npm-install</id>
+                        <phase>process-resources</phase>
+                        <goals>
+                            <goal>exec</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${ping.npm.skip}</skip>
+                            <executable>npm</executable>
+                            <arguments>
+                                <argument>install</argument>
+                            </arguments>
+                            <workingDirectory>${basedir}</workingDirectory>
+                        </configuration>
+                    </execution>
                     <execution>
                         <id>npm-run-test</id>
                         <phase>test</phase>
