@@ -1,6 +1,8 @@
 package cn.procsl.ping.boot.ai.core;
 
 import cn.procsl.ping.boot.ai.AgentApplication;
+import cn.procsl.ping.boot.ai.agent.RunService;
+import cn.procsl.ping.boot.ai.ws.RunWebSocketHandler;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.session.SessionService;
@@ -10,19 +12,23 @@ import org.springframework.boot.test.context.SpringBootTest;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 @SpringBootTest(classes = AgentApplication.class)
-@DisplayName("Agent 上下文")
-class AgentContextTest {
+@DisplayName("应用上下文")
+class ApplicationContextTest {
 
     @Autowired
-    private Agent agent;
+    private RunService runService;
 
     @Autowired
     private SessionService sessionService;
 
+    @Autowired
+    private RunWebSocketHandler webSocketHandler;
+
     @Test
-    @DisplayName("内存 SessionRepository 与 Agent 能正常装配")
+    @DisplayName("Session、RunService 与 WebSocket 能正常装配")
     void contextLoads() {
-        assertNotNull(agent);
+        assertNotNull(runService);
         assertNotNull(sessionService);
+        assertNotNull(webSocketHandler);
     }
 }

@@ -40,12 +40,6 @@
             <artifactId>spring-ai-session</artifactId>
         </dependency>
 
-        <!-- Session 与 ChatClient 的集成：SessionMemoryAdvisor + SessionTurnAdvisor -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-session-advisor</artifactId>
-        </dependency>
-
         <!-- Q6/Q30：WebSocket 双向通信 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
