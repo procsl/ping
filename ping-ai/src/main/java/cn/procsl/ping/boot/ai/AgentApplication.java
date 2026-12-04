@@ -21,6 +21,7 @@ import org.springframework.data.repository.config.BootstrapMode;
 public class AgentApplication {
 
     static void main(String[] args) {
+        System.setProperty("liquibase.analytics.enabled", "false");
         SpringApplication.run(AgentApplication.class, args);
     }
 

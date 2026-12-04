@@ -1,31 +1,23 @@
 package cn.procsl.ping.boot.ai.core;
 
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.annotation.Tool;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Agent：硬编码配置，支持流式输出与工具调用。 */
 @Component
-public class Agent implements CommandLineRunner {
+public class Agent {
 
     private static final String BASE_URL = "http://127.0.0.1:8888";
     private static final String API_KEY = "magpie";
@@ -58,12 +50,6 @@ public class Agent implements CommandLineRunner {
     private final ChatClient chatClient;
     private final History history;
 
-    @Value("${ping.agent.session:1}")
-    private long sessionId;
-
-    @Value("${ping.agent.cli:false}")
-    private boolean cliEnabled;
-
     public Agent(History history) {
         this.history = history;
         OpenAiChatModel model = OpenAiChatModel.builder()
@@ -76,75 +62,8 @@ public class Agent implements CommandLineRunner {
         this.chatClient = ChatClient.builder(model).build();
     }
 
-    @Override
-    public void run(String... args) throws IOException {
-        if (!cliEnabled) {
-            return;
-        }
-        Long historyId = null;
-        List<String> questions = new ArrayList<>();
-        List<String> all = Arrays.asList(args);
-        for (int i = 0; i < all.size(); i++) {
-            String arg = all.get(i);
-            if ("--history".equals(arg) && i + 1 < all.size()) {
-                historyId = Long.parseLong(all.get(++i));
-            } else if (!arg.startsWith("--")) {
-                questions.add(arg);
-            }
-        }
-
-        if (!questions.isEmpty()) {
-            for (String question : questions) {
-                historyId = ask(historyId, question);
-            }
-            return;
-        }
-
-        System.out.println("输入问题新建历史，或 <historyId> <问题> 继续指定历史，exit 退出：");
-        try (BufferedReader reader = new BufferedReader(
-            new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                line = line.trim();
-                if ("exit".equalsIgnoreCase(line) || "quit".equalsIgnoreCase(line)) {
-                    break;
-                }
-                if (line.isEmpty()) {
-                    continue;
-                }
-                Long id = null;
-                String question = line;
-                int space = line.indexOf(' ');
-                if (space > 0) {
-                    try {
-                        id = Long.parseLong(line.substring(0, space));
-                        question = line.substring(space + 1).trim();
-                    } catch (NumberFormatException ignored) {
-                    }
-                }
-                ask(id, question);
-            }
-        }
-    }
-
-    private Long ask(Long historyId, String question) {
-        System.out.print("user> " + question + System.lineSeparator() + "assistant> ");
-        try {
-            Reply reply = chat(historyId, question);
-            for (String chunk : reply.chunks()) {
-                System.out.print(chunk);
-            }
-            System.out.println();
-            System.out.println("history> " + reply.historyId());
-            return reply.historyId();
-        } catch (RuntimeException ex) {
-            System.out.println("[error] " + ex.getMessage());
-            return null;
-        }
-    }
-
     /** 发起一轮对话；historyId 为 null 时新建历史，否则加载并继续该历史。 */
-    public Reply chat(Long historyId, String question) {
+    public Reply chat(long sessionId, Long historyId, String question) {
         long parentId;
         if (historyId == null) {
             parentId = history.save(sessionId, 0, new SystemMessage(SYSTEM_PROMPT));
