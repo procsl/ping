@@ -25,7 +25,7 @@ import java.time.LocalDateTime;
 @Table(name = "ai_message")
 @NoArgsConstructor
 @RepositoryCreator
-public class AiMessage implements Serializable {
+public class Message implements Serializable {
 
     /**
      * 主键，仅存储，不含业务（Q19）

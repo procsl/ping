@@ -24,7 +24,7 @@ import java.time.LocalDateTime;
 @Table(name = "ai_prompt")
 @NoArgsConstructor
 @RepositoryCreator
-public class AiPrompt implements Serializable {
+public class Prompt implements Serializable {
 
     @Id
     @TableGenerator(name = "ping_sequence")

@@ -1,5 +1,7 @@
 package cn.procsl.ping.boot.ai.core;
 
+import cn.procsl.ping.boot.ai.core.tool.AddTool;
+import cn.procsl.ping.boot.ai.core.tool.CurrentTimeTool;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -7,11 +9,8 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.stereotype.Component;
 
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -49,9 +48,13 @@ public class Agent {
 
     private final ChatClient chatClient;
     private final History history;
+    private final CurrentTimeTool currentTimeTool;
+    private final AddTool addTool;
 
-    public Agent(History history) {
+    public Agent(History history, CurrentTimeTool currentTimeTool, AddTool addTool) {
         this.history = history;
+        this.currentTimeTool = currentTimeTool;
+        this.addTool = addTool;
         OpenAiChatModel model = OpenAiChatModel.builder()
             .options(OpenAiChatOptions.builder()
                 .baseUrl(BASE_URL)
@@ -81,7 +84,7 @@ public class Agent {
         AtomicLong headId = new AtomicLong(userId);
         Iterable<String> chunks = chatClient.prompt()
             .messages(messages)
-            .tools(this)
+            .tools(currentTimeTool, addTool)
             .stream()
             .content()
             .doOnNext(answer::append)
@@ -90,18 +93,5 @@ public class Agent {
             .doOnError(ex -> history.delete(sessionId, userId, false))
             .toIterable();
         return new Reply(chunks, headId);
-    }
-
-    @Tool(name = "getCurrentTime", description = "获取服务器当前日期时间，格式 yyyy-MM-dd HH:mm:ss")
-    public String getCurrentTime() {
-        String now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        System.err.println("[tool] getCurrentTime -> " + now);
-        return now;
-    }
-
-    @Tool(name = "add", description = "计算两个整数的和")
-    public int add(int a, int b) {
-        System.err.println("[tool] add(" + a + ", " + b + ")");
-        return a + b;
     }
 }

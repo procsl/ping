@@ -16,16 +16,15 @@ import java.io.Serializable;
 import java.time.LocalDateTime;
 
 /**
- * 配置（config REST：key-value 存可改设置，当前 key=model；
- * 缺省值由 properties 兜底，表里无行即用默认）
+ * 会话（Q13/Q23：软删除，消息不物理删除）
  */
 @Getter
 @Setter
 @Entity
-@Table(name = "ai_config")
+@Table(name = "ai_session")
 @NoArgsConstructor
 @RepositoryCreator
-public class AiConfig implements Serializable {
+public class Session implements Serializable {
 
     @Id
     @TableGenerator(name = "ping_sequence")
@@ -33,20 +32,17 @@ public class AiConfig implements Serializable {
     Long id;
 
     /**
-     * 配置键（唯一），如 model
+     * 首轮用户消息前 30 多字截断（Q25）
      */
-    @Column(name = "config_key", length = 50, nullable = false, unique = true)
-    String configKey;
+    @Column(length = 100)
+    String title;
 
     /**
-     * 配置值
+     * 软删除标记（Q23/Q24：不物理删除，无恢复）
      */
-    @Column(name = "config_value", columnDefinition = "TEXT")
-    String configValue;
+    @Column(nullable = false)
+    boolean deleted;
 
     @Column(name = "create_date")
     LocalDateTime createDate;
-
-    @Column(name = "update_date")
-    LocalDateTime updateDate;
 }
