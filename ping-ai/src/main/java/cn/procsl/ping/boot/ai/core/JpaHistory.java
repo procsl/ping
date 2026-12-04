@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -17,6 +18,7 @@ import java.util.Map;
 
 /** 基于 MessageRepository 持久化的 History 实现。 */
 @Component("jpaHistory")
+@Primary
 @RequiredArgsConstructor
 @Transactional
 public class JpaHistory implements History {

@@ -1,7 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
 
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -14,9 +13,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /** 基于内存的会话历史实现，进程重启即失效。 */
-@Component
-@Primary
-public class InMemoryHistory implements History {
+@Component("memoryHistory")
+public class MemoryHistory implements History {
 
     private final Map<Long, Entry> nodes = new ConcurrentHashMap<>();
     private final Map<Long, Set<Long>> children = new ConcurrentHashMap<>();
