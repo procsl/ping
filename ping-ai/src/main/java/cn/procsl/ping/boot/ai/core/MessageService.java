@@ -7,14 +7,22 @@ import java.util.List;
 /** 会话历史存储：按 sessionId 命名空间隔离的消息树。 */
 public interface MessageService {
 
-    record Entry(long sessionId, long id, long parentId, Message message) {
+    record Entry(long sessionId, long id, long parentId, long version, Message message) {
     }
 
     record QueryResult(long sessionId, long lastId, int total, int limit, List<Entry> items) {
     }
 
-    /** 保存或追加消息；parentId 为 0 时新建历史，否则必须指向同会话中已存在的节点。 */
-    long save(long sessionId, long parentId, Message message);
+    /** 新建消息；等价于 messageId 为 0 的 save。 */
+    default long save(long sessionId, long parentId, Message message) {
+        return save(sessionId, parentId, 0L, message);
+    }
+
+    /**
+     * 保存消息：messageId 为 0 时新建，大于 0 时更新已有消息并递增版本号。
+     * 同一条消息可在流式输出中多次保存，由乐观锁保护。
+     */
+    long save(long sessionId, long parentId, long messageId, Message message);
 
     /** 从最后一条消息沿父节点回溯，取最近 limit 条；total 为链上总条数。 */
     QueryResult query(long sessionId, long lastId, int limit);

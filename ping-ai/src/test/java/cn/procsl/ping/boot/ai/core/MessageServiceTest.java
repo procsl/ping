@@ -40,6 +40,20 @@ class MessageServiceTest {
     private MessageService history;
 
     @Test
+    @DisplayName("save：同一 messageId 多次保存只更新原消息，版本递增且不新增节点")
+    void repeatedSave() {
+        long root = history.save(9301L, 0, new UserMessage("first"));
+        long same = history.save(9301L, 0, root, new UserMessage("second"));
+        assertEquals(root, same);
+        var result = history.query(9301L, root, 10);
+        assertEquals(1, result.total());
+        assertEquals("second", result.items().get(0).message().getText());
+        assertEquals(1L, result.items().get(0).version());
+        assertThrows(IllegalArgumentException.class,
+            () -> history.save(9302L, 0, root, new UserMessage("x")));
+    }
+
+    @Test
     @DisplayName("restore：指定 messageId 恢复整条链路，返回 Spring AI 消息列表")
     void restoreChain() {
         long root = history.save(9201L, 0, new SystemMessage("sys"));

@@ -28,13 +28,23 @@ public class JpaMessageService implements MessageService {
     private final ObjectMapper objectMapper;
 
     @Override
-    public long save(long sessionId, long parentId, org.springframework.ai.chat.messages.Message message) {
+    public long save(long sessionId, long parentId, Message message) {
+        return save(sessionId, parentId, 0L, message);
+    }
+
+    @Override
+    public long save(long sessionId, long parentId, long messageId, Message message) {
         requireSession(sessionId);
         if (parentId < 0) {
             throw new IllegalArgumentException("parentId 不能为负数: " + parentId);
         }
         if (message == null) {
             throw new IllegalArgumentException("message 不能为空");
+        }
+        if (messageId > 0) {
+            cn.procsl.ping.boot.ai.domain.Message entity = require(sessionId, messageId);
+            entity.setContent(encode(message));
+            return repository.save(entity).getId();
         }
         if (parentId != 0) {
             require(sessionId, parentId);
@@ -145,6 +155,6 @@ public class JpaMessageService implements MessageService {
             case "ASSISTANT" -> new AssistantMessage(text);
             default -> throw new IllegalStateException("未知消息类型: " + node.path("type").asString());
         };
-        return new Entry(entity.getSessionId(), entity.getId(), entity.getParentId(), message);
+        return new Entry(entity.getSessionId(), entity.getId(), entity.getParentId(), entity.getVersion(), message);
     }
 }

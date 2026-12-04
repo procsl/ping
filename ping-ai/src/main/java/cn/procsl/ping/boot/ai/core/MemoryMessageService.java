@@ -23,6 +23,11 @@ public class MemoryMessageService implements MessageService {
 
     @Override
     public long save(long sessionId, long parentId, Message message) {
+        return save(sessionId, parentId, 0L, message);
+    }
+
+    @Override
+    public long save(long sessionId, long parentId, long messageId, Message message) {
         requireSession(sessionId);
         if (parentId < 0) {
             throw new IllegalArgumentException("parentId 不能为负数: " + parentId);
@@ -32,11 +37,17 @@ public class MemoryMessageService implements MessageService {
         }
         lock.writeLock().lock();
         try {
+            if (messageId > 0) {
+                Entry existing = require(sessionId, messageId);
+                nodes.put(messageId,
+                    new Entry(sessionId, messageId, existing.parentId(), existing.version() + 1, message));
+                return messageId;
+            }
             if (parentId != 0) {
                 require(sessionId, parentId);
             }
             long id = sequence.incrementAndGet();
-            nodes.put(id, new Entry(sessionId, id, parentId, message));
+            nodes.put(id, new Entry(sessionId, id, parentId, 0L, message));
             if (parentId != 0) {
                 children.computeIfAbsent(parentId, key -> ConcurrentHashMap.newKeySet()).add(id);
             }
