@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Q39：Liquibase 全接管 ping-ai 三张表与初始数据；需兼容 h2 / mysql8 / postgresql -->
+<!-- Liquibase 全接管 ping-ai 表与初始数据；需兼容 h2 / mysql8 / postgresql -->
 <databaseChangeLog
         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
@@ -95,6 +95,31 @@
             <column name="create_date" type="DATETIME"/>
             <column name="update_date" type="DATETIME"/>
         </createTable>
+    </changeSet>
+
+    <!-- 历史消息表：sessionId 命名空间 + parentId 构成消息树 -->
+    <changeSet id="ai-007-create-ai-history" author="ping">
+        <createTable tableName="ai_history">
+            <column name="id" type="BIGINT">
+                <constraints primaryKey="true"/>
+            </column>
+            <column name="session_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="parent_id" type="BIGINT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="message_type" type="VARCHAR(20)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="content" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="create_date" type="DATETIME"/>
+        </createTable>
+        <createIndex tableName="ai_history" indexName="idx_ai_history_session">
+            <column name="session_id"/>
+        </createIndex>
     </changeSet>
 
 </databaseChangeLog>

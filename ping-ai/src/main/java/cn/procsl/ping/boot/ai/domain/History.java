@@ -15,38 +15,32 @@ import lombok.Setter;
 import java.io.Serializable;
 import java.time.LocalDateTime;
 
-/**
- * 配置（config REST：key-value 存可改设置，当前 key=model；
- * 缺省值由 properties 兜底，表里无行即用默认）
- */
+/** 历史消息：按 sessionId 命名空间组织的消息树，parentId 为 0 表示根节点。 */
 @Getter
 @Setter
 @Entity
-@Table(name = "ai_config")
+@Table(name = "ai_history")
 @NoArgsConstructor
 @RepositoryCreator
-public class Config implements Serializable {
+public class History implements Serializable {
 
     @Id
     @TableGenerator(name = "ping_sequence")
     @GeneratedValue(strategy = GenerationType.TABLE, generator = "ping_sequence")
     Long id;
 
-    /**
-     * 配置键（唯一），如 model
-     */
-    @Column(name = "config_key", length = 50, nullable = false, unique = true)
-    String configKey;
+    @Column(name = "session_id", nullable = false)
+    Long sessionId;
 
-    /**
-     * 配置值
-     */
-    @Column(name = "config_value", columnDefinition = "TEXT")
-    String configValue;
+    @Column(name = "parent_id", nullable = false)
+    Long parentId;
+
+    @Column(name = "message_type", nullable = false, length = 20)
+    String messageType;
+
+    @Column(nullable = false, columnDefinition = "TEXT")
+    String content;
 
     @Column(name = "create_date")
     LocalDateTime createDate;
-
-    @Column(name = "update_date")
-    LocalDateTime updateDate;
 }
