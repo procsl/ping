@@ -4,6 +4,7 @@ import cn.procsl.ping.boot.ai.AgentApplication;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -16,15 +17,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
     "spring.profiles.active=h2",
     "spring.datasource.url=jdbc:h2:mem:jpa_history_test;MODE=MYSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=false"
 })
-@DisplayName("JpaHistory 单元测试（MessageRepository 持久化）")
-class JpaHistoryTest {
+@DisplayName("JpaMessageService 单元测试（MessageRepository 持久化）")
+class JpaMessageServiceTest {
 
     static {
         System.setProperty("liquibase.analytics.enabled", "false");
     }
 
     @Autowired
-    private JpaHistory history;
+    private JpaMessageService history;
+
+    @Test
+    @DisplayName("restore：指定 messageId 恢复整条链路，返回 Spring AI 消息列表")
+    void restoreChain() {
+        long root = history.save(9202L, 0, new SystemMessage("sys"));
+        long a = history.save(9202L, root, new UserMessage("q"));
+        long b = history.save(9202L, a, new AssistantMessage("a"));
+        var messages = history.restore(9202L, b);
+        assertEquals(3, messages.size());
+        assertEquals("sys", messages.get(0).getText());
+        assertEquals("q", messages.get(1).getText());
+        assertEquals("a", messages.get(2).getText());
+        assertThrows(IllegalArgumentException.class, () -> history.restore(9202L, 9999999L));
+    }
 
     @Test
     @DisplayName("save：新建历史并持久化消息，query 能还原消息内容与类型")

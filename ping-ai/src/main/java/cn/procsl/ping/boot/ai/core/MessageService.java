@@ -5,7 +5,7 @@ import org.springframework.ai.chat.messages.Message;
 import java.util.List;
 
 /** 会话历史存储：按 sessionId 命名空间隔离的消息树。 */
-public interface History {
+public interface MessageService {
 
     record Entry(long sessionId, long id, long parentId, Message message) {
     }
@@ -21,4 +21,7 @@ public interface History {
 
     /** 删除指定节点及其后代；recursive 为 false 且存在子节点时报错，返回删除条数。 */
     int delete(long sessionId, long id, boolean recursive);
+
+    /** 恢复从根节点到指定消息的完整链路，仅用于大模型多轮对话上下文。 */
+    List<Message> restore(long sessionId, long messageId);
 }

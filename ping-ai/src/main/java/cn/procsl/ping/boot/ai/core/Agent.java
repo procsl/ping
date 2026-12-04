@@ -21,7 +21,6 @@ public class Agent {
     private static final String BASE_URL = "http://127.0.0.1:8888";
     private static final String API_KEY = "magpie";
     private static final String MODEL = "workbuddy-ai/hy4flash-free";
-    private static final int HISTORY_LIMIT = 100;
 
     private static final String SYSTEM_PROMPT = """
         你是一个简洁的中文助手。需要当前时间时调用 getCurrentTime，需要计算加法时调用 add。
@@ -47,11 +46,11 @@ public class Agent {
     }
 
     private final ChatClient chatClient;
-    private final History history;
+    private final MessageService history;
     private final CurrentTimeTool currentTimeTool;
     private final AddTool addTool;
 
-    public Agent(History history, CurrentTimeTool currentTimeTool, AddTool addTool) {
+    public Agent(MessageService history, CurrentTimeTool currentTimeTool, AddTool addTool) {
         this.history = history;
         this.currentTimeTool = currentTimeTool;
         this.addTool = addTool;
@@ -75,10 +74,7 @@ public class Agent {
             parentId = historyId;
         }
         long userId = history.save(sessionId, parentId, new UserMessage(question));
-        List<Message> messages = history.query(sessionId, userId, HISTORY_LIMIT).items()
-            .stream()
-            .map(History.Entry::message)
-            .toList();
+        List<Message> messages = history.restore(sessionId, userId);
 
         StringBuilder answer = new StringBuilder();
         AtomicLong headId = new AtomicLong(userId);

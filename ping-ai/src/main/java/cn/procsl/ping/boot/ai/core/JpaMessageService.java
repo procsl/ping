@@ -3,8 +3,10 @@ package cn.procsl.ping.boot.ai.core;
 import cn.procsl.ping.boot.ai.domain.repository.MessageRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -15,11 +17,12 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 
-/** 基于 MessageRepository 持久化的 History 实现。 */
-@Component("jpaHistory")
+/** 基于 MessageRepository 持久化的 MessageService 实现。 */
+@Component("jpaMessageService")
+@Primary
 @RequiredArgsConstructor
 @Transactional
-public class JpaHistory implements History {
+public class JpaMessageService implements MessageService {
 
     private final MessageRepository repository;
     private final ObjectMapper objectMapper;
@@ -83,6 +86,15 @@ public class JpaHistory implements History {
         collect(sessionId, id, ids);
         repository.deleteAllById(ids);
         return ids.size();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Message> restore(long sessionId, long messageId) {
+        return query(sessionId, messageId, Integer.MAX_VALUE).items()
+            .stream()
+            .map(Entry::message)
+            .toList();
     }
 
     private void collect(long sessionId, long parentId, List<Long> out) {

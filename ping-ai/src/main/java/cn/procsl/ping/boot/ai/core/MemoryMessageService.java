@@ -13,8 +13,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /** 基于内存的会话历史实现，进程重启即失效。 */
-@Component("memoryHistory")
-public class MemoryHistory implements History {
+@Component("memoryMessageService")
+public class MemoryMessageService implements MessageService {
 
     private final Map<Long, Entry> nodes = new ConcurrentHashMap<>();
     private final Map<Long, Set<Long>> children = new ConcurrentHashMap<>();
@@ -104,6 +104,14 @@ public class MemoryHistory implements History {
         } finally {
             lock.writeLock().unlock();
         }
+    }
+
+    @Override
+    public List<Message> restore(long sessionId, long messageId) {
+        return query(sessionId, messageId, Integer.MAX_VALUE).items()
+            .stream()
+            .map(Entry::message)
+            .toList();
     }
 
     private void collect(long sessionId, long id, List<Long> out) {
