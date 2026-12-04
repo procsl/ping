@@ -29,6 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("History 接口单元测试（容器注入实现）")
 class HistoryTest {
 
+    static {
+        System.setProperty("liquibase.analytics.enabled", "false");
+    }
+
     @Autowired
     private History history;
 

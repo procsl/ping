@@ -19,7 +19,7 @@
 ## 模块
 
 - reactor：`ping-parent`（→ `ping-product` `ping-system` `ping-captcha` `ping-ai` `ping-ui`）、`ping-common`、`ping-web`、`ping-jpa`、`ping-distribute`
-- 已停用（pom 中注释，不参与构建）：`ping-connect` `ping-im` `ping-editor` `ping-batch`
+- 已停用（pom 中注释，不参与构建）：`ping-connect` `ping-im` `ping-batch`（`ping-editor` 已删除）
 - 独立工程（只能 `-f` 构建）：`ping-apt`、`ping-tool`
 - 聚合应用唯一入口：`cn.procsl.ping.app.DistributeApplication`，端口 10000（`ping-ai` 另有自己的启动类 `AgentApplication`，不进聚合）
 - 自动配置类登记到 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`（`spring.factories` 是遗留，不读）
