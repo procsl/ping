@@ -135,4 +135,34 @@
         </addColumn>
     </changeSet>
 
+    <!-- History 实体重构为 Message：旧 ai_message 结构与 ai_history 均废弃，重建 ai_message -->
+    <changeSet id="ai-009-rebuild-ai-message" author="ping">
+        <dropTable tableName="ai_history"/>
+        <dropTable tableName="ai_message"/>
+        <createTable tableName="ai_message">
+            <column name="id" type="BIGINT">
+                <constraints primaryKey="true"/>
+            </column>
+            <column name="session_id" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="parent_id" type="BIGINT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="content" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="VARCHAR(20)" defaultValue="COMPLETED">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="BIGINT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="create_date" type="DATETIME"/>
+        </createTable>
+        <createIndex tableName="ai_message" indexName="idx_ai_message_session">
+            <column name="session_id"/>
+        </createIndex>
+    </changeSet>
+
 </databaseChangeLog>

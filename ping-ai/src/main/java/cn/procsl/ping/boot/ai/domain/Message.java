@@ -22,10 +22,10 @@ import java.time.LocalDateTime;
 @Getter
 @Setter
 @Entity
-@Table(name = "ai_history")
+@Table(name = "ai_message")
 @NoArgsConstructor
 @RepositoryCreator
-public class History implements Serializable {
+public class Message implements Serializable {
 
     public enum Status {
         RUNNING,
