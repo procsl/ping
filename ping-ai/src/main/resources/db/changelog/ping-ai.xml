@@ -122,4 +122,17 @@
         </createIndex>
     </changeSet>
 
+    <!-- 历史消息：移除 messageType，增加乐观锁版本与消息状态 -->
+    <changeSet id="ai-008-history-version-status" author="ping">
+        <dropColumn tableName="ai_history" columnName="message_type"/>
+        <addColumn tableName="ai_history">
+            <column name="version" type="BIGINT" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="VARCHAR(20)" defaultValue="COMPLETED">
+                <constraints nullable="false"/>
+            </column>
+        </addColumn>
+    </changeSet>
+
 </databaseChangeLog>

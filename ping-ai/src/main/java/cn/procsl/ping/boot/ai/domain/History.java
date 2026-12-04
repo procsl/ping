@@ -3,11 +3,14 @@ package cn.procsl.ping.boot.ai.domain;
 import cn.procsl.ping.boot.jpa.support.RepositoryCreator;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.TableGenerator;
+import jakarta.persistence.Version;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -24,6 +27,12 @@ import java.time.LocalDateTime;
 @RepositoryCreator
 public class History implements Serializable {
 
+    public enum Status {
+        RUNNING,
+        COMPLETED,
+        INTERRUPTED
+    }
+
     @Id
     @TableGenerator(name = "ping_sequence")
     @GeneratedValue(strategy = GenerationType.TABLE, generator = "ping_sequence")
@@ -35,11 +44,16 @@ public class History implements Serializable {
     @Column(name = "parent_id", nullable = false)
     Long parentId;
 
-    @Column(name = "message_type", nullable = false, length = 20)
-    String messageType;
-
     @Column(nullable = false, columnDefinition = "TEXT")
     String content;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    Status status = Status.COMPLETED;
+
+    @Version
+    @Column(nullable = false)
+    long version;
 
     @Column(name = "create_date")
     LocalDateTime createDate;
