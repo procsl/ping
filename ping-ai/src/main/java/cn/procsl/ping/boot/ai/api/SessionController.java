@@ -2,6 +2,7 @@ package cn.procsl.ping.boot.ai.api;
 
 import lombok.RequiredArgsConstructor;
 import cn.procsl.ping.boot.ai.agent.AgentService;
+import cn.procsl.ping.boot.jpa.domain.id.SegmentIdentifierGenerator;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
@@ -26,7 +27,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 /** 会话管理接口。 */
@@ -36,9 +36,11 @@ import java.util.stream.Collectors;
 public class SessionController {
 
     private static final String AGENT_METADATA = "agent";
+    private static final String SESSION_ID_SEGMENT = "ai_session";
 
     private final SessionService sessions;
     private final AgentService agent;
+    private final SegmentIdentifierGenerator idGenerator;
 
     @GetMapping
     public SessionPage list(@RequestParam(defaultValue = "1") int offset,
@@ -62,10 +64,15 @@ public class SessionController {
         String title = body == null || body.title() == null || body.title().isBlank()
             ? "新会话" : body.title().trim();
         Session session = sessions.create(CreateSessionRequest.builder()
-            .id(UUID.randomUUID().toString())
+            .id(newSessionId())
             .metadata(Map.of(AGENT_METADATA, "true", "title", title))
             .build());
         return ResponseEntity.status(HttpStatus.CREATED).body(view(session));
+    }
+
+    /** 会话 ID 生成点：使用 ping_sequence 表生成的 long id（字符串形式）。 */
+    private String newSessionId() {
+        return String.valueOf(idGenerator.nextId(SESSION_ID_SEGMENT));
     }
 
     @GetMapping("/{sessionId}")

@@ -34,6 +34,19 @@
             <artifactId>ping-web</artifactId>
         </dependency>
 
+        <!-- JPA：会话/事件持久化 -->
+        <dependency>
+            <groupId>cn.procsl</groupId>
+            <artifactId>ping-jpa</artifactId>
+        </dependency>
+
+        <!-- H2 本地文件库 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
         <!-- Q3：对话记忆先用 Spring AI Session 的内存实现，不接数据库 -->
         <dependency>
             <groupId>org.springframework.ai</groupId>

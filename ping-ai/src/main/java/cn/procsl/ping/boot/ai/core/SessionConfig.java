@@ -1,21 +1,21 @@
 package cn.procsl.ping.boot.ai.core;
 
+import cn.procsl.ping.boot.ai.session.JpaSessionRepository;
 import org.springframework.ai.session.DefaultSessionService;
-import org.springframework.ai.session.InMemorySessionRepository;
 import org.springframework.ai.session.SessionService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.time.Duration;
 
-/** Session 存储配置：先用官方内存实现，重启即失效。 */
+/** Session 存储配置：使用 JPA 持久化会话与事件。 */
 @Configuration
 public class SessionConfig {
 
     @Bean
-    public SessionService sessionService() {
+    public SessionService sessionService(JpaSessionRepository sessionRepository) {
         return DefaultSessionService.builder()
-            .sessionRepository(InMemorySessionRepository.builder().build())
+            .sessionRepository(sessionRepository)
             .defaultTimeToLive(Duration.ofDays(30))
             .build();
     }
