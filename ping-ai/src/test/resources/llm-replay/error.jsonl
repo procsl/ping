@@ -1,0 +1,1 @@
+{"request":{"method":"POST","path":"/chat/completions","body":"{}"},"response":{"status":500,"contentType":"application/json","body":"{\"error\":{\"message\":\"boom\",\"type\":\"server_error\"}}"}}

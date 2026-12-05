@@ -14,20 +14,20 @@ import tools.jackson.databind.json.JsonMapper;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * 入站分发核心：按 {@code method + path} 找到 {@link ChannelMapping} 方法并反射调用。
  *
- * <p>输入是传输层解析好的 {@link ChannelExchange}，输出统一通过
- * {@link ChannelExchange#writer()} 写回。它不依赖 WebSocket 等具体传输。</p>
- *
- * <p>方法参数按类型注入：{@link ChannelExchange.Parameters} 是只读请求信息，
- * {@link ChannelRequester} 是绑定当前会话的主动请求器，{@link JsonNode} 是 body，
- * 其他类型按 body 反序列化。业务方法拿不到 writer，响应帧只能由本类统一写回。</p>
+ * <p>path 支持 {@code {name}} 形式的路径参数，和 REST 路径保持一致。
+ * 业务方法用 {@link ChannelPathVariable} 获取路径参数。输入是传输层解析好的
+ * {@link ChannelExchange}，输出统一通过 {@link ChannelExchange#writer()} 写回。</p>
  */
 @Slf4j
 @Component
@@ -36,7 +36,7 @@ public class ChannelDispatcher {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final ApplicationContext applicationContext;
-    private final Map<String, HandlerMethod> handlers = new ConcurrentHashMap<>();
+    private final List<HandlerMethod> handlers = new CopyOnWriteArrayList<>();
 
     public ChannelDispatcher(ApplicationContext applicationContext) {
         this.applicationContext = applicationContext;
@@ -54,12 +54,16 @@ public class ChannelDispatcher {
                 if (mapping == null) {
                     continue;
                 }
-                String key = key(mapping.method(), mapping.value());
-                HandlerMethod previous = handlers.putIfAbsent(
-                    key, new HandlerMethod(bean, method));
-                if (previous != null) {
-                    throw new IllegalStateException("重复的通道映射: " + key);
+                String httpMethod = mapping.method().toUpperCase(Locale.ROOT);
+                PathPattern pattern = PathPattern.parse(mapping.value());
+                boolean duplicate = handlers.stream().anyMatch(handler ->
+                    handler.httpMethod().equals(httpMethod)
+                        && handler.pattern().pattern().equals(pattern.pattern()));
+                if (duplicate) {
+                    throw new IllegalStateException(
+                        "重复的通道映射: " + httpMethod + " " + pattern.pattern());
                 }
+                handlers.add(new HandlerMethod(bean, httpMethod, method, pattern));
             }
         }
         log.info("[CHANNEL] registered {} handler(s)", handlers.size());
@@ -93,14 +97,20 @@ public class ChannelDispatcher {
             }
             method = method.toUpperCase(Locale.ROOT);
 
-            HandlerMethod handler = handlers.get(key(method, path));
-            if (handler == null) {
+            Match match = match(method, path);
+            if (match == null) {
                 exchange.writer().write(error(requestId, path, 404,
                     "没有匹配的通道: " + method + " " + path));
                 return;
             }
 
-            Object result = invoke(handler, exchange);
+            ChannelExchange resolved = new ChannelExchange(
+                new ChannelExchange.Parameters(
+                    parameters.sessionId(), requestId, method, path,
+                    parameters.headers(), parameters.body(), match.variables()),
+                exchange.writer(), exchange.requester());
+
+            Object result = invoke(match.handler(), resolved);
             if (result instanceof Flux<?> flux) {
                 sendStream(exchange.writer(), requestId, path, flux);
             } else {
@@ -119,6 +129,19 @@ public class ChannelDispatcher {
         }
     }
 
+    private Match match(String method, String path) {
+        for (HandlerMethod handler : handlers) {
+            if (!handler.httpMethod().equals(method)) {
+                continue;
+            }
+            Map<String, String> variables = handler.pattern().match(path);
+            if (variables != null) {
+                return new Match(handler, variables);
+            }
+        }
+        return null;
+    }
+
     private Object invoke(HandlerMethod handler, ChannelExchange exchange)
         throws Exception {
         Method method = handler.method();
@@ -132,6 +155,18 @@ public class ChannelDispatcher {
     }
 
     private Object resolve(Parameter parameter, ChannelExchange exchange) {
+        ChannelPathVariable pathVariable = parameter.getAnnotation(ChannelPathVariable.class);
+        if (pathVariable != null) {
+            String value = exchange.parameters().pathVariables().get(pathVariable.value());
+            if (value == null) {
+                throw new IllegalArgumentException("缺少路径参数: " + pathVariable.value());
+            }
+            if (parameter.getType() == String.class) {
+                return value;
+            }
+            return JSON.convertValue(value, parameter.getType());
+        }
+
         Class<?> type = parameter.getType();
         if (type == ChannelExchange.Parameters.class) {
             return exchange.parameters();
@@ -204,10 +239,52 @@ public class ChannelDispatcher {
             ? error.getClass().getSimpleName() : error.getMessage();
     }
 
-    private static String key(String method, String path) {
-        return method.toUpperCase(Locale.ROOT) + " " + path;
+    private record HandlerMethod(
+        Object bean,
+        String httpMethod,
+        Method method,
+        PathPattern pattern
+    ) {
     }
 
-    private record HandlerMethod(Object bean, Method method) {
+    private record Match(HandlerMethod handler, Map<String, String> variables) {
+    }
+
+    /** 简单路径模板：/v1/ai/sessions/{session_id}/messages。 */
+    private record PathPattern(String pattern, List<String> segments) {
+
+        static PathPattern parse(String value) {
+            if (value == null || !value.startsWith("/")) {
+                throw new IllegalArgumentException("通道 path 必须以 / 开头: " + value);
+            }
+            String trimmed = value.substring(1);
+            List<String> segments = trimmed.isEmpty()
+                ? List.of() : List.of(trimmed.split("/", -1));
+            return new PathPattern(value, segments);
+        }
+
+        Map<String, String> match(String path) {
+            String trimmed = path.startsWith("/") ? path.substring(1) : path;
+            String[] parts = trimmed.isEmpty() ? new String[0] : trimmed.split("/", -1);
+            if (parts.length != segments.size()) {
+                return null;
+            }
+
+            Map<String, String> variables = new LinkedHashMap<>();
+            for (int index = 0; index < parts.length; index++) {
+                String expected = segments.get(index);
+                if (expected.startsWith("{") && expected.endsWith("}")) {
+                    String name = expected.substring(1, expected.length() - 1);
+                    if (name.isBlank()) {
+                        return null;
+                    }
+                    variables.put(name,
+                        URLDecoder.decode(parts[index], StandardCharsets.UTF_8));
+                } else if (!expected.equals(parts[index])) {
+                    return null;
+                }
+            }
+            return variables;
+        }
     }
 }

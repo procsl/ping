@@ -15,7 +15,7 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface ChannelMapping {
 
-    /** 请求路径，例如 /session/create。 */
+    /** 请求路径，例如 /v1/ai/sessions/{session_id}/messages；支持 {name} 路径参数。 */
     String value();
 
     /** 逻辑方法，默认 GET。 */

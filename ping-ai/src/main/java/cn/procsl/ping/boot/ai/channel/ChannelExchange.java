@@ -39,6 +39,7 @@ public record ChannelExchange(
      * @param path      请求路径
      * @param headers   请求头
      * @param body      请求体
+     * @param pathVariables 从 path 模板解析出的路径参数
      */
     public record Parameters(
         String sessionId,
@@ -46,8 +47,20 @@ public record ChannelExchange(
         String method,
         String path,
         Map<String, String> headers,
-        JsonNode body
+        JsonNode body,
+        Map<String, String> pathVariables
     ) {
+
+        public Parameters {
+            headers = headers == null ? Map.of() : Map.copyOf(headers);
+            pathVariables = pathVariables == null ? Map.of() : Map.copyOf(pathVariables);
+        }
+
+        /** 兼容不需要路径参数的调用方。 */
+        public Parameters(String sessionId, String requestId, String method,
+                          String path, Map<String, String> headers, JsonNode body) {
+            this(sessionId, requestId, method, path, headers, body, Map.of());
+        }
     }
 
     /** 写回通道；一帧一次调用，仅框架内部使用。 */

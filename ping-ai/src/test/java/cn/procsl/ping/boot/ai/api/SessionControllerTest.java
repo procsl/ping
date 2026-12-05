@@ -1,0 +1,109 @@
+package cn.procsl.ping.boot.ai.api;
+
+import cn.procsl.ping.boot.ai.AgentApplication;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.session.SessionService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+@SpringBootTest(
+    classes = AgentApplication.class,
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
+)
+@DisplayName("会话管理接口")
+class SessionControllerTest {
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private SessionService sessions;
+
+    private RestClient rest;
+
+    @BeforeEach
+    void setUp() {
+        rest = RestClient.builder()
+            .baseUrl("http://127.0.0.1:" + port)
+            .build();
+    }
+
+    @Test
+    @DisplayName("创建、查询、列表、消息、删除")
+    @SuppressWarnings("unchecked")
+    void sessionCrud() {
+        ResponseEntity<Map> created = rest.post()
+            .uri("/v1/ai/sessions")
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("title", "测试会话"))
+            .retrieve()
+            .toEntity(Map.class);
+
+        assertEquals(HttpStatus.CREATED, created.getStatusCode());
+        Map<String, Object> body = created.getBody();
+        assertNotNull(body);
+        String id = (String) body.get("id");
+        assertNotNull(id);
+        assertEquals("测试会话", body.get("title"));
+        assertNotNull(body.get("created_at"));
+
+        Map<String, Object> fetched = rest.get()
+            .uri("/v1/ai/sessions/{id}", id)
+            .retrieve()
+            .body(Map.class);
+        assertNotNull(fetched);
+        assertEquals(id, fetched.get("id"));
+
+        Map<String, Object> listed = rest.get()
+            .uri("/v1/ai/sessions?offset=1&limit=10")
+            .retrieve()
+            .body(Map.class);
+        assertNotNull(listed);
+        assertEquals(1, ((Number) listed.get("total")).intValue());
+        List<Map<String, Object>> items =
+            (List<Map<String, Object>>) listed.get("items");
+        assertEquals(id, items.get(0).get("id"));
+
+        sessions.appendMessage(id, new UserMessage("你好"));
+        sessions.appendMessage(id, new AssistantMessage("你好，有什么可以帮你？"));
+
+        List<Map<String, Object>> messages = rest.get()
+            .uri("/v1/ai/sessions/{id}/messages", id)
+            .retrieve()
+            .body(List.class);
+        assertNotNull(messages);
+        assertEquals(2, messages.size());
+        assertEquals("user", messages.get(0).get("type"));
+        assertEquals("你好", messages.get(0).get("text"));
+
+        ResponseEntity<Void> deleted = rest.delete()
+            .uri("/v1/ai/sessions/{id}", id)
+            .retrieve()
+            .toBodilessEntity();
+        assertEquals(HttpStatus.NO_CONTENT, deleted.getStatusCode());
+
+        RestClientResponseException missing = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.get().uri("/v1/ai/sessions/{id}", id)
+                .retrieve()
+                .body(Map.class));
+        assertEquals(404, missing.getStatusCode().value());
+    }
+}
