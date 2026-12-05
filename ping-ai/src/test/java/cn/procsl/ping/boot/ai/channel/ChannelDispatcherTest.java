@@ -135,6 +135,19 @@ class ChannelDispatcherTest {
         return holder[0];
     }
 
+    @Test
+    @DisplayName("path 参数可以解析并注入")
+    void pathVariableParsed() {
+        ChannelDispatcher dispatcher = dispatcher();
+        List<Map<String, Object>> responses = new ArrayList<>();
+
+        dispatcher.handle(exchange("request-8", "GET",
+            "/v1/ai/items/abc-123", null, responses::add));
+
+        assertEquals("abc-123", ((Map<?, ?>) responses.get(0).get("body"))
+            .get("item_id"));
+    }
+
     private static Map<?, ?> headers(Map<String, Object> response) {
         return (Map<?, ?>) response.get("headers");
     }
@@ -221,6 +234,11 @@ class ChannelDispatcherTest {
             JsonNode answer = requester.request(
                 "POST", "/client/tool_confirmation", Map.of());
             return Map.of("decision", answer.path("decision").asString());
+        }
+
+        @ChannelMapping("/v1/ai/items/{item_id}")
+        Map<String, Object> item(@ChannelPathVariable("item_id") String itemId) {
+            return Map.of("item_id", itemId);
         }
     }
 }

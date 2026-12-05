@@ -10,7 +10,7 @@
  *
  * 典型用法（客户端接收服务端请求）：
  *
- *   const channel = new ChannelWebSocketHandler("ws://127.0.0.1:10001/v1/ws");
+ *   const channel = new ChannelWebSocketHandler("ws://127.0.0.1:10001/v1/channel/ai");
  *   channel.on("POST", "/client/tool_confirmation", async request => {
  *     return { decision: "allowed" };
  *   });
@@ -229,7 +229,7 @@ export class ChannelRequester {
 
 /**
  * 唯一的 WebSocket 适配器：
- *   - 连接 /v1/ws；
+ *   - 连接 /v1/channel/ai；
  *   - 收到的 request 帧解析成 ChannelExchange，交给 ChannelDispatcher；
  *   - 收到的 response 帧交给绑定的 ChannelRequester；
  *   - 提供 requester() 获取绑定当前连接的主动请求器（单例）。

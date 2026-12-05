@@ -375,7 +375,7 @@ class ChannelWebSocketIntegrationTest {
 
     private WebSocketSession connect(TextWebSocketHandler handler) throws Exception {
         return new StandardWebSocketClient()
-            .execute(handler, "ws://127.0.0.1:" + port + "/v1/ws")
+            .execute(handler, "ws://127.0.0.1:" + port + "/v1/channel/ai")
             .get(5, TimeUnit.SECONDS);
     }
 

@@ -15,7 +15,7 @@ const clients = [];
 
 try {
     for (let index = 0; index < count; index++) {
-        const channel = new ChannelWebSocketHandler(`ws://127.0.0.1:${port}/v1/ws`);
+        const channel = new ChannelWebSocketHandler(`ws://127.0.0.1:${port}/v1/channel/ai`);
         // 每个客户端返回自己的标记，服务端如果串会话，callback 结果会立刻不一致。
         channel.on("POST", "/client/tool_confirmation", async request => {
             const body = request.body ?? {};

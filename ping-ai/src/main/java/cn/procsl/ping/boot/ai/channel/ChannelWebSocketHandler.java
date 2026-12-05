@@ -44,7 +44,7 @@ public class ChannelWebSocketHandler extends TextWebSocketHandler implements Web
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(this, "/v1/ws")
+        registry.addHandler(this, "/v1/channel/ai")
             .setAllowedOriginPatterns("*");
     }
 

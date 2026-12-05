@@ -15,8 +15,11 @@ export default defineConfig({
     },
     server: {
         port: 5173,
+        fs: {
+            allow: ['..', '../..'],
+        },
         proxy: {
-            '/ai/channel': {target: 'ws://localhost:10001', ws: true},
+            '/v1/channel/ai': {target: 'ws://localhost:10001', ws: true},
             '/v1/ai': {target: 'http://localhost:10001'},
         },
     },
