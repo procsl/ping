@@ -1,0 +1,455 @@
+{
+  "protocol_name": "客户端帧协议",
+  "protocol_version": 2,
+  "status": "confirmed",
+  "description": "通用请求/响应帧协议。客户端和服务端都可以主动发请求；WebSocket、MQ、订阅、HTTP、进程内队列等任何可双向传输 JSON 的管道都可以承载。帧层只定义 path、request_id/response_id、headers、body，不定义 session、turn、sequence 等业务概念。",
+  "design_principles": [
+    "请求/响应模型：一次请求对应一个响应；SSE 场景允许一次请求对应多个响应。",
+    "双向对称：客户端和服务端都可以发起请求，帧结构完全一致。",
+    "帧层无业务状态：不定义 session_id、turn_id、sequence_number。",
+    "body 不透明：帧协议不假设 body 内有什么字段。",
+    "headers 全部可选：只承载协议控制信息。",
+    "request_id 是单次请求的唯一标识，同时作为幂等键。",
+    "response_id 必须等于对应请求的 request_id。",
+    "传输层无关：只要管道保序、可双向传 JSON 即可。"
+  ],
+  "transport": {
+    "description": "任意双向消息管道。",
+    "examples": [
+      "WebSocket",
+      "MQ",
+      "订阅/发布",
+      "HTTP",
+      "进程内队列"
+    ],
+    "requirements": [
+      "管道必须能双向传输 JSON 帧。",
+      "同一个 response_id 的多个响应帧必须按发送顺序到达。",
+      "管道断开不代表业务取消；取消必须通过显式请求表达。"
+    ]
+  },
+  "frame_model": {
+    "request": {
+      "description": "请求帧。客户端或服务端都可以发送。",
+      "fields": {
+        "frame_type": {
+          "type": "string",
+          "required": true,
+          "value": "request",
+          "description": "固定为 request。"
+        },
+        "request_id": {
+          "type": "string",
+          "required": true,
+          "description": "请求唯一 id，由请求方生成；同时作为幂等键。"
+        },
+        "method": {
+          "type": "string",
+          "required": true,
+          "description": "逻辑方法，例如 GET / POST / POST；写到顶级，不放在 headers。"
+        },
+        "path": {
+          "type": "string",
+          "required": true,
+          "description": "交互路径，必须以 / 开头。"
+        },
+        "headers": {
+          "type": "object",
+          "required": false,
+          "description": "可选控制字段；缺省为空对象。"
+        },
+        "body": {
+          "type": "any",
+          "required": true,
+          "description": "不透明 JSON；由 path 对应的应用协议定义。"
+        }
+      },
+      "required": [
+        "frame_type",
+        "request_id",
+        "method",
+        "path",
+        "body"
+      ],
+      "example": {
+        "frame_type": "request",
+        "request_id": "request-0001",
+        "path": "/session/create",
+        "headers": {},
+        "body": {},
+        "method": "GET"
+      }
+    },
+    "response": {
+      "description": "响应帧。response_id 必须等于对应请求的 request_id。",
+      "fields": {
+        "frame_type": {
+          "type": "string",
+          "required": true,
+          "value": "response",
+          "description": "固定为 response。"
+        },
+        "response_id": {
+          "type": "string",
+          "required": true,
+          "description": "对应请求的 request_id。"
+        },
+        "path": {
+          "type": "string",
+          "required": true,
+          "description": "原样返回请求的 path。"
+        },
+        "headers": {
+          "type": "object",
+          "required": false,
+          "description": "可选控制字段；缺省为空对象。"
+        },
+        "body": {
+          "type": "any",
+          "required": true,
+          "description": "不透明 JSON；由 path 对应的应用协议定义。"
+        }
+      },
+      "required": [
+        "frame_type",
+        "response_id",
+        "path",
+        "body"
+      ],
+      "example": {
+        "frame_type": "response",
+        "response_id": "request-0001",
+        "path": "/session/create",
+        "headers": {
+          "status_code": 201
+        },
+        "body": {}
+      }
+    }
+  },
+  "headers": {
+    "protocol_version": {
+      "type": "integer",
+      "required": false,
+      "default": 2,
+      "description": "协议版本。"
+    },
+    "status_code": {
+      "type": "integer",
+      "required": false,
+      "default": 200,
+      "description": "HTTP 风格状态码；仅响应使用。"
+    },
+    "status_message": {
+      "type": "string",
+      "required": false,
+      "description": "状态说明；仅响应使用。"
+    },
+    "content_type": {
+      "type": "string",
+      "required": false,
+      "default": "application/json",
+      "description": "body 的媒体类型。"
+    },
+    "timeout_milliseconds": {
+      "type": "integer",
+      "required": false,
+      "description": "请求方期望的超时时间；仅请求使用。"
+    },
+    "event_type": {
+      "type": "string",
+      "required": false,
+      "description": "SSE 事件名；仅 SSE 响应使用，缺省 message。"
+    },
+    "is_final": {
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "SSE 流是否结束；缺省按 true 处理。"
+    },
+    "retry_milliseconds": {
+      "type": "integer",
+      "required": false,
+      "description": "SSE 断线重连建议间隔；仅响应使用。"
+    }
+  },
+  "headers_rules": [
+    "headers 全部可选；缺省为空对象。",
+    "status_code、status_message、event_type、is_final、retry_milliseconds 只用于响应。",
+    "timeout_milliseconds 只用于请求。",
+    "headers 不承载业务数据；业务数据放 body。",
+    "request_id 和 response_id 不在 headers 中，它们是帧顶级字段。"
+  ],
+  "status_codes": {
+    "200": "成功",
+    "201": "已创建",
+    "202": "已接受，继续处理",
+    "206": "部分内容；SSE 中间响应",
+    "400": "请求格式或 body 不合法",
+    "404": "path 或资源不存在",
+    "409": "状态冲突，例如并发修改",
+    "500": "服务端内部错误",
+    "504": "处理超时"
+  },
+  "correlation_and_idempotency": {
+    "request_id": "请求方生成；单次逻辑请求唯一。重试必须复用同一个 request_id。",
+    "response_id": "响应方生成；必须等于对应请求的 request_id。",
+    "idempotency": "同一个 request_id 的重试必须返回同一个响应；服务端可以按 request_id 缓存响应。",
+    "duplicate_single_response": "普通请求重复 request_id：返回第一次的响应，不重复执行。",
+    "sse_retry": "SSE 请求不保证可续传；管道断开后，客户端应发送新的 /session/state 类请求获取完整状态，而不是复用原 request_id 期待流续传。",
+    "no_ack_frame": "响应帧本身就是回执，不存在额外 ack 帧。"
+  },
+  "sse": {
+    "description": "用同一个 response_id 的多个响应帧模拟 SSE。每个响应帧映射成一条 SSE event；headers.is_final=true 的响应结束流。",
+    "request_example": {
+      "frame_type": "request",
+      "request_id": "request-stream-0001",
+      "path": "/session/message",
+      "headers": {},
+      "body": {},
+      "method": "POST"
+    },
+    "chunk_example": {
+      "frame_type": "response",
+      "response_id": "request-stream-0001",
+      "path": "/session/message",
+      "headers": {
+        "status_code": 206,
+        "event_type": "assistant_message_delta",
+        "is_final": false
+      },
+      "body": {}
+    },
+    "final_example": {
+      "frame_type": "response",
+      "response_id": "request-stream-0001",
+      "path": "/session/message",
+      "headers": {
+        "status_code": 200,
+        "event_type": "assistant_message_completed",
+        "is_final": true
+      },
+      "body": {}
+    },
+    "event_mapping": {
+      "event": "headers.event_type，缺省 message",
+      "data": "body 序列化后的 JSON",
+      "end": "headers.is_final=true 后关闭流",
+      "error": "headers.status_code >= 400 时作为错误事件处理，随后仍应发 is_final=true 结束"
+    },
+    "rules": [
+      "同一个 request_id 的流式响应共享同一个 response_id。",
+      "管道必须保证同一 response_id 的响应按发送顺序到达。",
+      "客户端按 response_id 聚合；is_final=true 的 body 是最终完整结果。",
+      "非 final 响应的 body 可以是任意 JSON；帧协议不假设其结构。",
+      "流进行中客户端可以发新请求（例如中断），使用新的 request_id；是否影响旧流由 path 语义决定。",
+      "心跳可以作为 event_type=heartbeat、is_final=false 的响应帧，body 任意。",
+      "SSE 不提供帧级续传；断线后通过状态查询 path 重新同步。"
+    ]
+  },
+  "paths": {
+    "/session/create": {
+      "direction": "client_to_server",
+      "response_mode": "single",
+      "description": "创建会话。",
+      "request_body": "不透明；可为空或应用自定义创建参数。",
+      "response_body": "不透明；应用自定义，例如会话标识和创建时间。",
+      "scenario": "客户端首次连接，还没有会话标识；发送本请求；服务端在 body 中返回会话信息。帧层不定义 session_id。"
+    },
+    "/session/message": {
+      "direction": "client_to_server",
+      "response_mode": "single_or_sse",
+      "description": "发送用户消息，并获取处理结果。",
+      "request_body": "不透明；应用自定义消息内容。",
+      "response_body": "不透明；应用自定义完整状态或最终结果。",
+      "scenario": "客户端发送消息；服务端可以一次返回完整结果，也可以用同一个 response_id 连续返回多个 SSE 响应帧，最后一个 is_final=true。"
+    },
+    "/session/state": {
+      "direction": "client_to_server",
+      "response_mode": "single",
+      "description": "读取当前完整状态。",
+      "request_body": "不透明；可为空或应用自定义查询条件。",
+      "response_body": "不透明；应用自定义完整状态。",
+      "scenario": "客户端刷新、重连或主动同步；服务端返回当前完整状态。"
+    },
+    "/session/tool_confirmation": {
+      "direction": "client_to_server",
+      "response_mode": "single_or_sse",
+      "description": "提交工具允许/拒绝决定。",
+      "request_body": "不透明；应用自定义工具决定。",
+      "response_body": "不透明；应用自定义处理后的完整状态。",
+      "scenario": "服务端在之前的响应 body 中给出待确认工具；客户端提交决定；服务端返回处理结果，可能继续 SSE 流。"
+    },
+    "/session/tool_input": {
+      "direction": "client_to_server",
+      "response_mode": "single_or_sse",
+      "description": "提交人机工具输入。",
+      "request_body": "不透明；应用自定义输入内容。",
+      "response_body": "不透明；应用自定义处理后的完整状态。",
+      "scenario": "服务端在之前的响应 body 中给出需要输入的工具；客户端提交输入；服务端返回处理结果。"
+    },
+    "/session/interrupt": {
+      "direction": "client_to_server",
+      "response_mode": "single",
+      "description": "显式中断当前处理。",
+      "request_body": "不透明；应用自定义中断原因。",
+      "response_body": "不透明；应用自定义中断后的完整状态。",
+      "scenario": "客户端主动停止；发送本请求；关闭管道本身不等于中断，必须显式发送本请求（若业务需要）。"
+    },
+    "/system/heartbeat": {
+      "direction": "both",
+      "response_mode": "single",
+      "description": "探测连通性。",
+      "request_body": "不透明；可为空。",
+      "response_body": "不透明；可为空。",
+      "scenario": "任意一方定时发送；对方立即返回响应。"
+    },
+    "/client/tool_confirmation": {
+      "direction": "server_to_client",
+      "response_mode": "single",
+      "description": "服务端请求客户端进行工具确认。",
+      "request_body": "不透明；应用自定义待确认工具信息。",
+      "response_body": "不透明；应用自定义工具决定。",
+      "scenario": "服务端主动发起请求；客户端返回允许/拒绝决定；服务端收到响应后继续自己的流程。"
+    },
+    "/client/tool_input": {
+      "direction": "server_to_client",
+      "response_mode": "single",
+      "description": "服务端请求客户端提交用户输入。",
+      "request_body": "不透明；应用自定义问题。",
+      "response_body": "不透明；应用自定义用户输入。",
+      "scenario": "服务端主动发起请求；客户端返回用户输入；服务端收到响应后继续。"
+    },
+    "/client/notification": {
+      "direction": "server_to_client",
+      "response_mode": "single",
+      "description": "服务端向客户端发送通知；客户端用响应确认收到。",
+      "request_body": "不透明；应用自定义通知内容。",
+      "response_body": "不透明；可为空。",
+      "scenario": "服务端有非请求型信息需要告知客户端；发送 request；客户端返回 response 表示收到。"
+    }
+  },
+  "error_handling": {
+    "status_code": "错误响应使用 status_code >= 400。",
+    "body": "错误详情放 body，由应用协议定义；帧协议不规定字段。",
+    "recommended_body_fields": [
+      "error_code",
+      "error_message",
+      "retryable"
+    ],
+    "invalid_frame": "无法解析或缺少必需字段时，能确定 response_id 就返回错误响应；无法确定时由传输层处理。",
+    "sse_error": "SSE 中途错误应发送 status_code >= 400 的响应，并设置 is_final=true 结束流。"
+  },
+  "timeouts_and_disconnects": {
+    "timeout": "请求方可在 headers.timeout_milliseconds 中表达期望超时；服务端超时返回 504。",
+    "disconnect": "管道断开不等于业务取消；需要取消时发送 /session/interrupt 或对应 path 的显式请求。",
+    "retry": "普通请求用同一个 request_id 重试；SSE 断线后用 /session/state 重新同步，不复用原 request_id 期待续传。",
+    "ordering": "同一个 response_id 的响应按管道顺序到达；不同 request_id 之间不保证顺序。"
+  },
+  "examples": {
+    "client_request": {
+      "frame_type": "request",
+      "request_id": "request-0001",
+      "path": "/session/create",
+      "headers": {},
+      "body": {},
+      "method": "GET"
+    },
+    "server_response": {
+      "frame_type": "response",
+      "response_id": "request-0001",
+      "path": "/session/create",
+      "headers": {
+        "status_code": 201
+      },
+      "body": {}
+    },
+    "server_request": {
+      "frame_type": "request",
+      "request_id": "server-request-0001",
+      "path": "/client/tool_confirmation",
+      "headers": {},
+      "body": {},
+      "method": "GET"
+    },
+    "client_response": {
+      "frame_type": "response",
+      "response_id": "server-request-0001",
+      "path": "/client/tool_confirmation",
+      "headers": {
+        "status_code": 200
+      },
+      "body": {}
+    },
+    "sse_chunk": {
+      "frame_type": "response",
+      "response_id": "request-stream-0001",
+      "path": "/session/message",
+      "headers": {
+        "status_code": 206,
+        "event_type": "assistant_message_delta",
+        "is_final": false
+      },
+      "body": {}
+    },
+    "sse_final": {
+      "frame_type": "response",
+      "response_id": "request-stream-0001",
+      "path": "/session/message",
+      "headers": {
+        "status_code": 200,
+        "event_type": "assistant_message_completed",
+        "is_final": true
+      },
+      "body": {}
+    }
+  },
+  "non_goals": [
+    "不定义 session_id、turn_id、sequence_number 等帧级业务状态。",
+    "不定义 body 的字段结构。",
+    "不定义认证、授权和加密；由传输层或应用层负责。",
+    "不保证不同 request_id 之间的顺序。",
+    "不提供 SSE 断点续传；断线后通过状态查询重新同步。"
+  ],
+  "channel_streaming": {
+    "description": "@ChannelMapping 方法返回 Flux 时，通道把每个元素转成一个 response 帧；最后发送 is_final=true 的 complete 帧。",
+    "request_example": {
+      "frame_type": "request",
+      "request_id": "stream-0001",
+      "method": "GET",
+      "path": "/test/stream",
+      "headers": {},
+      "body": {}
+    },
+    "chunk_example": {
+      "frame_type": "response",
+      "response_id": "stream-0001",
+      "path": "/test/stream",
+      "headers": {
+        "status_code": 206,
+        "content_type": "application/json",
+        "event_type": "message",
+        "is_final": false
+      },
+      "body": "chunk"
+    },
+    "final_example": {
+      "frame_type": "response",
+      "response_id": "stream-0001",
+      "path": "/test/stream",
+      "headers": {
+        "status_code": 200,
+        "content_type": "application/json",
+        "event_type": "complete",
+        "is_final": true
+      },
+      "body": null
+    },
+    "rules": [
+      "Flux 的每个元素对应一个 response 帧，status_code=206，is_final=false。",
+      "最后一个 response 帧 event_type=complete，status_code=200，is_final=true。",
+      "异常时发送 status_code=500、event_type=error、is_final=true 的帧。",
+      "如果元素是 ServerSentEvent，使用它的 event 作为 event_type，data 作为 body。"
+    ]
+  }
+}
