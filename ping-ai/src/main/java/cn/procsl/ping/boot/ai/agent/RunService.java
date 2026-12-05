@@ -405,7 +405,6 @@ public class RunService {
     }
 
     private void complete(RunState run, AssistantMessage assistant) {
-        run.status(RunStatus.COMPLETED);
         run.paused(null);
         run.decisions().clear();
         run.inputs().clear();
@@ -418,6 +417,7 @@ public class RunService {
         completed.put("runId", run.runId());
         completed.put("message", message);
         run.publish("run_completed", completed);
+        run.status(RunStatus.COMPLETED);
     }
 
     private void markInterrupted(RunState run) {
@@ -448,7 +448,6 @@ public class RunService {
                     List.of(), Map.of(), "incomplete", "cancelled");
             }
 
-            run.status(RunStatus.INTERRUPTED);
             run.decisions().clear();
             run.inputs().clear();
             run.publish("assistant_message", Map.of("message", message));
@@ -458,6 +457,7 @@ public class RunService {
             interrupted.put("reason", run.interruptReason());
             interrupted.put("message", message);
             run.publish("run_interrupted", interrupted);
+            run.status(RunStatus.INTERRUPTED);
         }
     }
 
@@ -468,7 +468,6 @@ public class RunService {
                 || run.status() == RunStatus.FAILED) {
                 return;
             }
-            run.status(RunStatus.FAILED);
             run.paused(null);
             run.decisions().clear();
             run.inputs().clear();
@@ -476,6 +475,7 @@ public class RunService {
             failed.put("runId", run.runId());
             failed.put("error", error == null ? "unknown" : error);
             run.publish("run_failed", failed);
+            run.status(RunStatus.FAILED);
         }
     }
 

@@ -171,6 +171,7 @@ class RunServiceTest {
         assertEquals(replayed.size(), replayed.stream().map(RunEvent::seq).distinct().count());
     }
 
+
     private void awaitStatus(String runId, RunStatus expected) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
