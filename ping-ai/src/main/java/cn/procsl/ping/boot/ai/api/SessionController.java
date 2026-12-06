@@ -1,7 +1,6 @@
 package cn.procsl.ping.boot.ai.api;
 
 import lombok.RequiredArgsConstructor;
-import cn.procsl.ping.boot.ai.agent.AgentService;
 import cn.procsl.ping.boot.jpa.domain.id.SegmentIdentifierGenerator;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -39,7 +38,6 @@ public class SessionController {
     private static final String SESSION_ID_SEGMENT = "ai_session";
 
     private final SessionService sessions;
-    private final AgentService agent;
     private final SegmentIdentifierGenerator idGenerator;
 
     @GetMapping
@@ -119,18 +117,6 @@ public class SessionController {
             .toList();
     }
 
-    @PostMapping("/{sessionId}/messages")
-    public AgentService.AgentResult chat(
-        @PathVariable String sessionId,
-        @RequestBody ChatRequest request
-    ) {
-        require(sessionId);
-        if (request == null || request.text() == null || request.text().isBlank()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "text 不能为空");
-        }
-        return agent.chat(sessionId, request.text());
-    }
-
     private Session require(String sessionId) {
         Session session = sessions.findById(sessionId);
         if (session == null) {
@@ -151,9 +137,6 @@ public class SessionController {
     }
 
     public record CreateSession(String title) {
-    }
-
-    public record ChatRequest(String text) {
     }
 
     public record SessionView(String id, String title,

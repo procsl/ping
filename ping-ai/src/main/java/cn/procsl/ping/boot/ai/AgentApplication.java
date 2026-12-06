@@ -13,7 +13,6 @@ import org.springframework.web.socket.config.annotation.EnableWebSocket;
 @EnableWebSocket
 @EntityScan(basePackages = {
     "cn.procsl.ping.boot.ai.session",
-    "cn.procsl.ping.boot.ai.agent.run",
     "cn.procsl.ping.boot.jpa.domain"
 })
 @EnableJpaExtensionRepositories(basePackages = {
