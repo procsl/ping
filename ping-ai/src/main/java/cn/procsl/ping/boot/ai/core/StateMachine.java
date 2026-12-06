@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.ai.agent;
+package cn.procsl.ping.boot.ai.core;
 
 import java.util.HashMap;
 import java.util.Map;

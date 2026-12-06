@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.ai.agent;
 
+import cn.procsl.ping.boot.ai.core.StateMachine;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
