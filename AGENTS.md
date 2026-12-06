@@ -49,6 +49,7 @@
 
 ## 编码约定
 
+- 禁止在代码、配置文件中随意添加注释（不写解释性说明、编号引用、开发过程备注）
 - 包名 `cn.procsl.ping.boot.<module>`；路径每个 mapping 写全 `/v1/...`；分页 `offset`/`limit` one-indexed；JSON SNAKE_CASE
 - JSON 主栈 Jackson 3（`tools.jackson.databind.*`），注入 ObjectMapper 必须用 `tools.jackson`
 - 组合优于继承；职责单一；开闭原则；异常精炼、消息明确；组件无状态、直接 new 用完即弃；命名清晰一致
