@@ -25,7 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest(
     classes = AgentApplication.class,
-    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = {
+        "spring.datasource.url=jdbc:h2:mem:session-test;DB_CLOSE_DELAY=-1",
+        "spring.jpa.hibernate.ddl-auto=create-drop"
+    }
 )
 @DisplayName("会话管理接口")
 class SessionControllerTest {

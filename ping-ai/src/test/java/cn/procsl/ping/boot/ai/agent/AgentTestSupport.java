@@ -3,6 +3,7 @@ package cn.procsl.ping.boot.ai.agent;
 import com.openai.client.OpenAIClient;
 import com.openai.client.OpenAIClientImpl;
 import com.openai.core.ClientOptions;
+import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.http.okhttp.SpringAiOpenAiHttpClient;
@@ -23,7 +24,8 @@ final class AgentTestSupport {
     }
 
     static AgentService agent(String baseUrl, CurrentTimeTool tool) {
-        return new AgentService(model(baseUrl), sessions(), tool);
+        return new AgentService(model(baseUrl), sessions(), tool,
+            ToolCallingManager.builder().build());
     }
 
     static OpenAiChatModel model(String baseUrl) {

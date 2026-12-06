@@ -39,3 +39,6 @@ logs
 
 ### opencode ###
 .opencode/
+
+### ping-ai 运行时 H2 文件库（应用启动时生成，不入库）###
+/ping-ai/lwl/

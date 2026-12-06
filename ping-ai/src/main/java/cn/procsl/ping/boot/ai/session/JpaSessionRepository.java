@@ -2,9 +2,12 @@ package cn.procsl.ping.boot.ai.session;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.session.EventFilter;
 import org.springframework.ai.session.EventQuery;
+import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.SessionRepository;
+import org.springframework.ai.session.support.SessionEventCodec;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.Assert;
@@ -35,9 +38,11 @@ public class JpaSessionRepository implements SessionRepository {
     private EntityManager entityManager;
 
     private final JsonMapper json;
+    private final SessionEventCodec eventCodec;
 
     public JpaSessionRepository(JsonMapper json) {
         this.json = json;
+        this.eventCodec = new SessionEventCodec(json);
     }
 
     @Override
@@ -280,7 +285,11 @@ public class JpaSessionRepository implements SessionRepository {
         entity.setId(event.getId());
         entity.setSessionId(String.valueOf(parseSessionId(event.getSessionId())));
         entity.setSeq(seq);
-        entity.setEventJson(writeJson(event));
+        SessionEventCodec.EncodedEvent encoded = eventCodec.encode(event);
+        entity.setEventJson(writeJson(new StoredEvent(
+            event.getId(), event.getSessionId(), event.getTimestamp(),
+            encoded.type(), encoded.messageType(), encoded.text(), encoded.payload(),
+            event.getMetadata())));
         entityManager.persist(entity);
     }
 
@@ -310,6 +319,26 @@ public class JpaSessionRepository implements SessionRepository {
     }
 
     private org.springframework.ai.session.SessionEvent readEvent(String raw) {
-        return json.readValue(raw, org.springframework.ai.session.SessionEvent.class);
+        StoredEvent stored = json.readValue(raw, StoredEvent.class);
+        SessionEventCodec.EncodedEvent encoded = new SessionEventCodec.EncodedEvent(
+            stored.type(), stored.messageType(), stored.text(), stored.payload());
+        return eventCodec.decode(encoded)
+            .id(stored.id())
+            .sessionId(stored.sessionId())
+            .timestamp(stored.timestamp())
+            .metadata(stored.metadata())
+            .build();
+    }
+
+    private record StoredEvent(
+        String id,
+        String sessionId,
+        Instant timestamp,
+        EventType type,
+        MessageType messageType,
+        String text,
+        String payload,
+        Map<String, Object> metadata
+    ) {
     }
 }

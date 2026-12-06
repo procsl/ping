@@ -1,14 +1,25 @@
 package cn.procsl.ping.boot.ai;
 
+import cn.procsl.ping.boot.jpa.support.extension.EnableJpaExtensionRepositories;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 
 /** ping-ai 的应用装配入口（独立运行端口 10001）。 */
 @Slf4j
 @SpringBootApplication
 @EnableWebSocket
+@EntityScan(basePackages = {
+    "cn.procsl.ping.boot.ai.session",
+    "cn.procsl.ping.boot.ai.agent.run",
+    "cn.procsl.ping.boot.jpa.domain"
+})
+@EnableJpaExtensionRepositories(basePackages = {
+    "cn.procsl.ping.boot.ai",
+    "cn.procsl.ping.boot.jpa.domain"
+})
 public class AgentApplication {
 
     static void main(String[] args) {

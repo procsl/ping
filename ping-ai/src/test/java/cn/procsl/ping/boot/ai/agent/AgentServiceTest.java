@@ -129,7 +129,8 @@ class AgentServiceTest {
         SessionService sessions = AgentTestSupport.sessions();
         CurrentTimeTool tool = new CurrentTimeTool();
         AgentService agent = new AgentService(
-            AgentTestSupport.model(server.baseUrl("two-turns")), sessions, tool);
+            AgentTestSupport.model(server.baseUrl("two-turns")), sessions, tool,
+            org.springframework.ai.model.tool.ToolCallingManager.builder().build());
 
         AgentService.AgentResult first = agent.chat("s-two",
             "现在几点？必须调用 getCurrentTime 工具，不要直接回答。");

@@ -1,58 +1,105 @@
 package cn.procsl.ping.boot.ai.agent;
 
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.ai.chat.client.ChatClient;
+import cn.procsl.ping.boot.ai.agent.run.Action;
+import cn.procsl.ping.boot.ai.agent.run.AgentRun;
+import cn.procsl.ping.boot.ai.agent.run.Command;
+import cn.procsl.ping.boot.ai.agent.run.Handler;
+import cn.procsl.ping.boot.ai.agent.run.Snapshot;
+import cn.procsl.ping.boot.ai.agent.run.Status;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.chat.model.MessageAggregator;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallDecision;
+import org.springframework.ai.model.tool.ToolCallDecisions;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.model.tool.ToolExecutionResult;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.session.CreateSessionRequest;
 import org.springframework.ai.session.SessionService;
-import org.springframework.ai.session.advisor.SessionMemoryAdvisor;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.ai.tool.metadata.ToolMetadata;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiPredicate;
 import java.util.stream.Collectors;
 
 /**
- * 最小 Agent：对话、工具调用、人工确认、会话上下文。
+ * Agent 流程：模型一步 -> 工具审批 -> 恢复执行 -> 继续模型。
  *
- * <p>工具执行交给 Spring AI 的 ChatClient 工具循环。确认和次数限制在
- * ToolCallback 包装层完成，避免自己重写循环。</p>
+ * <p>当前状态与待审批上下文先放内存，后续可替换为持久化实现。</p>
  */
-@Slf4j
 @Service
 public class AgentService {
 
     private static final String SYSTEM_PROMPT =
         "你是一个简洁的工具型 Agent。需要时调用工具，回答使用中文。";
-    private static final int MAX_TOOL_CALLS = 5;
 
     private final ChatModel chatModel;
-    private final SessionMemoryAdvisor memoryAdvisor;
+    private final SessionService sessions;
     private final CurrentTimeTool currentTimeTool;
+    private final ToolCallingManager toolCallingManager;
+
+    private final Map<String, Snapshot> states = new ConcurrentHashMap<>();
+    private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    private final Map<String, List<AssistantMessage.ToolCall>> calls = new ConcurrentHashMap<>();
+    private final JpaRepository<AgentRun, String> runs;
+    private final Handler<Flux<AgentEvent>> handler;
+    private final Handler<AgentEvent> chatHandler;
 
     public AgentService(ChatModel chatModel, SessionService sessions,
-                        CurrentTimeTool currentTimeTool) {
+                        CurrentTimeTool currentTimeTool,
+                        ToolCallingManager toolCallingManager) {
+        this(chatModel, sessions, currentTimeTool, toolCallingManager, null);
+    }
+
+    @Autowired
+    public AgentService(ChatModel chatModel, SessionService sessions,
+                        CurrentTimeTool currentTimeTool,
+                        ToolCallingManager toolCallingManager,
+                        JpaRepository<AgentRun, String> runs) {
         this.chatModel = chatModel;
-        this.memoryAdvisor = SessionMemoryAdvisor.builder(sessions).build();
+        this.sessions = sessions;
         this.currentTimeTool = currentTimeTool;
+        this.toolCallingManager = toolCallingManager;
+        this.runs = runs;
+        this.handler = new Handler<Flux<AgentEvent>>(this::load)
+            .on(Action.SYNC, this::sync)
+            .on(Action.SEND_MESSAGE, this::sendMessage)
+            .on(Action.SUBMIT_TOOL_DECISION, this::submitDecision)
+            .on(Action.CANCEL_RUN, this::cancel)
+            .onConflict(this::conflict);
+
+        this.chatHandler = new Handler<AgentEvent>(this::load)
+            .on(Action.SYNC, this::syncEvent)
+            .on(Action.SEND_MESSAGE, this::sendMessageSync)
+            .on(Action.SUBMIT_TOOL_DECISION, this::submitDecisionSync)
+            .on(Action.CANCEL_RUN, this::cancelEvent)
+            .onConflict(this::conflictEvent);
+    }
+
+    /** 单入口。 */
+    public Flux<AgentEvent> handle(Command command) {
+        return handler.handle(command);
     }
 
     /** 普通对话，自动批准所有工具。 */
@@ -62,20 +109,28 @@ public class AgentService {
 
     /** 普通对话；工具执行前询问确认结果。 */
     public AgentResult chat(String sessionId, String text, ToolConfirmation confirm) {
-        List<AssistantMessage.ToolCall> calls = new CopyOnWriteArrayList<>();
-        AtomicInteger count = new AtomicInteger();
+        AgentEvent event = chatHandler.handle(
+            Command.sendMessage(sessionId, text, null, null));
 
-        ChatResponse response = client(confirm, calls, count)
-            .prompt()
-            .advisors(spec -> spec
-                .param(SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY, sessionId)
-                .param(SessionMemoryAdvisor.SESSION_METADATA_CONTEXT_KEY,
-                    Map.of("agent", "true")))
-            .user(text)
-            .call()
-            .chatResponse();
+        while ("paused".equals(event.type())) {
+            Snapshot current = event.snapshot();
+            Pending pendingCall = pending.get(current.runId());
+            if (pendingCall == null) {
+                throw new IllegalStateException("待审批上下文不存在");
+            }
+            ToolDecision decision = confirm.confirm(
+                current.toolCallId(), pendingCall.toolCall().name(), pendingCall.toolCall().arguments());
+            event = chatHandler.handle(Command.submitDecision(
+                current.sessionId(), current.pendingApprovalId(), current.toolCallId(),
+                decision, null, null));
+        }
 
-        return result(response, calls);
+        if ("error".equals(event.type())) {
+            throw new IllegalStateException(event.message());
+        }
+        return event.result() == null
+            ? new AgentResult("", null, List.of(), null, null)
+            : event.result();
     }
 
     /** 兼容旧的布尔确认。 */
@@ -90,43 +145,9 @@ public class AgentService {
         return stream(sessionId, text, (toolCallId, name, arguments) -> ToolDecision.approve());
     }
 
-    /** 流式对话；每个内容增量一个 content 事件，最后一个是 done 事件。 */
+    /** 流式对话；确认通过回调完成，内部仍走单入口状态机。 */
     public Flux<AgentEvent> stream(String sessionId, String text, ToolConfirmation confirm) {
-        List<AssistantMessage.ToolCall> calls = new CopyOnWriteArrayList<>();
-        AtomicInteger count = new AtomicInteger();
-        StringBuilder content = new StringBuilder();
-        StringBuilder reasoning = new StringBuilder();
-        AtomicReference<ChatResponse> last = new AtomicReference<>();
-
-        return client(confirm, calls, count)
-            .prompt()
-            .advisors(spec -> spec
-                .param(SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY, sessionId)
-                .param(SessionMemoryAdvisor.SESSION_METADATA_CONTEXT_KEY,
-                    Map.of("agent", "true")))
-            .user(text)
-            .stream()
-            .chatResponse()
-            .flatMap(response -> {
-                last.set(response);
-                List<AgentEvent> events = new ArrayList<>();
-                if (response.getResult() != null && response.getResult().getOutput() != null) {
-                    AssistantMessage message = response.getResult().getOutput();
-                    String contentDelta = message.getText();
-                    String reasoningDelta = reasoning(message);
-                    if (contentDelta != null && !contentDelta.isEmpty()) {
-                        content.append(contentDelta);
-                        events.add(AgentEvent.content(contentDelta));
-                    }
-                    if (reasoningDelta != null && !reasoningDelta.isEmpty()) {
-                        reasoning.append(reasoningDelta);
-                        events.add(AgentEvent.reasoning(reasoningDelta));
-                    }
-                }
-                return Flux.fromIterable(events);
-            })
-            .concatWith(Mono.fromSupplier(() ->
-                AgentEvent.done(result(content.toString(), reasoning.toString(), calls, last.get()))));
+        return run(Command.sendMessage(sessionId, text, null, null), confirm);
     }
 
     /** 兼容旧的布尔确认。 */
@@ -136,46 +157,259 @@ public class AgentService {
             confirm.test(name, arguments) ? ToolDecision.approve() : ToolDecision.deny(null));
     }
 
-    @SuppressWarnings("removal")
-    private ChatClient client(ToolConfirmation confirm,
-                              List<AssistantMessage.ToolCall> calls,
-                              AtomicInteger count) {
-        ToolCallback[] callbacks = Arrays.stream(ToolCallbacks.from(currentTimeTool))
-            .map(callback -> (ToolCallback) new GuardedToolCallback(callback, confirm, calls, count))
-            .toArray(ToolCallback[]::new);
-
-        return ChatClient.builder(chatModel)
-            .defaultSystem(SYSTEM_PROMPT)
-            .defaultAdvisors(memoryAdvisor)
-            .defaultToolCallbacks(callbacks)
-            .build();
+    private Flux<AgentEvent> run(Command command, ToolConfirmation confirm) {
+        return Flux.defer(() -> handle(command).concatWith(Flux.defer(() -> {
+            Snapshot current = load(command);
+            if (current.status() != Status.WAITING_TOOL_APPROVAL) {
+                return Flux.empty();
+            }
+            Pending pendingCall = pending.get(current.runId());
+            if (pendingCall == null) {
+                return Flux.just(AgentEvent.error("待审批上下文不存在"));
+            }
+            ToolDecision decision = confirm.confirm(
+                current.toolCallId(), pendingCall.toolCall().name(), pendingCall.toolCall().arguments());
+            return run(Command.submitDecision(
+                current.sessionId(), current.pendingApprovalId(), current.toolCallId(),
+                decision, null, null), confirm);
+        })));
     }
 
-    private static AgentResult result(ChatResponse response,
-                                      List<AssistantMessage.ToolCall> calls) {
+    private Snapshot load(Command command) {
+        return loadState(command.sessionId());
+    }
+
+    private Snapshot loadState(String sessionId) {
+        if (runs == null) {
+            return states.getOrDefault(sessionId, Snapshot.idle(sessionId));
+        }
+        return runs.findAll().stream()
+            .filter(run -> sessionId.equals(run.getSessionId()))
+            .max(Comparator.comparing(AgentRun::getUpdatedAt))
+            .map(AgentRun::toSnapshot)
+            .orElse(Snapshot.idle(sessionId));
+    }
+
+    private void saveState(Snapshot snapshot) {
+        if (runs == null) {
+            states.put(snapshot.sessionId(), snapshot);
+            return;
+        }
+        Instant now = Instant.now();
+        AgentRun entity = runs.findById(snapshot.runId()).orElseGet(() -> {
+            AgentRun created = new AgentRun();
+            created.setRunId(snapshot.runId());
+            created.setCreatedAt(now);
+            return created;
+        });
+        entity.apply(snapshot);
+        entity.setUpdatedAt(now);
+        runs.save(entity);
+    }
+
+    private Flux<AgentEvent> sync(Snapshot current, Command command) {
+        return Flux.just(AgentEvent.snapshot(current));
+    }
+
+    private Flux<AgentEvent> sendMessage(Snapshot current, Command command) {
+        Snapshot running = new Snapshot(
+            UUID.randomUUID().toString(), command.sessionId(), Status.RUNNING, null, null);
+        saveState(running);
+        return modelStep(running, prompt(command.sessionId(), command.text()));
+    }
+
+    private Flux<AgentEvent> submitDecision(Snapshot current, Command command) {
+        Pending pendingCall = pending.get(current.runId());
+        if (pendingCall == null) {
+            return Flux.just(AgentEvent.error("没有待审批的工具调用"));
+        }
+
+        Snapshot running = new Snapshot(
+            current.runId(), current.sessionId(), Status.RUNNING, null, current.toolCallId());
+        saveState(running);
+        try {
+            return modelStep(running, resumePrompt(current, command));
+        } catch (RuntimeException error) {
+            return Flux.just(fail(running, error));
+        }
+    }
+
+    private Flux<AgentEvent> cancel(Snapshot current, Command command) {
+        Snapshot cancelled = new Snapshot(
+            current.runId(), current.sessionId(), Status.CANCELLED, null, current.toolCallId());
+        saveState(cancelled);
+        pending.remove(current.runId());
+        return Flux.just(AgentEvent.snapshot(cancelled));
+    }
+
+    private Flux<AgentEvent> conflict(Snapshot current, Command command) {
+        return Flux.just(AgentEvent.error("状态冲突，当前状态: "
+            + (current == null || current.isIdle() ? "IDLE" : current.status())));
+    }
+
+    private AgentEvent syncEvent(Snapshot current, Command command) {
+        return AgentEvent.snapshot(current);
+    }
+
+    private AgentEvent sendMessageSync(Snapshot current, Command command) {
+        Snapshot running = new Snapshot(
+            UUID.randomUUID().toString(), command.sessionId(), Status.RUNNING, null, null);
+        saveState(running);
+        return modelStepSync(running, prompt(command.sessionId(), command.text()));
+    }
+
+    private AgentEvent submitDecisionSync(Snapshot current, Command command) {
+        Snapshot running = new Snapshot(
+            current.runId(), current.sessionId(), Status.RUNNING, null, current.toolCallId());
+        saveState(running);
+        try {
+            return modelStepSync(running, resumePrompt(current, command));
+        } catch (RuntimeException error) {
+            return fail(running, error);
+        }
+    }
+
+    private AgentEvent cancelEvent(Snapshot current, Command command) {
+        Snapshot cancelled = new Snapshot(
+            current.runId(), current.sessionId(), Status.CANCELLED, null, current.toolCallId());
+        saveState(cancelled);
+        pending.remove(current.runId());
+        calls.remove(current.runId());
+        return AgentEvent.snapshot(cancelled);
+    }
+
+    private AgentEvent conflictEvent(Snapshot current, Command command) {
+        return AgentEvent.error("状态冲突，当前状态: "
+            + (current == null || current.isIdle() ? "IDLE" : current.status()));
+    }
+
+    private Prompt resumePrompt(Snapshot current, Command command) {
+        Pending pendingCall = pending.get(current.runId());
+        if (pendingCall == null) {
+            throw new IllegalStateException("没有待审批的工具调用");
+        }
+        ToolDecision decision = command.decision();
+        ToolCallDecision callDecision;
+        if (decision != null && decision.approved()) {
+            callDecision = ToolCallDecision.allow(current.toolCallId());
+        } else {
+            String message = decision == null ? null : decision.message();
+            if (message == null || message.isBlank()) {
+                message = "用户拒绝执行工具 " + pendingCall.toolCall().name();
+            }
+            callDecision = ToolCallDecision.deny(current.toolCallId(), message);
+        }
+        ToolExecutionResult result = toolCallingManager.executeToolCalls(
+            pendingCall.prompt(), pendingCall.response(), ToolCallDecisions.of(callDecision));
+        return new Prompt(result.conversationHistory(), pendingCall.prompt().getOptions());
+    }
+
+    private AgentEvent modelStepSync(Snapshot running, Prompt prompt) {
+        try {
+            return finish(running, prompt, chatModel.call(prompt));
+        } catch (RuntimeException error) {
+            return fail(running, error);
+        }
+    }
+
+    private Flux<AgentEvent> modelStep(Snapshot running, Prompt prompt) {
+        AtomicReference<ChatResponse> aggregated = new AtomicReference<>();
+        Flux<ChatResponse> stream = new MessageAggregator()
+            .aggregate(chatModel.stream(prompt), aggregated::set);
+        return stream
+            .flatMap(response -> Flux.fromIterable(deltas(response)))
+            .concatWith(Mono.fromSupplier(() -> finish(running, prompt, aggregated.get())))
+            .onErrorResume(error -> Flux.just(fail(running, error)));
+    }
+
+    private List<AgentEvent> deltas(ChatResponse response) {
         if (response == null || response.getResult() == null
             || response.getResult().getOutput() == null) {
-            return new AgentResult("", "", List.copyOf(calls), null, null);
+            return List.of();
         }
         AssistantMessage message = response.getResult().getOutput();
-        return new AgentResult(
-            message.getText(),
-            reasoning(message),
-            List.copyOf(calls),
-            response.getMetadata() == null ? null : response.getMetadata().getUsage(),
-            response.getResult().getMetadata() == null
-                ? null : response.getResult().getMetadata().getFinishReason());
+        List<AgentEvent> events = new ArrayList<>();
+        if (message.getText() != null && !message.getText().isEmpty()) {
+            events.add(AgentEvent.content(message.getText()));
+        }
+        String reasoning = reasoning(message);
+        if (reasoning != null && !reasoning.isEmpty()) {
+            events.add(AgentEvent.reasoning(reasoning));
+        }
+        return events;
     }
 
-    private static AgentResult result(String content, String reasoning,
-                                      List<AssistantMessage.ToolCall> calls,
-                                      ChatResponse last) {
-        Usage usage = last == null || last.getMetadata() == null
-            ? null : last.getMetadata().getUsage();
-        String finishReason = last == null || last.getResult() == null
-            || last.getResult().getMetadata() == null
-            ? null : last.getResult().getMetadata().getFinishReason();
-        return new AgentResult(content, reasoning, List.copyOf(calls), usage, finishReason);
+    private AgentEvent finish(Snapshot running, Prompt prompt, ChatResponse response) {
+        if (response == null || response.getResult() == null
+            || response.getResult().getOutput() == null) {
+            return fail(running, new IllegalStateException("模型未返回结果"));
+        }
+
+        AssistantMessage assistant = response.getResult().getOutput();
+        sessions.appendMessage(running.sessionId(), assistant);
+
+        List<AssistantMessage.ToolCall> allCalls = new ArrayList<>(
+            calls.getOrDefault(running.runId(), List.of()));
+        allCalls.addAll(assistant.getToolCalls());
+        calls.put(running.runId(), allCalls);
+        AgentResult result = result(assistant, response, allCalls);
+
+        if (assistant.hasToolCalls()) {
+            AssistantMessage.ToolCall call = assistant.getToolCalls().get(0);
+            String approvalId = "a" + UUID.randomUUID();
+            Snapshot waiting = new Snapshot(
+                running.runId(), running.sessionId(), Status.WAITING_TOOL_APPROVAL,
+                approvalId, call.id());
+            pending.put(running.runId(), new Pending(prompt, response, call));
+            saveState(waiting);
+            return AgentEvent.paused(waiting, result);
+        }
+
+        Snapshot completed = new Snapshot(
+            running.runId(), running.sessionId(), Status.COMPLETED, null, null);
+        saveState(completed);
+        pending.remove(running.runId());
+        calls.remove(running.runId());
+        return AgentEvent.done(result);
+    }
+
+    private AgentEvent fail(Snapshot running, Throwable error) {
+        Snapshot failed = new Snapshot(
+            running.runId(), running.sessionId(), Status.FAILED, null, null);
+        saveState(failed);
+        pending.remove(running.runId());
+        return AgentEvent.error(error.getMessage());
+    }
+
+    private Prompt prompt(String sessionId, String text) {
+        sessions.findOrCreate(CreateSessionRequest.builder()
+            .id(sessionId)
+            .metadata(Map.of("agent", "true"))
+            .build());
+
+        List<Message> messages = new ArrayList<>();
+        messages.add(new SystemMessage(SYSTEM_PROMPT));
+        messages.addAll(sessions.getActiveMessages(sessionId));
+
+        UserMessage user = new UserMessage(text);
+        messages.add(user);
+        sessions.appendMessage(sessionId, user);
+
+        ToolCallback[] callbacks = ToolCallbacks.from(currentTimeTool);
+        OpenAiChatOptions options = chatModel.getDefaultOptions() instanceof OpenAiChatOptions defaults
+            ? defaults.mutate().toolCallbacks(callbacks).build()
+            : OpenAiChatOptions.builder().toolCallbacks(callbacks).build();
+        return new Prompt(messages, options);
+    }
+
+    private static AgentResult result(AssistantMessage message, ChatResponse response,
+                                      List<AssistantMessage.ToolCall> toolCalls) {
+        Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
+        String finishReason = response.getResult() == null
+            || response.getResult().getMetadata() == null
+            ? null : response.getResult().getMetadata().getFinishReason();
+        return new AgentResult(
+            message.getText(), reasoning(message), toolCalls, usage, finishReason);
     }
 
     private static String reasoning(AssistantMessage message) {
@@ -186,6 +420,9 @@ public class AgentService {
             .map(ReasoningPart::text)
             .filter(Objects::nonNull)
             .collect(Collectors.joining());
+    }
+
+    private record Pending(Prompt prompt, ChatResponse response, AssistantMessage.ToolCall toolCall) {
     }
 
     /** 结果保留模型返回的全部字段。 */
@@ -220,90 +457,38 @@ public class AgentService {
         ToolDecision confirm(String toolCallId, String name, String arguments);
     }
 
-    /** 流式事件：content、reasoning、done。 */
+    /** 流式事件。 */
     public record AgentEvent(
         String type,
         String content,
         String reasoning,
-        AgentResult result
+        AgentResult result,
+        Snapshot snapshot,
+        String message
     ) {
 
         public static AgentEvent content(String delta) {
-            return new AgentEvent("content", delta, null, null);
+            return new AgentEvent("content", delta, null, null, null, null);
         }
 
         public static AgentEvent reasoning(String delta) {
-            return new AgentEvent("reasoning", null, delta, null);
+            return new AgentEvent("reasoning", null, delta, null, null, null);
         }
 
         public static AgentEvent done(AgentResult result) {
-            return new AgentEvent("done", null, null, result);
-        }
-    }
-
-    /** 工具确认与次数限制；真正的工具执行仍由 Spring AI 完成。 */
-    private static final class GuardedToolCallback implements ToolCallback {
-
-        private final ToolCallback delegate;
-        private final ToolConfirmation confirm;
-        private final List<AssistantMessage.ToolCall> calls;
-        private final AtomicInteger count;
-
-        private GuardedToolCallback(ToolCallback delegate,
-                                    ToolConfirmation confirm,
-                                    List<AssistantMessage.ToolCall> calls,
-                                    AtomicInteger count) {
-            this.delegate = delegate;
-            this.confirm = confirm;
-            this.calls = calls;
-            this.count = count;
+            return new AgentEvent("done", null, null, result, null, null);
         }
 
-        @Override
-        public ToolDefinition getToolDefinition() {
-            return delegate.getToolDefinition();
+        public static AgentEvent paused(Snapshot snapshot, AgentResult result) {
+            return new AgentEvent("paused", null, null, result, snapshot, null);
         }
 
-        @Override
-        public ToolMetadata getToolMetadata() {
-            return delegate.getToolMetadata();
+        public static AgentEvent snapshot(Snapshot snapshot) {
+            return new AgentEvent("snapshot", null, null, null, snapshot, null);
         }
 
-        @Override
-        public String call(String arguments) {
-            return doCall(arguments, null);
-        }
-
-        @Override
-        public String call(String arguments, ToolContext context) {
-            return doCall(arguments, context);
-        }
-
-        private String doCall(String arguments, ToolContext context) {
-            ToolDefinition definition = delegate.getToolDefinition();
-            String toolCallId = UUID.randomUUID().toString();
-            calls.add(new AssistantMessage.ToolCall(
-                toolCallId, "function", definition.name(), arguments));
-            if (count.incrementAndGet() > MAX_TOOL_CALLS) {
-                throw new IllegalStateException("工具调用超过上限 " + MAX_TOOL_CALLS);
-            }
-
-            ToolDecision decision = confirm.confirm(
-                toolCallId, definition.name(), arguments);
-            if (decision == null || !decision.approved()) {
-                String message = decision == null ? null : decision.message();
-                return message == null || message.isBlank()
-                    ? "用户拒绝执行工具 " + definition.name()
-                    : message;
-            }
-
-            String result = context == null
-                ? delegate.call(arguments)
-                : delegate.call(arguments, context);
-            if (decision.message() != null && !decision.message().isBlank()) {
-                return result + "\n\n用户备注: " + decision.message();
-            }
-            return result;
+        public static AgentEvent error(String message) {
+            return new AgentEvent("error", null, null, null, null, message);
         }
     }
 }
