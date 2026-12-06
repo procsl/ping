@@ -13,11 +13,11 @@ import java.util.Optional;
 /**
  * 定位项目里**已存在的同名文件**(用于合并 / 不覆盖判断)。
  * <p>
- * 查找顺序(项目来源优先):
+ * 查找顺序(优先取构建期权威版本, 避免把未过滤的源码覆盖回 target/classes):
  * <ol>
- *   <li>模块 `src/main/resources/<name>`(项目自己的资源);</li>
- *   <li>`CLASS_OUTPUT/<name>`(已拷贝到 target/classes);</li>
+ *   <li>`CLASS_OUTPUT/<name>`(Maven 资源插件已过滤的版本);</li>
  *   <li>`SOURCE_OUTPUT/<name>`(已生成);</li>
+ *   <li>模块 `src/main/resources/<name>`(未过滤源码, 兜底);</li>
  *   <li>classpath `/<name>`。</li>
  * </ol>
  */
@@ -28,7 +28,16 @@ public final class ProjectResourceLocator {
 
     /** 找已存在文件内容; 不存在返回 {@link Optional#empty()}。 */
     public static Optional<String> findExisting(Filer filer, MavenProjectInfo info, String name) {
-        // 1. 模块 src/main/resources
+        // 1/2. Filer 输出位置: CLASS_OUTPUT 是 Maven 已过滤的版本, 优先于源码
+        StandardLocation[] locations = {StandardLocation.CLASS_OUTPUT, StandardLocation.SOURCE_OUTPUT};
+        for (StandardLocation location : locations) {
+            try (InputStream in = filer.getResource(location, "", name).openInputStream()) {
+                return Optional.of(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            } catch (IOException | RuntimeException ignored) {
+            }
+        }
+
+        // 3. 模块 src/main/resources(未过滤源码, 兜底)
         if (info != null && info.basedir() != null) {
             Path base = Path.of(info.basedir());
             for (Path candidate : List.of(
@@ -37,15 +46,6 @@ public final class ProjectResourceLocator {
                 if (Files.isRegularFile(candidate)) {
                     return readFile(candidate);
                 }
-            }
-        }
-
-        // 2/3. Filer 输出位置
-        StandardLocation[] locations = {StandardLocation.CLASS_OUTPUT, StandardLocation.SOURCE_OUTPUT};
-        for (StandardLocation location : locations) {
-            try (InputStream in = filer.getResource(location, "", name).openInputStream()) {
-                return Optional.of(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-            } catch (IOException | RuntimeException ignored) {
             }
         }
 

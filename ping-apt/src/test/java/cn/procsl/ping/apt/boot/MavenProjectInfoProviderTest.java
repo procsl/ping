@@ -95,7 +95,8 @@ class MavenProjectInfoProviderTest {
     void resolve_别名映射() {
         MavenProjectInfo info = new MavenProjectInfo(
             "Proj", "mod", "art", "grp", "1.0", "/base", "jar", "/base/target", "/base/target/classes",
-            "art-1.0", Map.of("custom", "C", "revision", "R"), Map.of("extra", "E"));
+            "art-1.0", Map.of("custom", "C", "revision", "R"), Map.of("extra", "E"),
+            Map.of("database.type", "h2"));
         assertEquals("Proj", info.resolve("project.name"));
         assertEquals("Proj", info.resolve("projectName"));
         assertEquals("Proj", info.resolve("name"));
@@ -112,6 +113,7 @@ class MavenProjectInfoProviderTest {
         assertEquals("C", info.resolve("custom"));
         assertEquals("C", info.resolve("project.custom")); // 去前缀查 properties
         assertEquals("E", info.resolve("extra"));          // -A 选项
+        assertEquals("h2", info.resolve("database.type"));  // 构建信息
         assertEquals("R", info.resolve("revision"));
         assertNull(info.resolve("不存在"));
     }

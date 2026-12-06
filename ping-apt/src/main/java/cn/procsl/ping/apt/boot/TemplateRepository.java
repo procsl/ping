@@ -30,8 +30,17 @@ public final class TemplateRepository {
     /** 默认模板目录(classpath 资源 + 模块资源)。 */
     public static final String DEFAULT_TEMPLATE_DIR = "META-INF/ping/templates";
 
-    /** ping-apt 内置的默认模板名。 */
-    private static final List<String> BUILT_IN_TEMPLATES = List.of("application-xxx.properties", "logback.xml");
+    /** ping-apt 内置的默认模板名(与 src/main/resources/META-INF/ping/templates 保持一致)。 */
+    private static final List<String> BUILT_IN_TEMPLATES = List.of(
+        "application.properties",
+        "application-h2.properties",
+        "application-mysql8.properties",
+        "application-postgresql.properties",
+        "application-ssl.properties",
+        "application-openapi.properties",
+        "application-monitor.properties",
+        "logback.xml"
+    );
 
     /** 一个模板。 */
     public record Template(String name, String content, Kind kind) {

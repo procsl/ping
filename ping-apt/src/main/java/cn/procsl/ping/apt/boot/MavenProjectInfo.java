@@ -33,18 +33,21 @@ public record MavenProjectInfo(
     /** pom {@code <properties>}(不含上面已提取的标准字段) */
     Map<String, String> properties,
     /** 注解处理器 {@code -A} 选项 */
-    Map<String, String> options
+    Map<String, String> options,
+    /** 构建信息(groovy 写出的 build-info.properties, 含 profile 合并后的属性/系统属性/环境变量) */
+    Map<String, String> buildInfo
 ) {
 
     public MavenProjectInfo {
         properties = properties == null ? Collections.emptyMap() : Map.copyOf(properties);
         options = options == null ? Collections.emptyMap() : Map.copyOf(options);
+        buildInfo = buildInfo == null ? Collections.emptyMap() : Map.copyOf(buildInfo);
     }
 
     /** 空对象。 */
     public static MavenProjectInfo empty(Map<String, String> options) {
         return new MavenProjectInfo(null, null, null, null, null, null, null, null, null, null,
-            Collections.emptyMap(), options);
+            Collections.emptyMap(), options, Collections.emptyMap());
     }
 
     /**
@@ -56,8 +59,8 @@ public record MavenProjectInfo(
      * {@code project.version}/{@code version}, {@code project.groupId}/{@code groupId},
      * {@code project.basedir}/{@code basedir}/{@code project.build.directory}, ...
      * <p>
-     * 未命中标准字段时, 依次查 {@code -A} 选项、pom {@code <properties>}、环境变量
-     * (键 {@code key} 与 {@code project.key} 都试)。
+     * 未命中标准字段时, 依次查构建信息文件(见 {@link BuildInfoRepository})、pom {@code <properties>}、
+     * 环境变量(键 {@code key} 与 {@code project.key} 都试)。
      */
     public String resolve(String key) {
         if (key == null || key.isBlank()) {
@@ -75,6 +78,12 @@ public record MavenProjectInfo(
         String std = standard(k);
         if (std != null) {
             return std;
+        }
+
+        // 2.5 构建信息(Maven initialize 阶段写出, 含 profile 合并后的属性)
+        String buildValue = lookup(buildInfo, k);
+        if (buildValue != null) {
+            return buildValue;
         }
 
         // 3. pom <properties>

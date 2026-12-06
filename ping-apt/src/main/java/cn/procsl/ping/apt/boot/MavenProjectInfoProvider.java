@@ -24,6 +24,9 @@ import java.util.Properties;
  *   <li>注解处理器 {@code -Akey=value} 选项(如 {@code -Aproject.name=... -Amodule.name=...});</li>
  *   <li>当前模块 {@code pom.xml}(向上逐级查找): {@code name/artifactId/version/groupId/packaging}
  *       + {@code <properties>}; 模块根 = 含 pom.xml 的目录; target/classes 按约定推导; 父 pom 的 groupId 兜底;</li>
+ *   <li>构建信息文件 {@code <build.directory>/ping/build-info.properties}
+ *       ({@code build-profile-filter.groovy} 在 initialize 阶段写出, 含激活 profile、合并后的 pom properties、
+ *       系统属性/环境变量; 见 {@link BuildInfoRepository});</li>
  *   <li>classpath/输出目录上的 {@code META-INF/maven/<groupId>/<artifactId>/pom.properties}
  *       (Maven 打包时写入; 从自身 classloader + CLASS_OUTPUT/SOURCE_OUTPUT/CLASS_PATH 读);</li>
  *   <li>环境变量(由 {@link MavenProjectInfo#resolve} 兜底)。</li>
@@ -75,10 +78,14 @@ public final class MavenProjectInfoProvider {
         String finalName = firstNonBlank(options.get("project.build.finalName"),
             artifactIdFinal == null ? null : artifactIdFinal + (version == null ? "" : "-" + version), null);
 
+        // 构建信息(groovy 在 initialize 阶段写出, 按模块隔离); 供 resolve() 作为标准字段之后的兜底
+        Map<String, String> buildInfo = BuildInfoRepository.load(
+            buildDirectory == null ? null : Path.of(buildDirectory));
+
         // pom <properties>; -A 选项优先(由 resolve() 处理), 这里只放 pom
         return new MavenProjectInfo(
             projectName, moduleName, artifactIdFinal, groupIdFinal, version, basedirStr, packaging,
-            buildDirectory, outputDirectory, finalName, pomProperties, options);
+            buildDirectory, outputDirectory, finalName, pomProperties, options, buildInfo);
     }
 
     /**

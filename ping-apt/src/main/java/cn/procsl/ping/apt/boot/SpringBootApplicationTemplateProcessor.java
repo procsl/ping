@@ -13,6 +13,7 @@ import javax.tools.Diagnostic;
 import javax.tools.StandardLocation;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -21,9 +22,12 @@ import java.util.Set;
  * 基于 {@code @SpringBootApplication} 的配置模板注解处理器。
  * <p>
  * 编译时在 `@SpringBootApplication` 标注的模块上触发: 从**配置模板**(`META-INF/ping/templates`,
- * ping-apt 内置 + 模块覆盖 + `-AtemplateDir`)渲染出 `application-xxx.properties`(`xxx` 字面保留)、
- * `logback.xml` 等, **插入 Maven 项目属性**(项目名称 `project.name`, 模块名称 `module.name`, artifactId,
+ * ping-apt 内置 + 模块覆盖 + `-AtemplateDir`)渲染出 `application.properties`、`logback.xml` 等,
+ * **插入 Maven 项目属性**(项目名称 `project.name`, 模块名称 `module.name`, artifactId,
  * version, basedir, ...), 输出到 `SOURCE_OUTPUT` 并镜像 `CLASS_OUTPUT`(**编译后进入 jar**)。
+ * <p>
+ * **profile 匹配**: 文件名形如 `application-<profile>.properties` 的模板, 只有当该 profile
+ * 出现在构建信息(或 `-AactiveProfiles`)的激活列表里才处理, 否则跳过; 无 profile 后缀的模板无条件处理。
  * <p>
  * **合并**(仅限同一文件名):
  * <ul>
@@ -45,6 +49,7 @@ public class SpringBootApplicationTemplateProcessor extends AbstractProcessor {
         "templateDir", "ping.template.dir", "ping.templates.dir",
         "outputLocation", "ping.outputLocation", "mirrorClassOutput", "ping.mirrorClassOutput",
         "merge", "ping.merge",
+        "activeProfiles", "ping.active.profiles",
         "project.name", "projectName", "module.name", "moduleName",
         "project.artifactId", "artifactId", "project.groupId", "groupId",
         "project.version", "version", "project.basedir", "basedir", "maven.basedir", "project.build.directory"
@@ -117,6 +122,12 @@ public class SpringBootApplicationTemplateProcessor extends AbstractProcessor {
             env.getOptions().get("ping.template.dir"),
             env.getOptions().get("ping.templates.dir"));
 
+        // profile 匹配: -A 选项优先, 否则读构建信息文件里的 active.profiles
+        String activeProfilesOption = firstNonNull(
+            env.getOptions().get("activeProfiles"),
+            env.getOptions().get("ping.active.profiles"));
+        Set<String> activeProfiles = resolveActiveProfiles(info, activeProfilesOption);
+
         Path moduleBasedir = info.basedir() == null ? null : Path.of(info.basedir());
         List<Path> classOutputDirs = new ArrayList<>();
         OutputWriter.resolveLocationDir(env.getFiler(), StandardLocation.CLASS_OUTPUT).ifPresent(classOutputDirs::add);
@@ -136,6 +147,13 @@ public class SpringBootApplicationTemplateProcessor extends AbstractProcessor {
         };
 
         for (TemplateRepository.Template template : templates) {
+            Optional<String> profile = profileOf(template.name());
+            if (profile.isPresent() && !activeProfiles.contains(profile.get())) {
+                env.getMessager().printMessage(Diagnostic.Kind.NOTE,
+                    "ping-apt 跳过模板 " + template.name() + "(profile 未激活: " + profile.get() + ")", trigger);
+                continue;
+            }
+
             String outputName = TemplateRenderer.render(template.name(), resolver);
             String rendered = TemplateRenderer.render(template.content(), resolver);
 
@@ -158,6 +176,39 @@ public class SpringBootApplicationTemplateProcessor extends AbstractProcessor {
             OutputWriter.write(env, outputName, content, mirrorClassOutput);
             env.getMessager().printMessage(Diagnostic.Kind.NOTE, "ping-apt 生成配置: " + outputName, trigger);
         }
+    }
+
+    /** 激活 profile 集合: -A 选项 > 构建信息(active.profiles) > 空。 */
+    private static Set<String> resolveActiveProfiles(MavenProjectInfo info, String option) {
+        String raw = option != null ? option : info.resolve("active.profiles");
+        if (raw == null || raw.isBlank()) {
+            return Set.of();
+        }
+        Set<String> result = new LinkedHashSet<>();
+        for (String part : raw.split(",")) {
+            String profile = part.strip();
+            if (!profile.isEmpty()) {
+                result.add(profile);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 从模板文件名提取 profile: {@code application-<profile>.properties} -> {@code <profile>};
+     * 其它文件名(如 {@code application.properties}、{@code logback.xml})返回 {@code empty} 表示无条件处理。
+     */
+    private static Optional<String> profileOf(String templateName) {
+        String prefix = "application-";
+        String suffix = ".properties";
+        if (!templateName.startsWith(prefix) || !templateName.endsWith(suffix)) {
+            return Optional.empty();
+        }
+        String middle = templateName.substring(prefix.length(), templateName.length() - suffix.length());
+        if (middle.isBlank() || middle.contains("/") || middle.contains("\\")) {
+            return Optional.empty();
+        }
+        return Optional.of(middle);
     }
 
     private static String firstNonNull(String... values) {
