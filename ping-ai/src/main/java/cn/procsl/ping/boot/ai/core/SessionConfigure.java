@@ -10,7 +10,7 @@ import java.time.Duration;
 
 /** Session 存储配置：使用 JPA 持久化会话与事件。 */
 @Configuration
-public class SessionConfig {
+public class SessionConfigure {
 
     @Bean
     public SessionService sessionService(JpaSessionRepository sessionRepository) {
