@@ -1,6 +1,6 @@
 package cn.procsl.ping.apt.testing;
 
-import cn.procsl.ping.apt.repository.RepositoryAptProcessor;
+import cn.procsl.ping.apt.processor.RepositoryCreatorProcessor;
 
 import javax.annotation.processing.Processor;
 import javax.tools.Diagnostic;
@@ -95,14 +95,14 @@ public final class AptTestCompiler {
         }
     }
 
-    /** 用 {@link RepositoryAptProcessor} 编译单个源文件。 */
-    public static CompilationResult compileWithRepositoryProcessor(String className, String source) {
-        return compileWithRepositoryProcessor(Map.of(className, source));
+    /** 用 {@link RepositoryCreatorProcessor} 编译单个源文件。 */
+    public static CompilationResult compileWithRepositoryInterfaceContributor(String className, String source) {
+        return compileWithRepositoryInterfaceContributor(Map.of(className, source));
     }
 
-    /** 用 {@link RepositoryAptProcessor} 编译多个源文件。 */
-    public static CompilationResult compileWithRepositoryProcessor(Map<String, String> sources) {
-        return compile(sources, new RepositoryAptProcessor());
+    /** 用 {@link RepositoryCreatorProcessor} 编译多个源文件。 */
+    public static CompilationResult compileWithRepositoryInterfaceContributor(Map<String, String> sources) {
+        return compile(sources, new RepositoryCreatorProcessor());
     }
 
     /** 用指定处理器编译多个源文件。 */

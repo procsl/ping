@@ -1,7 +1,7 @@
 package cn.procsl.ping.apt.repository;
 
-import cn.procsl.ping.apt.AptUtils;
-import cn.procsl.ping.apt.SimpleAnnotationValueVisitor;
+import cn.procsl.ping.apt.support.AnnotationProcessingUtils;
+import cn.procsl.ping.apt.support.ComposableAnnotationValueVisitor;
 
 import javax.lang.model.element.AnnotationMirror;
 import javax.lang.model.element.AnnotationValue;
@@ -50,8 +50,8 @@ public final class JpaIdResolver {
     /** Spring Data JPA AbstractPersistable 基类规范名 */
     public static final String SPRING_ABSTRACT_PERSISTABLE = "org.springframework.data.jpa.domain.AbstractPersistable";
 
-    private static final SimpleAnnotationValueVisitor<TypeMirror, Object> TYPE_MIRROR =
-        SimpleAnnotationValueVisitor.ofVisitType((e, s) -> e);
+    private static final ComposableAnnotationValueVisitor<TypeMirror, Object> TYPE_MIRROR =
+        ComposableAnnotationValueVisitor.ofVisitType((e, s) -> e);
 
     /**
      * 解析实体的主键类型。
@@ -68,11 +68,11 @@ public final class JpaIdResolver {
 
         // 1. @IdClass 复合主键
         for (TypeElement type : hierarchy) {
-            AnnotationMirror idClass = AptUtils.findAnnotation(elements, type.getAnnotationMirrors(), JAKARTA_ID_CLASS);
+            AnnotationMirror idClass = AnnotationProcessingUtils.findAnnotation(elements, type.getAnnotationMirrors(), JAKARTA_ID_CLASS);
             if (idClass == null) {
                 continue;
             }
-            AnnotationValue value = AptUtils.findAnnotationValueOrDefaultValue(elements, idClass, "value");
+            AnnotationValue value = AnnotationProcessingUtils.findAnnotationValueOrDefaultValue(elements, idClass, "value");
             TypeMirror keyType = value == null ? null : value.accept(TYPE_MIRROR, null);
             if (keyType != null) {
                 return Optional.of(resolveTypeVariables(keyType));
@@ -123,9 +123,9 @@ public final class JpaIdResolver {
     }
 
     private boolean hasAnnotation(Element element, String annotationName) {
-        String canonical = AptUtils.canonicalName(annotationName);
+        String canonical = AnnotationProcessingUtils.canonicalName(annotationName);
         for (AnnotationMirror mirror : element.getAnnotationMirrors()) {
-            if (AptUtils.annotationTypeName(mirror).equals(canonical)) {
+            if (AnnotationProcessingUtils.annotationTypeName(mirror).equals(canonical)) {
                 return true;
             }
         }
