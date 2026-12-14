@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 状态机：按「当前状态类型 + 输入类型」注册流转，命中则执行回调。
+ * 状态机：按「当前状态标识 + 输入标识」注册流转，命中则执行回调。
  *
  * <p>业务无关：只认识 {@link State}，不构造、不保存状态，也不产出目标状态；
  * 状态的产生与落地（含事务）由各执行器自行负责。注册项集合本身就是流转图。</p>
@@ -15,9 +15,14 @@ public final class StateMachine<R> {
     /** 状态与输入的公共类型；业务数据由实现类的字段承载。 */
     public interface State {
 
-        /** 状态类型名称，默认为实现类的短名，实现类可覆写。 */
-        default String name() {
+        /** 用于流转注册的标识；需要跨重命名稳定时应显式覆写。 */
+        default String type() {
             return getClass().getSimpleName();
+        }
+
+        /** 面向诊断信息的名称，实现类可覆写。 */
+        default String name() {
+            return type();
         }
     }
 
@@ -33,7 +38,7 @@ public final class StateMachine<R> {
         T execute(State current, State input);
     }
 
-    private record Key(Class<? extends State> from, Class<? extends State> input) {
+    private record Key(String from, String input) {
     }
 
     private final Map<Key, Executor<R>> transitions = new HashMap<>();
@@ -49,17 +54,23 @@ public final class StateMachine<R> {
     }
 
     /** 注册一条流转；同一 (from, input) 重复注册会抛异常。 */
-    public StateMachine<R> on(Class<? extends State> from,
-                               Class<? extends State> input, Executor<R> executor) {
-        Objects.requireNonNull(from, "from 不能为空");
-        Objects.requireNonNull(input, "input 不能为空");
+    public StateMachine<R> on(String from, String input, Executor<R> executor) {
+        requireType(from, "from");
+        requireType(input, "input");
         Objects.requireNonNull(executor, "executor 不能为空");
         Key key = new Key(from, input);
         if (transitions.putIfAbsent(key, executor) != null) {
-            throw new IllegalStateException("重复的流转注册: "
-                + from.getSimpleName() + " -> " + input.getSimpleName());
+            throw new IllegalStateException("重复的流转注册: " + from + " -> " + input);
         }
         return this;
+    }
+
+    private static String requireType(String type, String name) {
+        Objects.requireNonNull(type, name + " 不能为空");
+        if (type.isBlank()) {
+            throw new IllegalArgumentException(name + " 不能为空白");
+        }
+        return type;
     }
 
     /** 注册未命中流转时的冲突回调。 */
@@ -81,7 +92,8 @@ public final class StateMachine<R> {
         State current = Objects.requireNonNull(
             loader.load(input), "loader 不能返回 null");
         Executor<R> executor = transitions.get(
-            new Key(current.getClass(), input.getClass()));
+            new Key(requireType(current.type(), "当前状态 type"),
+                requireType(input.type(), "输入 type")));
         return (executor == null ? conflict : executor).execute(current, input);
     }
 }

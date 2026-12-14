@@ -54,7 +54,7 @@ class StateMachineTest {
 
         StateMachine<String> machine = new StateMachine<String>()
             .loader(in -> current)
-            .on(Idle.class, Send.class, (cur, in) -> {
+            .on("Idle", "Send", (cur, in) -> {
                 seenCurrent.set(cur);
                 seenInput.set(in);
                 return "ok";
@@ -70,15 +70,15 @@ class StateMachineTest {
     void fromStateMatters() {
         StateMachine<String> machine = new StateMachine<String>()
             .loader(in -> new Idle())
-            .on(Idle.class, Send.class, (cur, in) -> "from-idle")
-            .on(Running.class, Send.class, (cur, in) -> "from-running");
+            .on("Idle", "Send", (cur, in) -> "from-idle")
+            .on("Running", "Send", (cur, in) -> "from-running");
 
         assertEquals("from-idle", machine.handle(new Send()));
 
         StateMachine<String> running = new StateMachine<String>()
             .loader(in -> new Running())
-            .on(Idle.class, Send.class, (cur, in) -> "from-idle")
-            .on(Running.class, Send.class, (cur, in) -> "from-running");
+            .on("Idle", "Send", (cur, in) -> "from-idle")
+            .on("Running", "Send", (cur, in) -> "from-running");
 
         assertEquals("from-running", running.handle(new Send()));
     }
@@ -88,7 +88,7 @@ class StateMachineTest {
     void unregisteredEdgeGoesToConflict() {
         StateMachine<String> machine = new StateMachine<String>()
             .loader(in -> new Idle())
-            .on(Idle.class, Send.class, (cur, in) -> "matched")
+            .on("Idle", "Send", (cur, in) -> "matched")
             .onConflict((cur, in) -> "conflict");
 
         assertEquals("conflict", machine.handle(new Approve()));
@@ -127,10 +127,10 @@ class StateMachineTest {
     @DisplayName("重复注册同一 (from, input) 抛异常")
     void duplicateRegistrationRejected() {
         StateMachine<String> machine = new StateMachine<String>()
-            .on(Idle.class, Send.class, (cur, in) -> "first");
+            .on("Idle", "Send", (cur, in) -> "first");
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> machine.on(Idle.class, Send.class, (cur, in) -> "second"));
+            () -> machine.on("Idle", "Send", (cur, in) -> "second"));
 
         assertTrue(error.getMessage().contains("重复"));
     }
@@ -140,8 +140,8 @@ class StateMachineTest {
     void sameInputDifferentFromAllowed() {
         StateMachine<String> machine = new StateMachine<String>()
             .loader(in -> new Done())
-            .on(Idle.class, Send.class, (cur, in) -> "idle")
-            .on(Done.class, Send.class, (cur, in) -> "done");
+            .on("Idle", "Send", (cur, in) -> "idle")
+            .on("Done", "Send", (cur, in) -> "done");
 
         assertEquals("done", machine.handle(new Send()));
     }
@@ -153,8 +153,8 @@ class StateMachineTest {
 
         StateMachine<String> machine = new StateMachine<String>()
             .loader(in -> new Idle())
-            .on(Idle.class, Sync.class, shared)
-            .on(Running.class, Sync.class, shared);
+            .on("Idle", "Sync", shared)
+            .on("Running", "Sync", shared);
 
         assertEquals("Idle", machine.handle(new Sync()));
     }
@@ -167,18 +167,18 @@ class StateMachineTest {
         assertThrows(NullPointerException.class, () -> machine.loader(null));
         assertThrows(NullPointerException.class, () -> machine.onConflict(null));
         assertThrows(NullPointerException.class,
-            () -> machine.on(null, Send.class, (cur, in) -> "x"));
+            () -> machine.on(null, "Send", (cur, in) -> "x"));
         assertThrows(NullPointerException.class,
-            () -> machine.on(Idle.class, null, (cur, in) -> "x"));
+            () -> machine.on("Idle", null, (cur, in) -> "x"));
         assertThrows(NullPointerException.class,
-            () -> machine.on(Idle.class, Send.class, null));
+            () -> machine.on("Idle", "Send", null));
     }
 
     @Test
     @DisplayName("未注册 loader 时 handle 抛明确异常")
     void missingLoaderRejected() {
         StateMachine<String> machine = new StateMachine<String>()
-            .on(Idle.class, Send.class, (cur, in) -> "ok");
+            .on("Idle", "Send", (cur, in) -> "ok");
 
         IllegalStateException error = assertThrows(IllegalStateException.class,
             () -> machine.handle(new Send()));
@@ -215,7 +215,7 @@ class StateMachineTest {
                 loads.incrementAndGet();
                 return current;
             })
-            .on(Idle.class, Send.class, (cur, in) -> {
+            .on("Idle", "Send", (cur, in) -> {
                 assertSame(current, cur);
                 return "ok";
             });
@@ -239,13 +239,23 @@ class StateMachineTest {
     }
 
     @Test
+    @DisplayName("按状态和输入的字符串标识分派")
+    void dispatchesByStringTypes() {
+        StateMachine<String> machine = new StateMachine<String>()
+            .loader(input -> new Renamed())
+            .on("Renamed", "Send", (current, input) -> "matched");
+
+        assertEquals("matched", machine.handle(new Send()));
+    }
+
+    @Test
     @DisplayName("未命中时执行器不会被调用")
     void executorNotInvokedOnConflict() {
         AtomicInteger invoked = new AtomicInteger();
 
         StateMachine<String> machine = new StateMachine<String>()
             .loader(in -> new Idle())
-            .on(Idle.class, Send.class, (cur, in) -> {
+            .on("Idle", "Send", (cur, in) -> {
                 invoked.incrementAndGet();
                 return "matched";
             })
