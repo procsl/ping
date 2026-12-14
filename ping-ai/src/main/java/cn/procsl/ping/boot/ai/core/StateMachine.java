@@ -20,10 +20,6 @@ public final class StateMachine<R> {
             return getClass().getSimpleName();
         }
 
-        /** 面向诊断信息的名称，实现类可覆写。 */
-        default String name() {
-            return type();
-        }
     }
 
     /** 加载当前状态；约定永不返回 null。 */
@@ -44,7 +40,7 @@ public final class StateMachine<R> {
     private final Map<Key, Executor<R>> transitions = new HashMap<>();
     private Loader loader;
     private Executor<R> conflict = (current, input) -> {
-        throw new IllegalStateException("状态冲突，当前状态: " + current.name());
+        throw new IllegalStateException("状态冲突，当前状态: " + current.type());
     };
 
     /** 注册「加载当前状态」的回调。 */

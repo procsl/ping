@@ -39,8 +39,8 @@ class StateMachineTest {
     private static final class Renamed implements StateMachine.State {
 
         @Override
-        public String name() {
-            return "自定义名称";
+        public String type() {
+            return "renamed";
         }
     }
 
@@ -149,7 +149,7 @@ class StateMachineTest {
     @Test
     @DisplayName("多条边可共享同一个执行器")
     void edgesCanShareExecutor() {
-        StateMachine.Executor<String> shared = (cur, in) -> cur.name();
+        StateMachine.Executor<String> shared = (cur, in) -> cur.type();
 
         StateMachine<String> machine = new StateMachine<String>()
             .loader(in -> new Idle())
@@ -225,17 +225,17 @@ class StateMachineTest {
     }
 
     @Test
-    @DisplayName("State.name() 默认返回实现类短名")
-    void stateNameDefaultsToSimpleClassName() {
-        assertEquals("Idle", new Idle().name());
-        assertEquals("Running", new Running().name());
-        assertEquals("Send", new Send().name());
+    @DisplayName("State.type() 默认返回实现类短名")
+    void stateTypeDefaultsToSimpleClassName() {
+        assertEquals("Idle", new Idle().type());
+        assertEquals("Running", new Running().type());
+        assertEquals("Send", new Send().type());
     }
 
     @Test
-    @DisplayName("State.name() 可覆写")
-    void stateNameCanBeOverridden() {
-        assertEquals("自定义名称", new Renamed().name());
+    @DisplayName("State.type() 可覆写")
+    void stateTypeCanBeOverridden() {
+        assertEquals("renamed", new Renamed().type());
     }
 
     @Test
@@ -243,7 +243,7 @@ class StateMachineTest {
     void dispatchesByStringTypes() {
         StateMachine<String> machine = new StateMachine<String>()
             .loader(input -> new Renamed())
-            .on("Renamed", "Send", (current, input) -> "matched");
+            .on("renamed", "Send", (current, input) -> "matched");
 
         assertEquals("matched", machine.handle(new Send()));
     }
