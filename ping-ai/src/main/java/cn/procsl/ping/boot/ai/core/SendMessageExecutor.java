@@ -17,9 +17,9 @@ import java.util.concurrent.atomic.AtomicReference;
 final class SendMessageExecutor implements StateMachine.Executor<AgentService.Result> {
 
     private final ChatModel chatModel;
-    private final AgentSessionService sessionService;
+    private final SessionService sessionService;
 
-    SendMessageExecutor(ChatModel chatModel, AgentSessionService sessionService) {
+    SendMessageExecutor(ChatModel chatModel, SessionService sessionService) {
         this.chatModel = Objects.requireNonNull(chatModel, "chatModel 不能为空");
         this.sessionService = Objects.requireNonNull(sessionService, "sessionService 不能为空");
     }
@@ -28,14 +28,14 @@ final class SendMessageExecutor implements StateMachine.Executor<AgentService.Re
     public AgentService.Result execute(StateMachine.State current, StateMachine.State input) {
         AgentService.SendMessage command = (AgentService.SendMessage) input;
         String sessionId = command.sessionId();
-        sessionService.append(sessionId, new UserMessage(command.text()));
-        List<Message> messages = sessionService.messages(sessionId);
+        sessionService.appendMessage(sessionId, new UserMessage(command.text()));
+        List<Message> messages = sessionService.findMessages(sessionId);
 
         AtomicReference<ChatResponse> last = new AtomicReference<>();
         Flux<ChatResponse> reply = new MessageAggregator()
             .aggregate(chatModel.stream(new Prompt(messages)), last::set)
             .doOnComplete(() -> reply(sessionId, last.get()))
-            .doOnError(error -> sessionService.state(sessionId, new AgentState("FAILED")));
+            .doOnError(error -> sessionService.saveState(sessionId, new AgentState("FAILED")));
         return new AgentService.AgentResult(reply);
     }
 
@@ -43,9 +43,9 @@ final class SendMessageExecutor implements StateMachine.Executor<AgentService.Re
         AssistantMessage message = response == null || response.getResult() == null
             ? null : response.getResult().getOutput();
         if (message == null) {
-            sessionService.state(sessionId, new AgentState("FAILED"));
+            sessionService.saveState(sessionId, new AgentState("FAILED"));
             return;
         }
-        sessionService.reply(sessionId, message);
+        sessionService.appendReply(sessionId, message);
     }
 }

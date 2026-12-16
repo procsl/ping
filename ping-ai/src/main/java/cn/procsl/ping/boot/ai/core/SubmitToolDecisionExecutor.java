@@ -22,10 +22,10 @@ import java.util.concurrent.atomic.AtomicReference;
 final class SubmitToolDecisionExecutor implements StateMachine.Executor<AgentService.Result> {
 
     private final ChatModel chatModel;
-    private final AgentSessionService sessionService;
+    private final SessionService sessionService;
     private final ToolCallingManager tools;
 
-    SubmitToolDecisionExecutor(ChatModel chatModel, AgentSessionService sessionService,
+    SubmitToolDecisionExecutor(ChatModel chatModel, SessionService sessionService,
                                ToolCallingManager tools) {
         this.chatModel = Objects.requireNonNull(chatModel, "chatModel 不能为空");
         this.sessionService = Objects.requireNonNull(sessionService, "sessionService 不能为空");
@@ -36,7 +36,7 @@ final class SubmitToolDecisionExecutor implements StateMachine.Executor<AgentSer
     public AgentService.Result execute(StateMachine.State current, StateMachine.State input) {
         AgentService.SubmitToolDecision command = (AgentService.SubmitToolDecision) input;
         String sessionId = command.sessionId();
-        List<Message> messages = sessionService.messages(sessionId);
+        List<Message> messages = sessionService.findMessages(sessionId);
         AssistantMessage pending = pending(messages);
         if (pending == null) {
             throw new IllegalStateException("没有待审批的工具调用: " + sessionId);
@@ -55,13 +55,13 @@ final class SubmitToolDecisionExecutor implements StateMachine.Executor<AgentSer
         List<Message> history = result.conversationHistory();
         history.stream()
             .filter(message -> message.getMessageType() == MessageType.TOOL)
-            .forEach(message -> sessionService.append(sessionId, message));
+            .forEach(message -> sessionService.appendMessage(sessionId, message));
 
         AtomicReference<ChatResponse> last = new AtomicReference<>();
         Flux<ChatResponse> reply = new MessageAggregator()
             .aggregate(chatModel.stream(new Prompt(history)), last::set)
             .doOnComplete(() -> reply(sessionId, last.get()))
-            .doOnError(error -> sessionService.state(sessionId, new AgentState("FAILED")));
+            .doOnError(error -> sessionService.saveState(sessionId, new AgentState("FAILED")));
         return new AgentService.AgentResult(reply);
     }
 
@@ -79,9 +79,9 @@ final class SubmitToolDecisionExecutor implements StateMachine.Executor<AgentSer
         AssistantMessage message = response == null || response.getResult() == null
             ? null : response.getResult().getOutput();
         if (message == null) {
-            sessionService.state(sessionId, new AgentState("FAILED"));
+            sessionService.saveState(sessionId, new AgentState("FAILED"));
             return;
         }
-        sessionService.reply(sessionId, message);
+        sessionService.appendReply(sessionId, message);
     }
 }

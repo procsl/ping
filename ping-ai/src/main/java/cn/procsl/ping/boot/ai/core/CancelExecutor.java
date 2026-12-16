@@ -7,16 +7,16 @@ import java.util.Objects;
 /** 取消执行：仅把会话状态置为 CANCELLED，不再续写模型。 */
 final class CancelExecutor implements StateMachine.Executor<AgentService.Result> {
 
-    private final AgentSessionService sessionService;
+    private final SessionService sessionService;
 
-    CancelExecutor(AgentSessionService sessionService) {
+    CancelExecutor(SessionService sessionService) {
         this.sessionService = Objects.requireNonNull(sessionService, "sessionService 不能为空");
     }
 
     @Override
     public AgentService.Result execute(StateMachine.State current, StateMachine.State input) {
         AgentService.Cancel command = (AgentService.Cancel) input;
-        sessionService.state(command.sessionId(), new AgentState("CANCELLED"));
+        sessionService.saveState(command.sessionId(), new AgentState("CANCELLED"));
         return new AgentService.AgentResult(Flux.empty());
     }
 }

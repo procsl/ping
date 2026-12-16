@@ -11,7 +11,7 @@ public class AgentService {
 
     private final StateMachine<Result> stateMachine;
 
-    public AgentService(ChatModel chatModel, AgentSessionService sessionService,
+    public AgentService(ChatModel chatModel, SessionService sessionService,
                         ToolCallingManager toolCallingManager) {
         Objects.requireNonNull(chatModel, "chatModel 不能为空");
         Objects.requireNonNull(sessionService, "sessionService 不能为空");
@@ -24,7 +24,7 @@ public class AgentService {
     }
 
     private StateMachine<Result> createStateMachine(ChatModel chatModel,
-                                                    AgentSessionService sessionService,
+                                                    SessionService sessionService,
                                                     ToolCallingManager toolCallingManager) {
         return new StateMachine<Result>()
             .loader(input -> ((Command) input).toState())
