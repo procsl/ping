@@ -1,6 +1,7 @@
-package cn.procsl.ping.boot.ai.session;
+package cn.procsl.ping.boot.ai.domain;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.session.EventFilter;
@@ -147,9 +148,11 @@ public class JpaSessionRepository implements SessionRepository {
     public void appendEvent(org.springframework.ai.session.SessionEvent event) {
         Assert.notNull(event, "event must not be null");
         Assert.hasText(event.getSessionId(), "event.sessionId must not be null or empty");
-        Session session = requireSession(event.getSessionId());
+        Session session = findEntityForUpdate(event.getSessionId());
+        if (session == null) {
+            throw new IllegalArgumentException("Session not found: " + event.getSessionId());
+        }
 
-        // 对齐内存实现：重复 id 忽略（已存在则不追加）。
         Long count = entityManager.createQuery(
                 "select count(e) from SessionEvent e where e.id = :id", Long.class)
             .setParameter("id", event.getId())
@@ -170,10 +173,6 @@ public class JpaSessionRepository implements SessionRepository {
         Assert.notEmpty(events, "events must not be empty");
 
         Session session = requireSession(sessionId);
-        if (session.getEventVersion() != expectedVersion) {
-            return false;
-        }
-
         Set<String> existingIds = new HashSet<>(entityManager.createQuery(
                 "select e.id from SessionEvent e where e.sessionId = :sessionId", String.class)
             .setParameter("sessionId", sessionId)
@@ -186,14 +185,20 @@ public class JpaSessionRepository implements SessionRepository {
                 () -> "Duplicate session event id: " + event.getId() + " for session " + sessionId);
         }
 
+        int claimed = entityManager.createQuery(
+                "update Session s set s.eventVersion = s.eventVersion + 1 "
+                    + "where s.id = :id and s.eventVersion = :expectedVersion")
+            .setParameter("id", session.getId())
+            .setParameter("expectedVersion", expectedVersion)
+            .executeUpdate();
+        if (claimed != 1) {
+            return false;
+        }
+
         long seq = nextSeq(sessionId);
         for (org.springframework.ai.session.SessionEvent event : events) {
             persistEvent(event, seq++);
         }
-
-        // 对齐 InMemorySessionRepository：withEvents 后 version + 1。
-        session.setEventVersion(session.getEventVersion() + 1);
-        entityManager.merge(session);
         return true;
     }
 
@@ -240,6 +245,11 @@ public class JpaSessionRepository implements SessionRepository {
     private Session findEntity(String sessionId) {
         Long id = parseSessionId(sessionId);
         return entityManager.find(Session.class, id);
+    }
+
+    private Session findEntityForUpdate(String sessionId) {
+        Long id = parseSessionId(sessionId);
+        return entityManager.find(Session.class, id, LockModeType.PESSIMISTIC_WRITE);
     }
 
     private static Long parseSessionId(String sessionId) {

@@ -4,6 +4,10 @@ import cn.procsl.ping.boot.ai.AgentApplication;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springaicommunity.session.turn.StopReason;
+import org.springaicommunity.session.turn.TurnInProgressException;
+import org.springaicommunity.session.turn.TurnService;
+import org.springaicommunity.session.turn.TurnStatus;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.session.SessionService;
@@ -20,8 +24,10 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(
     classes = AgentApplication.class,
@@ -39,6 +45,9 @@ class SessionControllerTest {
 
     @Autowired
     private SessionService sessions;
+
+    @Autowired
+    private TurnService turns;
 
     private RestClient rest;
 
@@ -96,6 +105,17 @@ class SessionControllerTest {
         assertEquals(2, messages.size());
         assertEquals("user", messages.get(0).get("type"));
         assertEquals("你好", messages.get(0).get("text"));
+
+        TurnStatus idle = turns.status(id);
+        assertFalse(idle.isRunning());
+        assertTrue(idle.stopReason() == null);
+        TurnStatus started = turns.start(id, "run-1");
+        assertTrue(started.isRunning());
+        assertThrows(TurnInProgressException.class, () -> turns.start(id, "run-2"));
+        TurnStatus stopped = turns.stop(id, "测试取消");
+        assertFalse(stopped.isRunning());
+        assertEquals(StopReason.STOPPED, stopped.stopReason());
+        assertEquals("run-1", stopped.runId());
 
         ResponseEntity<Void> deleted = rest.delete()
             .uri("/v1/ai/sessions/{id}", id)

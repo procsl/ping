@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.ai.session;
+package cn.procsl.ping.boot.ai.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;

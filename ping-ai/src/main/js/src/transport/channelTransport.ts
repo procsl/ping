@@ -42,23 +42,8 @@ type HistoryMessage = {
 };
 
 type AgentEvent = {
-    type?: string;
-    content?: string;
-    reasoning?: string;
-    result?: {
-        content?: string;
-        reasoning?: string;
-        toolCalls?: Array<{
-            id?: string;
-            name?: string;
-            arguments?: string;
-        }>;
-        usage?: {
-            promptTokens?: number;
-            completionTokens?: number;
-            totalTokens?: number;
-        };
-    };
+    type: string;
+    payload?: Record<string, unknown>;
 };
 
 export function toThreadMessage(message: ChatMsg): ThreadMessageLike {
@@ -111,6 +96,7 @@ export class ChatStore {
     private running = false;
     private error: string | null = null;
     private generation = 0;
+    private currentSessionId: string | null = null;
     private snapshot: ChatSnapshot = this.build();
     private readonly listeners = new Set<() => void>();
 
@@ -141,6 +127,7 @@ export class ChatStore {
 
     async load(sessionId: string): Promise<void> {
         this.generation++;
+        this.currentSessionId = sessionId;
         this.messages = [];
         this.running = false;
         this.error = null;
@@ -217,6 +204,7 @@ export class ChatStore {
 
     clear(): void {
         this.generation++;
+        this.currentSessionId = null;
         this.messages = [];
         this.running = false;
         this.error = null;
@@ -225,6 +213,7 @@ export class ChatStore {
 
     async send(sessionId: string, text: string): Promise<void> {
         const generation = ++this.generation;
+        this.currentSessionId = sessionId;
         const user: ChatMsg = {
             id: crypto.randomUUID(),
             role: "user",
@@ -255,19 +244,14 @@ export class ChatStore {
                 if (generation !== this.generation) {
                     return;
                 }
-                const event = frame.body as AgentEvent | null;
-                if (event?.type === "content" && event.content) {
-                    this.update(assistant.id,
-                        message => ({...message, text: message.text + event.content}));
-                } else if (event?.type === "reasoning" && event.reasoning) {
-                    this.update(assistant.id,
-                        message => ({...message, reasoning: message.reasoning + event.reasoning}));
-                } else if (event?.type === "done") {
-                    this.complete(assistant.id, event);
-                }
                 if (frame.headers?.is_final === true) {
                     break;
                 }
+                const event = frame.body as AgentEvent | null;
+                if (!event || typeof event.type !== "string") {
+                    continue;
+                }
+                this.accept(assistant.id, event);
             }
             if (generation === this.generation) {
                 this.update(assistant.id, message => message.status === "running"
@@ -287,9 +271,19 @@ export class ChatStore {
         }
     }
 
-    cancel(): void {
+    async cancel(): Promise<void> {
+        const sessionId = this.currentSessionId;
         this.generation++;
         this.running = false;
+        if (sessionId) {
+            try {
+                await this.channel.open();
+                await this.channel.requester().request(
+                    "POST", `/v1/ai/sessions/${sessionId}/cancel`, {});
+            } catch (error) {
+                this.error = error instanceof Error ? error.message : String(error);
+            }
+        }
         const last = this.messages.at(-1);
         if (last?.role === "assistant" && last.status === "running") {
             this.update(last.id, message => ({...message, status: "incomplete"}));
@@ -301,23 +295,86 @@ export class ChatStore {
         this.channel.close();
     }
 
-    private complete(assistantId: string, event: AgentEvent): void {
-        const result = event.result;
+    private accept(assistantId: string, event: AgentEvent): void {
+        const payload = event.payload ?? {};
+        switch (event.type) {
+            case "llm.text.delta":
+                this.appendText(assistantId, "text", stringField(payload, "text"));
+                break;
+            case "llm.reasoning.delta":
+                this.appendText(assistantId, "reasoning", stringField(payload, "text"));
+                break;
+            case "llm.tool_call":
+                this.addToolCall(assistantId, payload);
+                break;
+            case "llm.usage":
+                this.addUsage(assistantId, payload);
+                break;
+            case "llm.done":
+                this.complete(assistantId, payload);
+                break;
+            case "llm.error":
+                this.error = stringField(payload, "message") ?? "Agent 执行失败";
+                this.update(assistantId, message => ({...message, status: "incomplete"}));
+                break;
+            default:
+                break;
+        }
+    }
+
+    private appendText(assistantId: string, field: "text" | "reasoning", delta?: string): void {
+        if (!delta) {
+            return;
+        }
         this.update(assistantId, message => ({
             ...message,
-            text: result?.content ?? message.text,
-            reasoning: result?.reasoning ?? message.reasoning,
-            tools: (result?.toolCalls ?? []).map((tool, index) => ({
-                id: tool.id ?? `tool-${index}`,
-                name: tool.name ?? "unknown",
-                arguments: tool.arguments ?? "{}",
-            })),
-            usage: result?.usage ? {
-                prompt_tokens: result.usage.promptTokens,
-                completion_tokens: result.usage.completionTokens,
-                total_tokens: result.usage.totalTokens,
-            } : undefined,
-            status: "complete",
+            [field]: message[field] + delta,
+        }));
+    }
+
+    private addToolCall(assistantId: string, payload: Record<string, unknown>): void {
+        const id = stringField(payload, "id");
+        const name = stringField(payload, "name");
+        if (!id || !name) {
+            return;
+        }
+        const tool: ToolCallView = {
+            id,
+            name,
+            arguments: stringField(payload, "arguments") ?? "{}",
+        };
+        this.update(assistantId, message => ({
+            ...message,
+            tools: [
+                ...message.tools.filter(item => item.id !== id),
+                tool,
+            ],
+        }));
+    }
+
+    private addUsage(assistantId: string, payload: Record<string, unknown>): void {
+        const usage = parseUsage(payload);
+        if (!usage) {
+            return;
+        }
+        this.update(assistantId, message => ({
+            ...message,
+            usage: {
+                prompt_tokens: (message.usage?.prompt_tokens ?? 0) + (usage.prompt_tokens ?? 0),
+                completion_tokens: (message.usage?.completion_tokens ?? 0)
+                    + (usage.completion_tokens ?? 0),
+                total_tokens: (message.usage?.total_tokens ?? 0) + (usage.total_tokens ?? 0),
+            },
+        }));
+    }
+
+    private complete(assistantId: string, payload: Record<string, unknown>): void {
+        const reason = stringField(payload, "reason") ?? "stop";
+        const usage = parseUsage(payload.usage);
+        this.update(assistantId, message => ({
+            ...message,
+            status: reason === "stop" ? "complete" : "incomplete",
+            usage: usage ?? message.usage,
         }));
     }
 
@@ -339,6 +396,33 @@ export class ChatStore {
             error: this.error,
         };
     }
+}
+
+function stringField(payload: Record<string, unknown>, key: string): string | undefined {
+    const value = payload[key];
+    return typeof value === "string" ? value : undefined;
+}
+
+function parseUsage(value: unknown): UsageView | undefined {
+    if (!value || typeof value !== "object") {
+        return undefined;
+    }
+    const usage = value as Record<string, unknown>;
+    const prompt = numberValue(usage.prompt_tokens);
+    const completion = numberValue(usage.completion_tokens);
+    const total = numberValue(usage.total_tokens);
+    if (prompt === undefined && completion === undefined && total === undefined) {
+        return undefined;
+    }
+    return {
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        total_tokens: total,
+    };
+}
+
+function numberValue(value: unknown): number | undefined {
+    return typeof value === "number" ? value : undefined;
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {

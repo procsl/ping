@@ -1,6 +1,6 @@
-package cn.procsl.ping.boot.ai.core;
+package cn.procsl.ping.boot.ai.config;
 
-import cn.procsl.ping.boot.ai.session.JpaSessionRepository;
+import cn.procsl.ping.boot.ai.domain.JpaSessionRepository;
 import org.springframework.ai.session.DefaultSessionService;
 import org.springframework.ai.session.SessionService;
 import org.springframework.context.annotation.Bean;
