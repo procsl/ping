@@ -6,6 +6,7 @@ import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -33,19 +34,29 @@ final class EventMapper {
     }
 
     static List<StreamEvent> fromResponse(ChatResponse response) {
-        if (response == null || response.getResult() == null
-            || response.getResult().getOutput() == null) {
+        if (response == null) {
             return List.of();
         }
-        AssistantMessage output = response.getResult().getOutput();
+        Generation result = response.getResult();
+        if (result == null) {
+            return List.of();
+        }
+        AssistantMessage output = result.getOutput();
+        if (output == null) {
+            return List.of();
+        }
         List<StreamEvent> events = new ArrayList<>();
         for (MessagePart part : output.getParts()) {
-            if (part instanceof TextPart text
-                && text.text() != null && !text.text().isEmpty()) {
-                events.add(textDelta(text.text()));
-            } else if (part instanceof ReasoningPart reasoning
-                && reasoning.text() != null && !reasoning.text().isEmpty()) {
-                events.add(reasoningDelta(reasoning.text()));
+            if (part instanceof TextPart text) {
+                String value = text.text();
+                if (value != null && !value.isEmpty()) {
+                    events.add(textDelta(value));
+                }
+            } else if (part instanceof ReasoningPart reasoning) {
+                String value = reasoning.text();
+                if (value != null && !value.isEmpty()) {
+                    events.add(reasoningDelta(value));
+                }
             }
         }
         for (AssistantMessage.ToolCall call : output.getToolCalls()) {

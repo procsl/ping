@@ -162,7 +162,7 @@ public class Dispatcher {
     }
 
     private Object invoke(HandlerMethod handler, Exchange exchange)
-        throws Exception {
+        throws IllegalAccessException, InvocationTargetException {
         Method method = handler.method();
         Parameter[] declared = method.getParameters();
         Object[] args = new Object[declared.length];
@@ -209,8 +209,9 @@ public class Dispatcher {
                 String eventType = "message";
                 Object body = item;
                 if (item instanceof ServerSentEvent<?> sse) {
-                    eventType = sse.event() == null || sse.event().isBlank()
-                        ? "message" : sse.event();
+                    String event = sse.event();
+                    eventType = event == null || event.isBlank()
+                        ? "message" : event;
                     body = sse.data();
                 }
                 writer.write(frame(requestId, path, 206, eventType, false, body));

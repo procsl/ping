@@ -304,8 +304,11 @@ public class WebSocketHandler extends TextWebSocketHandler implements WebSocketC
 
         /** 连接关闭时唤醒所有等待者，避免阻塞到超时。 */
         void close(String reason) {
+            JsonNode closed = closedFrame(reason);
             for (BlockingQueue<JsonNode> queue : pending.values()) {
-                queue.offer(closedFrame(reason));
+                if (!queue.offer(closed)) {
+                    log.debug("[CHANNEL][WS] 关闭唤醒帧未入队，等待队列可能已有响应");
+                }
             }
         }
 

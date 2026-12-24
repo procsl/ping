@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
 
+import org.springaicommunity.session.turn.StopReason;
 import org.springaicommunity.session.turn.ToolConfirmationQuestion;
 import org.springaicommunity.session.turn.TurnInProgressException;
 import org.springaicommunity.session.turn.TurnNoLongerRunsException;
@@ -13,8 +14,10 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.model.tool.ToolCallDecision;
 import org.springframework.ai.model.tool.ToolCallDecisions;
 import org.springframework.ai.model.tool.ToolCallingManager;
@@ -169,8 +172,9 @@ public class SessionManager {
                 pending = new PendingApproval(event.getId(), calls);
             }
         }
+        StopReason stopReason = status.stopReason();
         return new SessionState(status.status().name(),
-            status.stopReason() == null ? null : status.stopReason().name(), pending);
+            stopReason == null ? null : stopReason.name(), pending);
     }
 
     public void cancel(String sessionId) {
@@ -183,7 +187,7 @@ public class SessionManager {
         if (status.isRunning()) {
             turns.stop(sessionId, "用户取消");
         }
-        Sinks.Empty<Void> cancellation = cancellations.remove(sessionId);
+        Sinks.Empty<Void> cancellation = cancellations.get(sessionId);
         if (cancellation != null) {
             cancellation.tryEmitEmpty();
         }
@@ -193,7 +197,10 @@ public class SessionManager {
                                       ToolCallDecisions resumeDecisions,
                                       List<AssistantMessage.ToolCall> pendingCalls, boolean newTurn) {
         Sinks.Empty<Void> cancellation = Sinks.empty();
-        cancellations.putIfAbsent(sessionId, cancellation);
+        if (cancellations.putIfAbsent(sessionId, cancellation) != null) {
+            throw new ServiceException(409, "AGENT_BUSY",
+                "会话正在运行中: " + sessionId);
+        }
         Flux<StreamEvent> events = Flux.defer(() -> {
             Queue<StreamEvent> toolEvents = new ConcurrentLinkedQueue<>();
             ToolResultObserver observer = pendingCalls.isEmpty()
@@ -219,15 +226,19 @@ public class SessionManager {
                     List<StreamEvent> eventsInChunk = new ArrayList<>();
                     drain(toolEvents, eventsInChunk);
                     ChatResponse chat = response.chatResponse();
-                    if (chat != null && chat.getResult() != null
-                        && chat.getResult().getMetadata() != null) {
-                        String reason = chat.getResult().getMetadata().getFinishReason();
-                        if (reason != null && !reason.isBlank()) {
-                            finishReason.set(reason);
+                    if (chat != null) {
+                        Generation result = chat.getResult();
+                        ChatGenerationMetadata metadata =
+                            result == null ? null : result.getMetadata();
+                        if (metadata != null) {
+                            String reason = metadata.getFinishReason();
+                            if (reason != null && !reason.isBlank()) {
+                                finishReason.set(reason);
+                            }
                         }
-                    }
-                    if (chat != null && ToolCallDecisions.isAwaitingDecision(chat)) {
-                        paused.set(chat);
+                        if (ToolCallDecisions.isAwaitingDecision(chat)) {
+                            paused.set(chat);
+                        }
                     }
                     eventsInChunk.addAll(EventMapper.fromResponse(chat));
                     return eventsInChunk;

@@ -10,6 +10,7 @@ import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.advisor.SessionMemoryAdvisor;
 import reactor.core.publisher.Flux;
@@ -58,11 +59,18 @@ final class PartialReplyAdvisor implements StreamAdvisor {
 
     private static void collect(ChatResponse response, StringBuilder text,
                                 StringBuilder reasoning) {
-        if (response == null || response.getResult() == null
-            || response.getResult().getOutput() == null) {
+        if (response == null) {
             return;
         }
-        for (MessagePart part : response.getResult().getOutput().getParts()) {
+        Generation result = response.getResult();
+        if (result == null) {
+            return;
+        }
+        AssistantMessage output = result.getOutput();
+        if (output == null) {
+            return;
+        }
+        for (MessagePart part : output.getParts()) {
             if (part instanceof TextPart delta && delta.text() != null) {
                 text.append(delta.text());
             } else if (part instanceof ReasoningPart delta && delta.text() != null) {
