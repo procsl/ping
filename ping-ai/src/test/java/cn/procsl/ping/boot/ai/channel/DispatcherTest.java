@@ -4,6 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.support.GenericApplicationContext;
 import reactor.core.publisher.Flux;
+import reactor.core.scheduler.Schedulers;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
@@ -118,6 +119,21 @@ class DispatcherTest {
                 .request("GET", "/client/ping", Map.of()));
     }
 
+    @Test
+    @DisplayName("Flux 跨调度器线程仍能解析当前 Requester")
+    void requesterPropagatesAcrossReactorScheduler() {
+        Dispatcher dispatcher = dispatcher();
+        List<Map<String, Object>> responses = new ArrayList<>();
+        WebSocketHandler.SessionRequester responding = respondingRequester("allowed");
+
+        dispatcher.handle(exchange("request-9", "GET", "/test/stream_requester",
+            null, responses::add, responding));
+
+        assertEquals(2, responses.size());
+        assertEquals("allowed", responses.get(0).get("body"));
+        assertEquals(true, headers(responses.get(1)).get("is_final"));
+    }
+
     /**
      * 模拟客户端：收到服务端的 request 后立刻回 response。
      */
@@ -211,6 +227,15 @@ class DispatcherTest {
         @Mapping("/test/stream")
         Flux<String> stream() {
             return Flux.just("chunk-1", "chunk-2", "chunk-3");
+        }
+
+        @Mapping("/test/stream_requester")
+        Flux<String> streamRequester() {
+            return Flux.just("go")
+                .publishOn(Schedulers.boundedElastic())
+                .map(item -> requester.request(
+                    "POST", "/client/tool_confirmation", Map.of())
+                    .path("decision").asString());
         }
 
         @Mapping(value = "/test/echo", method = "POST")

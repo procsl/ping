@@ -113,7 +113,12 @@ public class Dispatcher {
 
             Object result = invoke(match.handler(), resolved);
             if (result instanceof Flux<?> flux) {
-                sendStream(exchange.writer(), requestId, path, flux);
+                Flux<?> stream = flux;
+                if (exchange.requester() != null) {
+                    stream = flux.contextWrite(context ->
+                        context.put(RequesterProxy.CONTEXT_KEY, exchange.requester()));
+                }
+                sendStream(exchange.writer(), requestId, path, stream);
             } else {
                 exchange.writer().write(frame(requestId, path, 200, null, true, result));
             }

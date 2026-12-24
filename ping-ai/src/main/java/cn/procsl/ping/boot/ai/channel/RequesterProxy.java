@@ -1,6 +1,9 @@
 package cn.procsl.ping.boot.ai.channel;
 
+import io.micrometer.context.ContextRegistry;
+import io.micrometer.context.ThreadLocalAccessor;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Hooks;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
@@ -18,7 +21,35 @@ import java.util.Map;
 @Component
 public class RequesterProxy implements Requester {
 
+    static final String CONTEXT_KEY = RequesterProxy.class.getName();
+
     private static final ThreadLocal<Requester> CURRENT = new ThreadLocal<>();
+
+    static {
+        ContextRegistry.getInstance().registerThreadLocalAccessor(
+            new ThreadLocalAccessor<Requester>() {
+                @Override
+                public Object key() {
+                    return CONTEXT_KEY;
+                }
+
+                @Override
+                public Requester getValue() {
+                    return CURRENT.get();
+                }
+
+                @Override
+                public void setValue(Requester value) {
+                    CURRENT.set(value);
+                }
+
+                @Override
+                public void reset() {
+                    CURRENT.remove();
+                }
+            });
+        Hooks.enableAutomaticContextPropagation();
+    }
 
     /** 绑定当前线程的会话 requester，返回之前的绑定以支持嵌套调用。 */
     static Requester bind(Requester requester) {

@@ -2,10 +2,13 @@ package cn.procsl.ping.boot.ai.core;
 
 import org.springaicommunity.session.turn.ToolConfirmationQuestion;
 import org.springaicommunity.session.turn.TurnInProgressException;
+import org.springaicommunity.session.turn.TurnNoLongerRunsException;
+import org.springaicommunity.session.turn.TurnParkedException;
 import org.springaicommunity.session.turn.TurnService;
 import org.springaicommunity.session.turn.TurnStatus;
 import org.springaicommunity.session.turn.advisor.TurnAdvisors;
 import org.springaicommunity.session.turn.advisor.TurnStatusAdvisor;
+import org.springaicommunity.session.turn.advisor.TurnStoppedException;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -241,13 +244,9 @@ public class SessionManager {
                 }));
         })
             .onErrorResume(error -> {
-                ServiceException serviceError = findCause(error, ServiceException.class);
+                ServiceException serviceError = toServiceException(error, sessionId);
                 if (serviceError != null) {
                     return Flux.error(serviceError);
-                }
-                if (findCause(error, TurnInProgressException.class) != null) {
-                    return Flux.error(new ServiceException(409, "AGENT_BUSY",
-                        "会话正在运行中: " + sessionId));
                 }
                 return Flux.just(EventMapper.error(error));
             })
@@ -339,6 +338,40 @@ public class SessionManager {
             }
         }
         return new ToolCallDecisions(decisions);
+    }
+
+    static ServiceException toServiceException(Throwable error, String sessionId) {
+        ServiceException serviceError = findCause(error, ServiceException.class);
+        if (serviceError != null) {
+            return serviceError;
+        }
+        if (findCause(error, TurnInProgressException.class) != null) {
+            return new ServiceException(409, "AGENT_BUSY",
+                "会话正在运行中: " + sessionId);
+        }
+        if (findCause(error, TurnParkedException.class) != null) {
+            return new ServiceException(409, "APPROVAL_PENDING",
+                "当前会话正在等待审批: " + sessionId);
+        }
+        if (findCause(error, TurnNoLongerRunsException.class) != null) {
+            return new ServiceException(409, "TURN_ENDED",
+                "会话回合已结束: " + sessionId);
+        }
+        if (findCause(error, TurnStoppedException.class) != null) {
+            return new ServiceException(409, "TURN_STOPPED",
+                "会话回合已停止: " + sessionId);
+        }
+        IllegalStateException stateError = findCause(error, IllegalStateException.class);
+        if (stateError != null && isNotParked(stateError)) {
+            return new ServiceException(409, "NOT_WAITING_APPROVAL",
+                "会话当前不在等待审批状态: " + sessionId);
+        }
+        return null;
+    }
+
+    private static boolean isNotParked(IllegalStateException error) {
+        String message = error.getMessage();
+        return message != null && message.contains("is not parked on a question");
     }
 
     private static <T extends Throwable> T findCause(Throwable error, Class<T> type) {

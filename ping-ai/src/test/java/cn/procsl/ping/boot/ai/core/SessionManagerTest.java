@@ -4,8 +4,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springaicommunity.session.turn.StopReason;
+import org.springaicommunity.session.turn.TurnInProgressException;
+import org.springaicommunity.session.turn.TurnNoLongerRunsException;
+import org.springaicommunity.session.turn.TurnParkedException;
 import org.springaicommunity.session.turn.TurnService;
 import org.springaicommunity.session.turn.TurnStatus;
+import org.springaicommunity.session.turn.advisor.TurnStoppedException;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.Message;
@@ -338,6 +342,41 @@ class SessionManagerTest {
             message.getMessageType() == MessageType.ASSISTANT
                 && "部分回复".equals(message.getText())).findFirst().orElseThrow();
         assertEquals(true, partial.getMetadata().get(SessionManager.INTERRUPTED_METADATA));
+    }
+
+    @Test
+    @DisplayName("流内框架异常统一映射为业务错误")
+    void mapsFrameworkStreamErrors() {
+        TurnStatus idle = TurnStatus.idle();
+
+        ServiceException busy = SessionManager.toServiceException(
+            new RuntimeException("wrapped", new TurnInProgressException("1", "run-1")), "1");
+        assertNotNull(busy);
+        assertEquals(409, busy.getStatusCode());
+        assertEquals("AGENT_BUSY", busy.getCode());
+
+        ServiceException parked = SessionManager.toServiceException(
+            new TurnParkedException("1"), "1");
+        assertNotNull(parked);
+        assertEquals("APPROVAL_PENDING", parked.getCode());
+
+        ServiceException notParked = SessionManager.toServiceException(
+            new IllegalStateException("Session '1' is not parked on a question; there is nothing to decide on"), "1");
+        assertNotNull(notParked);
+        assertEquals(409, notParked.getStatusCode());
+        assertEquals("NOT_WAITING_APPROVAL", notParked.getCode());
+
+        ServiceException ended = SessionManager.toServiceException(
+            new TurnNoLongerRunsException("1", idle, idle), "1");
+        assertNotNull(ended);
+        assertEquals("TURN_ENDED", ended.getCode());
+
+        ServiceException stopped = SessionManager.toServiceException(
+            new TurnStoppedException("1", idle), "1");
+        assertNotNull(stopped);
+        assertEquals("TURN_STOPPED", stopped.getCode());
+
+        assertEquals(null, SessionManager.toServiceException(new IllegalStateException("boom"), "1"));
     }
 
     private void awaitStatus(Predicate<TurnStatus> condition) throws Exception {
