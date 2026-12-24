@@ -95,8 +95,8 @@ export function UndoIcon({className}: IconProps) {
     return (
         <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
              strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M9 7H4v5"/>
-            <path d="M4.5 12a8 8 0 111.8 5"/>
+            <path d="M9 14 4 9l5-5"/>
+            <path d="M4 9h10.5a5.5 5.5 0 010 11H11"/>
         </svg>
     );
 }

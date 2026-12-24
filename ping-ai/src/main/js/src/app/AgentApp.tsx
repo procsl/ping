@@ -13,7 +13,8 @@ import {
 import { WebSocketChannel } from "../channel/websocketChannel";
 import SessionSidebar from "./SessionSidebar";
 import ChatThread from "./ChatThread";
-import { MenuIcon, PlusIcon, SparklesIcon } from "./icons";
+import ConfirmDialog from "./ConfirmDialog";
+import { MenuIcon, PlusIcon, SparklesIcon, TrashIcon } from "./icons";
 
 function wsUrl(): string {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -41,6 +42,7 @@ export default function AgentApp() {
     const [sessions, setSessions] = useState<SessionView[]>([]);
     const [currentId, setCurrentId] = useState<string | null>(null);
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState<{id: string; title: string} | null>(null);
     const [error, setError] = useState("");
     const currentIdRef = useRef<string | null>(null);
     const creatingRef = useRef<Promise<SessionView> | null>(null);
@@ -106,9 +108,6 @@ export default function AgentApp() {
     }, [remember, sdk]);
 
     const deleteSession = useCallback(async (id: string) => {
-        if (!window.confirm("删除这个会话？")) {
-            return;
-        }
         try {
             await sdk.deleteSession(id);
             const remaining = sessions.filter(session => session.id !== id);
@@ -159,29 +158,41 @@ export default function AgentApp() {
         void createSession().catch(e => setError(String(e)));
     }, [createSession]);
     const handleDelete = useCallback((id: string) => {
-        void deleteSession(id);
-    }, [deleteSession]);
+        const target = sessions.find(session => session.id === id);
+        setDeleteTarget({id, title: target?.title || "新会话"});
+    }, [sessions]);
+    const cancelDelete = useCallback(() => setDeleteTarget(null), []);
+    const confirmDelete = useCallback(() => {
+        const target = deleteTarget;
+        setDeleteTarget(null);
+        if (target) {
+            void deleteSession(target.id);
+        }
+    }, [deleteSession, deleteTarget]);
     const handleBranch = useCallback((messageId: string) => {
         void branchFromMessage(messageId);
     }, [branchFromMessage]);
+
+    const sendMessage = useCallback(async (message: AppendMessage) => {
+        try {
+            let sessionId = currentIdRef.current;
+            if (!sessionId) {
+                const created = await createSession();
+                sessionId = created.id;
+            }
+            await sdk.chat(sessionId, extractText(message.content));
+        } catch (e) {
+            setError(String(e));
+        }
+    }, [createSession, sdk]);
+    const cancelRun = useCallback(() => sdk.cancel(), [sdk]);
 
     const runtime = useExternalStoreRuntime({
         messages: snapshot.messages,
         isRunning: snapshot.running,
         convertMessage: toThreadMessage,
-        onNew: async (message: AppendMessage) => {
-            try {
-                let sessionId = currentIdRef.current;
-                if (!sessionId) {
-                    const created = await createSession();
-                    sessionId = created.id;
-                }
-                await sdk.chat(sessionId, extractText(message.content));
-            } catch (e) {
-                setError(String(e));
-            }
-        },
-        onCancel: async () => sdk.cancel(),
+        onNew: sendMessage,
+        onCancel: cancelRun,
     });
 
     const currentTitle = sessions.find(session => session.id === currentId)?.title
@@ -189,7 +200,7 @@ export default function AgentApp() {
 
     return (
         <AssistantRuntimeProvider runtime={runtime}>
-            <div className="flex h-dvh overflow-hidden bg-[#f6f6f3] text-stone-900">
+            <div className="app-shell flex overflow-hidden bg-[var(--bg-deep)] text-[var(--fg)] md:p-2">
                 <SessionSidebar
                     sessions={sessions}
                     currentId={currentId}
@@ -200,53 +211,52 @@ export default function AgentApp() {
                     onDelete={handleDelete}
                 />
 
-                <main className="flex min-w-0 flex-1 flex-col">
-                    <header className="relative z-20 flex h-16 shrink-0 items-center gap-3 border-b border-stone-200/80 bg-[#f6f6f3]/85 px-4 backdrop-blur-xl md:px-7">
-                        <button
-                            type="button"
-                            aria-label="打开会话列表"
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-stone-600 transition hover:bg-white hover:text-stone-900 md:hidden"
-                            onClick={openSidebar}
-                        >
-                            <MenuIcon className="h-5 w-5"/>
-                        </button>
+                <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)] md:rounded-[10px] md:border md:border-[var(--border)]">
+                    <div className="relative z-20 shrink-0 border-b border-[var(--border)] bg-[var(--bg-deep)] pt-[env(safe-area-inset-top)] md:bg-[var(--bg-surface)] md:pt-0">
+                        <header className="flex h-12 items-center gap-2.5 px-3.5 md:h-11 md:gap-2 md:px-4">
+                            <button
+                                type="button"
+                                aria-label="打开会话列表"
+                                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 md:hidden"
+                                onClick={openSidebar}
+                            >
+                                <MenuIcon className="h-4 w-4"/>
+                            </button>
 
-                        <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                                <h1 className="truncate text-[15px] font-semibold tracking-tight text-stone-900">
-                                    {currentTitle}
-                                </h1>
-                                {snapshot.running && (
-                                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200/70">
-                                        <span className="relative flex h-1.5 w-1.5">
-                                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70"/>
-                                            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500"/>
+                            <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                    <h1 className="truncate text-[15px] font-medium tracking-tight text-[var(--fg)] md:text-[13px]">
+                                        {currentTitle}
+                                    </h1>
+                                    {snapshot.running && (
+                                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-deep)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
+                                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--fg)]"/>
+                                            运行中
                                         </span>
-                                        运行中
-                                    </span>
-                                )}
+                                    )}
+                                </div>
+                                <div className="hidden truncate text-[11px] leading-4 text-[var(--fg-muted)] sm:block">
+                                    {currentId ? `会话 ${currentId.slice(0, 8)}` : "开始一个新的对话"}
+                                </div>
                             </div>
-                            <div className="mt-0.5 truncate text-[11px] text-stone-400">
-                                {currentId ? `会话 ${currentId.slice(0, 8)}` : "开始一个新的对话"}
+
+                            <div className="hidden items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] px-2 py-1 text-[11px] text-[var(--fg-muted)] sm:flex">
+                                <span className="flex h-4 w-4 items-center justify-center rounded-[4px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)]">
+                                    <SparklesIcon className="h-2.5 w-2.5"/>
+                                </span>
+                                WorkBuddy · 混元
                             </div>
-                        </div>
 
-                        <div className="hidden items-center gap-2 rounded-xl bg-white/75 px-3 py-1.5 text-[11px] text-stone-500 ring-1 ring-stone-200/80 backdrop-blur sm:flex">
-                            <span className="flex h-5 w-5 items-center justify-center rounded-md bg-gradient-to-br from-zinc-900 to-emerald-900 text-white">
-                                <SparklesIcon className="h-3 w-3"/>
-                            </span>
-                            WorkBuddy · 混元
-                        </div>
-
-                        <button
-                            type="button"
-                            onClick={handleCreate}
-                            className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-800 active:scale-[0.98] md:hidden"
-                        >
-                            <PlusIcon className="h-3.5 w-3.5"/>
-                            新建
-                        </button>
-                    </header>
+                            <button
+                                type="button"
+                                onClick={handleCreate}
+                                className="flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--contrast-bg)] px-3 text-[13px] font-medium text-[var(--contrast-fg)] transition-opacity duration-150 hover:opacity-85 active:scale-[0.98] md:hidden"
+                            >
+                                <PlusIcon className="h-3 w-3"/>
+                                新建
+                            </button>
+                        </header>
+                    </div>
 
                     <ChatThread
                         sdk={sdk}
@@ -257,6 +267,18 @@ export default function AgentApp() {
                     />
                 </main>
             </div>
+            <ConfirmDialog
+                open={deleteTarget !== null}
+                title="删除会话"
+                description={deleteTarget
+                    ? `确定要删除“${deleteTarget.title}”吗？删除后无法恢复。`
+                    : ""}
+                confirmLabel="删除"
+                tone="danger"
+                icon={<TrashIcon className="h-4 w-4"/>}
+                onConfirm={confirmDelete}
+                onCancel={cancelDelete}
+            />
         </AssistantRuntimeProvider>
     );
 }

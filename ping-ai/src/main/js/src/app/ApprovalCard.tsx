@@ -29,25 +29,25 @@ export default function ApprovalCard({sdk, approval}: Props) {
     };
 
     return (
-        <div className="animate-message-in my-4 overflow-hidden rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/95 via-orange-50/80 to-white shadow-[0_8px_30px_rgba(180,83,9,0.08)]">
-            <div className="flex items-start gap-3 border-b border-amber-200/70 px-4 py-3.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700 ring-1 ring-amber-200/80">
-                    <ShieldIcon className="h-5 w-5"/>
+        <div className="animate-message-in my-3 overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-surface)] sm:my-4">
+            <div className="flex items-start gap-2.5 border-b border-[var(--border)] bg-[var(--bg-deep)] px-3.5 py-3 sm:gap-3 sm:px-4">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-amber-200/80 bg-amber-50 text-amber-700 sm:h-9 sm:w-9">
+                    <ShieldIcon className="h-4 w-4"/>
                 </div>
                 <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold tracking-tight text-amber-950">
+                    <div className="text-[13px] font-medium leading-5 text-[var(--fg)]">
                         需要你的确认
                     </div>
-                    <div className="mt-0.5 text-xs leading-5 text-amber-800/75">
+                    <div className="text-[12px] leading-5 text-[var(--fg-muted)]">
                         Agent 请求执行工具，允许后才会继续完成当前回合。
                     </div>
                 </div>
-                <span className="shrink-0 rounded-full bg-amber-100/90 px-2 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200/70">
+                <span className="shrink-0 rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] leading-4 text-[var(--fg-muted)]">
                     {pendingCount} 项待确认
                 </span>
             </div>
 
-            <div className="space-y-2.5 p-4">
+            <div className="space-y-2 p-3.5 sm:p-4">
                 {approval.toolCalls.map(call => {
                     const allowed = choices[call.key] ?? true;
                     return (
@@ -69,19 +69,19 @@ export default function ApprovalCard({sdk, approval}: Props) {
                         onChange={event => setDenialMessage(event.target.value)}
                         rows={2}
                         placeholder="告诉 Agent 拒绝原因（可选）"
-                        className="w-full resize-none rounded-xl border border-red-200/80 bg-white/90 px-3 py-2 text-xs leading-5 text-stone-700 outline-none placeholder:text-stone-400 focus:border-red-300"
+                        className="w-full resize-none rounded-[8px] border border-red-200/80 bg-[var(--bg-deep)] px-3 py-2 text-base leading-5 text-[var(--fg)] outline-none placeholder:text-[var(--fg-faint)] focus:border-red-300 sm:text-[12px]"
                     />
                 )}
             </div>
 
-            <div className="flex items-center justify-between gap-3 border-t border-amber-200/70 bg-white/55 px-4 py-3">
-                <div className="text-[11px] text-amber-800/65">
+            <div className="flex flex-col gap-2 border-t border-[var(--border)] bg-[var(--bg-deep)] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4">
+                <div className="text-[11px] text-[var(--fg-muted)]">
                     拒绝后会跳过对应工具并继续对话
                 </div>
                 <button
                     type="button"
                     onClick={() => void sdk.decide(choices, denialMessage)}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-4 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-800 active:scale-[0.98]"
+                    className="inline-flex h-10 w-full shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--contrast-bg)] px-4 text-[12px] font-medium text-[var(--contrast-fg)] transition-opacity duration-150 hover:opacity-85 active:scale-[0.98] sm:h-8 sm:w-auto"
                 >
                     <CheckIcon className="h-3.5 w-3.5"/>
                     确认并继续
@@ -107,34 +107,34 @@ function ToolApprovalRow({
     onDeny: () => void;
 }) {
     return (
-        <div className={`rounded-xl border bg-white/90 p-3 transition ${
+        <div className={`rounded-[8px] border p-3 transition-colors duration-150 ${
             !awaitingDecision || allowed
-                ? "border-stone-200/90"
-                : "border-red-200/80"
+                ? "border-[var(--border)] bg-[var(--bg-deep)]"
+                : "border-red-200/80 bg-red-50/40"
         }`}>
-            <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-stone-100 text-stone-600">
-                    <ToolIcon className="h-4 w-4"/>
+            <div className="flex flex-wrap items-center gap-2.5">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--fg-muted)]">
+                    <ToolIcon className="h-3.5 w-3.5"/>
                 </span>
                 <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono text-xs font-semibold text-stone-800">
+                    <div className="truncate font-mono text-[12px] font-medium text-[var(--fg)]">
                         {name}
                     </div>
-                    <div className="mt-0.5 text-[10px] text-stone-400">
+                    <div className="text-[10px] text-[var(--fg-muted)]">
                         {awaitingDecision
                             ? (allowed ? "等待你的许可" : "已拒绝执行")
                             : "自动允许"}
                     </div>
                 </div>
                 {awaitingDecision && (
-                    <div className="flex shrink-0 items-center gap-1 rounded-lg bg-stone-100 p-1">
+                    <div className="ml-auto flex shrink-0 items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] p-0.5">
                         <button
                             type="button"
                             onClick={onAllow}
-                            className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition ${
+                            className={`inline-flex h-10 items-center gap-1 rounded-[5px] px-3 text-[12px] font-medium transition-colors duration-150 active:scale-95 sm:h-7 sm:px-2 sm:text-[11px] ${
                                 allowed
-                                    ? "bg-zinc-900 text-white shadow-sm"
-                                    : "text-stone-500 hover:bg-white"
+                                    ? "bg-[var(--contrast-bg)] text-[var(--contrast-fg)]"
+                                    : "text-[var(--fg-muted)] hover:bg-[var(--fill-soft)]"
                             }`}
                         >
                             <CheckIcon className="h-3 w-3"/>
@@ -143,10 +143,10 @@ function ToolApprovalRow({
                         <button
                             type="button"
                             onClick={onDeny}
-                            className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition ${
+                            className={`inline-flex h-10 items-center gap-1 rounded-[5px] px-3 text-[12px] font-medium transition-colors duration-150 active:scale-95 sm:h-7 sm:px-2 sm:text-[11px] ${
                                 !allowed
-                                    ? "bg-red-600 text-white shadow-sm"
-                                    : "text-stone-500 hover:bg-white"
+                                    ? "bg-red-600 text-white"
+                                    : "text-[var(--fg-muted)] hover:bg-[var(--fill-soft)]"
                             }`}
                         >
                             <CloseIcon className="h-3 w-3"/>
@@ -156,7 +156,7 @@ function ToolApprovalRow({
                 )}
             </div>
             {argumentsText && argumentsText !== "{}" && (
-                <pre className="mt-2.5 max-h-40 overflow-auto rounded-lg bg-stone-50 px-3 py-2 font-mono text-[11px] leading-5 text-stone-500 ring-1 ring-stone-200/70">
+                <pre className="scrollbar-thin mt-2.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2 font-mono text-[11px] leading-5 text-[var(--fg-muted)]">
                     {formatArguments(argumentsText)}
                 </pre>
             )}

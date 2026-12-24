@@ -90,6 +90,7 @@ export type MessageView = {
     toolCalls?: ToolCallView[];
     toolResults?: ToolResultView[];
     createdAt?: string;
+    usage?: Usage;
 };
 
 export type StreamEvent =

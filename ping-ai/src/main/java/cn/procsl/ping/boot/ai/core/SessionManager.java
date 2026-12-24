@@ -63,6 +63,10 @@ public class SessionManager {
 
     public static final String INTERRUPTED_METADATA = "ping.ai.interrupted";
     private static final EventType ERROR_EVENT_TYPE = EventType.of("PING.AI.ERROR");
+    private static final EventType USAGE_EVENT_TYPE = EventType.of("PING.AI.USAGE");
+    private static final String PROMPT_TOKENS = "prompt_tokens";
+    private static final String COMPLETION_TOKENS = "completion_tokens";
+    private static final String TOTAL_TOKENS = "total_tokens";
 
     private static final String SYSTEM_PROMPT =
         "你是一个简洁的工具型 Agent，需要时调用工具，回答使用中文。";
@@ -146,21 +150,43 @@ public class SessionManager {
     private List<SessionEvent> timelineEvents(String sessionId) {
         EventFilter filter = EventFilter.builder()
             .activeView(true)
-            .eventTypes(Set.of(EventType.MESSAGE, ERROR_EVENT_TYPE))
+            .eventTypes(Set.of(EventType.MESSAGE, ERROR_EVENT_TYPE, USAGE_EVENT_TYPE))
             .build();
         return sessions.getEvents(sessionId, filter);
     }
 
     private static HistoryItem toHistoryItem(SessionEvent event) {
+        if (USAGE_EVENT_TYPE.equals(event.getType())) {
+            Map<String, Object> payload = event.getPayload();
+            return new HistoryItem(event.getId(), null, null, null,
+                new Usage(tokenValue(payload.get(PROMPT_TOKENS)),
+                    tokenValue(payload.get(COMPLETION_TOKENS)),
+                    tokenValue(payload.get(TOTAL_TOKENS))),
+                event.getTimestamp());
+        }
         if (ERROR_EVENT_TYPE.equals(event.getType())) {
             Map<String, Object> payload = event.getPayload();
             return new HistoryItem(event.getId(), null,
                 payload.get("code") == null ? null : payload.get("code").toString(),
                 payload.get("message") == null ? null : payload.get("message").toString(),
-                event.getTimestamp());
+                null, event.getTimestamp());
         }
-        return new HistoryItem(event.getId(), event.getMessage(), null, null,
+        return new HistoryItem(event.getId(), event.getMessage(), null, null, null,
             event.getTimestamp());
+    }
+
+    private static Integer tokenValue(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(value.toString());
+        } catch (NumberFormatException error) {
+            return null;
+        }
     }
 
     public Session branch(String sessionId, int userMessageIndex) {
@@ -371,6 +397,21 @@ public class SessionManager {
         return Flux.just(errorEvent);
     }
 
+    private void recordUsage(String sessionId, StreamEvent event) {
+        if (!EventMapper.USAGE.equals(event.type())) {
+            return;
+        }
+        try {
+            sessions.appendEvent(SessionEvent.builder()
+                .sessionId(sessionId)
+                .type(USAGE_EVENT_TYPE)
+                .payload(event.payload())
+                .build());
+        } catch (RuntimeException error) {
+            log.warn("保存会话 usage 事件失败, sessionId={}: {}", sessionId, error.getMessage());
+        }
+    }
+
     private void recordError(String sessionId, String code, String message) {
         try {
             sessions.appendEvent(SessionEvent.builder()
@@ -395,6 +436,7 @@ public class SessionManager {
             sessionId, text, resumeDecisions, pendingCalls, newTurn, toolEvents);
         return spec.stream().chatClientResponse()
             .concatMapIterable(response -> mapChunk(response, toolEvents, state))
+            .doOnNext(event -> recordUsage(sessionId, event))
             .concatWith(Flux.defer(() ->
                 Flux.fromIterable(tailEvents(sessionId, toolEvents, state))));
     }
@@ -673,11 +715,18 @@ public class SessionManager {
                                PendingApproval pendingApproval) {
     }
 
+    public record Usage(Integer promptTokens, Integer completionTokens, Integer totalTokens) {
+    }
+
     public record HistoryItem(String id, Message message, String errorCode,
-                              String errorMessage, Instant timestamp) {
+                              String errorMessage, Usage usage, Instant timestamp) {
 
         public boolean isError() {
-            return message == null;
+            return message == null && usage == null;
+        }
+
+        public boolean isUsage() {
+            return message == null && usage != null;
         }
     }
 

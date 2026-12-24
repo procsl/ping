@@ -1,4 +1,5 @@
-import type {ChatMessage, MessageView, ToolCall, ToolResultView} from "./types";
+import {mergeUsage} from "./messages";
+import type {ChatMessage, MessageView, ToolCall, ToolResultView, Usage} from "./types";
 
 type PendingHistory = {
     reasoning: string;
@@ -9,15 +10,40 @@ export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage
     const messages: ChatMessage[] = [];
     const pending: PendingHistory = {reasoning: "", tools: []};
     let index = 0;
+    let turnUsage: Usage | undefined;
+    let lastAssistantIndex = -1;
+
+    const flushUsage = () => {
+        if (turnUsage && lastAssistantIndex >= 0
+            && messages[lastAssistantIndex]?.role === "assistant") {
+            messages[lastAssistantIndex] = {
+                ...messages[lastAssistantIndex],
+                usage: turnUsage,
+            };
+        }
+        turnUsage = undefined;
+    };
 
     for (const item of items) {
         if (item.type === "user") {
+            flushUsage();
+            lastAssistantIndex = -1;
             messages.push(userHistoryMessage(item, index++, now));
             resetPending(pending);
             continue;
         }
+        if (item.type === "usage") {
+            if (item.usage) {
+                turnUsage = mergeUsage(turnUsage, item.usage);
+            }
+            continue;
+        }
         if (item.type === "assistant") {
+            const before = index;
             index = appendAssistant(messages, item, pending, index, now);
+            if (index > before) {
+                lastAssistantIndex = messages.length - 1;
+            }
             continue;
         }
         if (item.type === "tool") {
@@ -25,11 +51,20 @@ export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage
             continue;
         }
         if (item.type === "error") {
+            const before = index;
             index = appendPending(messages, pending, index, now);
+            if (index > before) {
+                lastAssistantIndex = messages.length - 1;
+            }
             messages.push(errorHistoryMessage(item, index++, now));
         }
     }
-    appendPending(messages, pending, index, now);
+    const before = index;
+    index = appendPending(messages, pending, index, now);
+    if (index > before) {
+        lastAssistantIndex = messages.length - 1;
+    }
+    flushUsage();
     return messages;
 }
 

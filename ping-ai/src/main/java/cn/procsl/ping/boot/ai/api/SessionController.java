@@ -112,7 +112,14 @@ public class SessionController {
                     ? "模型执行失败" : item.errorCode();
             }
             return new MessageView(item.id(), "error", message, null,
-                List.of(), false, List.of(), item.timestamp());
+                List.of(), false, List.of(), item.timestamp(), null);
+        }
+        if (item.isUsage()) {
+            SessionManager.Usage usage = item.usage();
+            return new MessageView(item.id(), "usage", "", null,
+                List.of(), false, List.of(), item.timestamp(),
+                new UsageView(usage.promptTokens(), usage.completionTokens(),
+                    usage.totalTokens()));
         }
         return viewMessage(item);
     }
@@ -127,7 +134,8 @@ public class SessionController {
             toolCalls(message),
             interrupted(message),
             toolResults(message),
-            item.timestamp());
+            item.timestamp(),
+            null);
     }
 
     private static boolean interrupted(Message message) {
@@ -218,7 +226,12 @@ public class SessionController {
 
     public record MessageView(String id, String type, String text, String reasoning,
                               List<ToolCallView> toolCalls, boolean interrupted,
-                              List<ToolResultView> toolResults, Instant createdAt) {
+                              List<ToolResultView> toolResults, Instant createdAt,
+                              UsageView usage) {
+    }
+
+    public record UsageView(Integer promptTokens, Integer completionTokens,
+                            Integer totalTokens) {
     }
 
     public record ToolCallView(String id, String name, String arguments) {

@@ -118,6 +118,11 @@ type WireMessageView = {
         is_error?: boolean;
     }>;
     created_at?: string;
+    usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+    };
 };
 
 function sessionPath(sessionId: string): string {
@@ -160,5 +165,12 @@ function toMessageView(wire: WireMessageView): MessageView {
             isError: result.is_error === true,
         })),
         createdAt: wire.created_at,
+        usage: wire.usage
+            ? {
+                promptTokens: wire.usage.prompt_tokens,
+                completionTokens: wire.usage.completion_tokens,
+                totalTokens: wire.usage.total_tokens,
+            }
+            : undefined,
     };
 }

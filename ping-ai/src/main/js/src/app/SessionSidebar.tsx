@@ -19,6 +19,43 @@ type Props = {
     onDelete: (id: string) => void;
 };
 
+type SessionGroup = {
+    label: string;
+    items: SessionView[];
+};
+
+function groupSessions(sessions: SessionView[]): SessionGroup[] {
+    const now = new Date();
+    const startOfToday = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+    ).getTime();
+    const day = 24 * 60 * 60 * 1000;
+    const groups: SessionGroup[] = [
+        {label: "今天", items: []},
+        {label: "昨天", items: []},
+        {label: "7 天内", items: []},
+        {label: "30 天内", items: []},
+        {label: "更早", items: []},
+    ];
+    for (const session of sessions) {
+        const time = new Date(session.createdAt).getTime();
+        if (Number.isNaN(time) || time >= startOfToday) {
+            groups[0].items.push(session);
+        } else if (time >= startOfToday - day) {
+            groups[1].items.push(session);
+        } else if (time >= startOfToday - 7 * day) {
+            groups[2].items.push(session);
+        } else if (time >= startOfToday - 30 * day) {
+            groups[3].items.push(session);
+        } else {
+            groups[4].items.push(session);
+        }
+    }
+    return groups;
+}
+
 function SessionSidebar({
     sessions,
     currentId,
@@ -34,19 +71,19 @@ function SessionSidebar({
         ? sessions.filter(session =>
             (session.title || "新会话").toLowerCase().includes(keyword))
         : sessions;
+    const groups = groupSessions(visible);
 
     const content = (
         <>
-            <div className="flex items-center gap-3 px-4 pb-3 pt-4">
-                <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
-                    <SparklesIcon className="h-4 w-4"/>
-                    <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#fbfbf9] bg-emerald-500"/>
+            <div className="flex items-center gap-2.5 px-2 pb-3 pt-2">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)]">
+                    <SparklesIcon className="h-3.5 w-3.5"/>
                 </div>
                 <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold tracking-tight text-stone-900">
+                    <div className="truncate text-[13px] font-medium leading-5 text-[var(--fg)]">
                         Ping Agent
                     </div>
-                    <div className="truncate text-[11px] text-stone-400">
+                    <div className="truncate text-[11px] leading-4 text-[var(--fg-muted)]">
                         WorkBuddy 混元工作台
                     </div>
                 </div>
@@ -54,7 +91,7 @@ function SessionSidebar({
                     type="button"
                     aria-label="关闭会话列表"
                     onClick={onClose}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 md:hidden"
+                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 md:hidden"
                 >
                     <CloseIcon className="h-4 w-4"/>
                 </button>
@@ -63,80 +100,93 @@ function SessionSidebar({
             <button
                 type="button"
                 onClick={onCreate}
-                className="mx-4 flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-zinc-900 px-4 text-sm font-medium text-white shadow-[0_2px_8px_rgba(28,25,23,0.16)] transition hover:bg-zinc-800 active:scale-[0.99]"
+                className="mx-2 flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-3 text-[13px] font-medium text-[var(--fg)] transition-colors duration-150 hover:bg-[var(--fill-soft)] active:scale-[0.99]"
             >
-                <PlusIcon className="h-4 w-4"/>
+                <PlusIcon className="h-3.5 w-3.5"/>
                 新建会话
             </button>
 
-            <div className="mx-4 mt-3 flex h-9 shrink-0 items-center gap-2 rounded-xl border border-stone-200/90 bg-white/90 px-3 text-stone-400 transition focus-within:border-stone-400">
+            <div className="mx-2 mt-2 flex h-9 shrink-0 items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--fg-muted)] transition-colors focus-within:border-[#bdbdbd]">
                 <SearchIcon className="h-3.5 w-3.5 shrink-0"/>
                 <input
                     value={query}
                     onChange={event => setQuery(event.target.value)}
                     placeholder="搜索会话"
-                    className="min-w-0 flex-1 bg-transparent text-xs text-stone-700 outline-none placeholder:text-stone-400"
+                    enterKeyHint="search"
+                    className="min-w-0 flex-1 bg-transparent text-base text-[var(--fg)] outline-none placeholder:text-[var(--fg-faint)] sm:text-[12px]"
                 />
                 {query && (
                     <button
                         type="button"
                         aria-label="清空搜索"
                         onClick={() => setQuery("")}
-                        className="flex h-5 w-5 items-center justify-center rounded-md text-stone-400 hover:bg-stone-100 hover:text-stone-600"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-muted)] hover:bg-[var(--fill-soft)] hover:text-[var(--fg)]"
                     >
                         <CloseIcon className="h-3 w-3"/>
                     </button>
                 )}
             </div>
 
-            <div className="px-4 pb-1 pt-4 text-[10px] font-medium uppercase tracking-[0.16em] text-stone-400">
-                最近会话 {sessions.length > 0 && <span className="ml-0.5 text-stone-300">{sessions.length}</span>}
+            <div className="flex items-center justify-between px-3 pb-0.5 pt-4 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--fg-muted)]">
+                <span>最近会话</span>
+                {sessions.length > 0 && (
+                    <span className="font-normal tracking-normal text-[var(--fg-faint)]">
+                        {sessions.length}
+                    </span>
+                )}
             </div>
 
-            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-                {visible.map(session => (
-                    <SessionItem
-                        key={session.id}
-                        session={session}
-                        active={session.id === currentId}
-                        onSelect={() => onSelect(session.id)}
-                        onDelete={() => onDelete(session.id)}
-                    />
+            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-2">
+                {groups.map(group => group.items.length > 0 && (
+                    <div key={group.label} className="mb-1">
+                        <div className="px-2.5 pb-1 pt-2.5 text-[10px] font-medium uppercase tracking-[0.1em] text-[var(--fg-faint)]">
+                            {group.label}
+                        </div>
+                        {group.items.map(session => (
+                            <SessionItem
+                                key={session.id}
+                                session={session}
+                                active={session.id === currentId}
+                                onSelect={() => onSelect(session.id)}
+                                onDelete={() => onDelete(session.id)}
+                            />
+                        ))}
+                    </div>
                 ))}
 
                 {sessions.length > 0 && visible.length === 0 && (
-                    <div className="px-3 py-10 text-center text-xs text-stone-400">
+                    <div className="px-3 py-10 text-center text-[12px] text-[var(--fg-muted)]">
                         没有匹配的会话
                     </div>
                 )}
 
                 {sessions.length === 0 && (
                     <div className="flex flex-col items-center px-3 py-10 text-center">
-                        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-stone-100 text-stone-400">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-[var(--fill-soft)] text-[var(--fg-muted)]">
                             <MessageIcon className="h-4 w-4"/>
                         </span>
-                        <span className="mt-3 text-xs text-stone-500">还没有会话</span>
-                        <span className="mt-1 text-[11px] text-stone-400">
+                        <span className="mt-2.5 text-[12px] text-[var(--fg-muted)]">还没有会话</span>
+                        <span className="mt-1 text-[11px] text-[var(--fg-faint)]">
                             点击上方按钮开始第一次对话
                         </span>
                     </div>
                 )}
             </div>
 
-            <div className="mt-auto border-t border-stone-200/80 p-4">
-                <div className="flex items-center gap-2.5 rounded-xl bg-white/80 px-3 py-2.5 ring-1 ring-stone-200/70">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100">
-                        <SparklesIcon className="h-3.5 w-3.5"/>
+            <div className="mt-auto border-t border-[var(--border)] p-2">
+                <div className="flex items-center gap-2 px-1.5 py-1">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] bg-[var(--fill-soft)] text-[var(--fg-muted)]">
+                        <SparklesIcon className="h-3 w-3"/>
                     </span>
-                    <div className="min-w-0">
-                        <div className="truncate text-[11px] font-medium text-stone-700">
+                    <div className="min-w-0 flex-1">
+                        <div className="truncate text-[11px] font-medium text-[var(--fg)]">
                             WorkBuddy 混元
                         </div>
-                        <div className="truncate text-[10px] text-stone-400">
+                        <div className="truncate text-[10px] text-[var(--fg-muted)]">
                             流式输出 · 工具审批
                         </div>
                     </div>
-                    <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"/>
+                    <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--fg-faint)]"/>
                 </div>
             </div>
         </>
@@ -144,19 +194,24 @@ function SessionSidebar({
 
     return (
         <>
-            <aside className="hidden w-[276px] shrink-0 flex-col border-r border-stone-200/80 bg-[#fbfbf9] md:flex">
+            <aside className="hidden w-[240px] shrink-0 flex-col bg-transparent px-1 py-1 md:flex">
                 {content}
             </aside>
 
             {open && (
-                <div className="fixed inset-0 z-40 md:hidden">
+                <div
+                    className="fixed inset-0 z-40 md:hidden"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="会话列表"
+                >
                     <button
                         type="button"
                         aria-label="关闭会话列表"
-                        className="absolute inset-0 bg-stone-900/25 backdrop-blur-sm"
+                        className="absolute inset-0 bg-black/20 backdrop-blur-sm"
                         onClick={onClose}
                     />
-                    <aside className="animate-drawer-in absolute inset-y-0 left-0 flex w-[84vw] max-w-[300px] flex-col bg-[#fbfbf9] shadow-2xl">
+                    <aside className="animate-drawer-in absolute inset-y-0 left-0 flex w-[86vw] max-w-[280px] flex-col overscroll-contain border-r border-[var(--border)] bg-[var(--bg-deep)] pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-[var(--shadow)]">
                         {content}
                     </aside>
                 </div>
@@ -178,33 +233,26 @@ function SessionItem({
 }) {
     const title = session.title || "新会话";
     return (
-        <div className={`group relative mb-1 flex items-center rounded-xl transition ${
+        <div className={`group relative mb-0.5 flex items-center rounded-[6px] transition-colors duration-150 ${
             active
-                ? "bg-white shadow-[0_1px_2px_rgba(28,25,23,0.05)] ring-1 ring-stone-200/90"
-                : "hover:bg-white/70"
+                ? "bg-[var(--fill-soft)] text-[var(--fg)]"
+                : "text-[var(--fg-muted)] hover:bg-[var(--fill-soft)] hover:text-[var(--fg)]"
         }`}>
-            {active && (
-                <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-emerald-500"/>
-            )}
             <button
                 type="button"
                 onClick={onSelect}
-                className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left"
+                className="flex min-h-9 min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
             >
-                <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
-                    active
-                        ? "bg-zinc-900 text-white"
-                        : "bg-stone-100 text-stone-500 group-hover:bg-white"
-                }`}>
-                    <MessageIcon className="h-3.5 w-3.5"/>
-                </span>
+                <MessageIcon className={`h-3.5 w-3.5 shrink-0 ${
+                    active ? "text-[var(--fg)]" : "text-[var(--fg-faint)]"
+                }`}/>
                 <span className="min-w-0 flex-1">
-                    <span className={`block truncate text-[13px] ${
-                        active ? "font-medium text-stone-900" : "text-stone-600"
+                    <span className={`block truncate text-[12.5px] leading-[18px] ${
+                        active ? "font-medium text-[var(--fg)]" : ""
                     }`}>
                         {title}
                     </span>
-                    <span className="mt-0.5 block truncate text-[10px] text-stone-400">
+                    <span className="block truncate text-[10px] leading-[14px] text-[var(--fg-faint)]">
                         {formatSessionTime(session.createdAt)}
                     </span>
                 </span>
@@ -213,7 +261,7 @@ function SessionItem({
                 type="button"
                 aria-label="删除会话"
                 onClick={onDelete}
-                className="mr-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-red-50 hover:text-red-500 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
+                className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill)] hover:text-red-600 active:scale-95 md:h-7 md:w-7 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
             >
                 <TrashIcon className="h-3.5 w-3.5"/>
             </button>

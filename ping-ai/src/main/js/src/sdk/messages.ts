@@ -78,7 +78,7 @@ export function updateMessage(messages: ChatMessage[],
     return messages.map(message => message.id === id ? change(message) : message);
 }
 
-function mergeUsage(current: Usage | undefined, delta: Usage): Usage {
+export function mergeUsage(current: Usage | undefined, delta: Usage): Usage {
     return {
         promptTokens: sum(current?.promptTokens, delta.promptTokens),
         completionTokens: sum(current?.completionTokens, delta.completionTokens),

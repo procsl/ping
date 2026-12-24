@@ -15,6 +15,8 @@ import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.metadata.ChatResponseMetadata;
+import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -89,6 +91,49 @@ class SessionManagerTest {
         assertEquals(2, messages.size());
         assertEquals("在吗", messages.get(0).getText());
         assertEquals("你好", messages.get(1).getText());
+    }
+
+    @Test
+    @DisplayName("usage 持久化到会话事件并出现在历史与分支中")
+    void persistsUsageInHistory() {
+        ScriptedChatModel model = new ScriptedChatModel();
+        model.then(new ChatResponse(
+            List.of(new Generation(new AssistantMessage("你好"))),
+            ChatResponseMetadata.builder()
+                .usage(new DefaultUsage(120, 30, 150))
+                .build()));
+        model.then(new ChatResponse(
+            List.of(new Generation(new AssistantMessage("第二答"))),
+            ChatResponseMetadata.builder()
+                .usage(new DefaultUsage(200, 50, 250))
+                .build()));
+        SessionManager agent = agent(model);
+
+        List<StreamEvent> chunks = agent.chat("1", "在吗")
+            .collectList()
+            .block(TIMEOUT);
+
+        assertNotNull(chunks);
+        assertTrue(chunks.stream().anyMatch(event -> "llm.usage".equals(event.type())));
+        SessionManager.Usage usage = usage(agent.findHistory("1"));
+        assertEquals(120, usage.promptTokens().intValue());
+        assertEquals(30, usage.completionTokens().intValue());
+        assertEquals(150, usage.totalTokens().intValue());
+
+        agent.chat("1", "第二问").collectList().block(TIMEOUT);
+        Session branch = agent.branch("1", 1);
+        SessionManager.Usage branchUsage = usage(agent.findHistory(branch.id()));
+        assertEquals(120, branchUsage.promptTokens().intValue());
+        assertEquals(30, branchUsage.completionTokens().intValue());
+        assertEquals(150, branchUsage.totalTokens().intValue());
+    }
+
+    private static SessionManager.Usage usage(List<SessionManager.HistoryItem> history) {
+        return history.stream()
+            .filter(SessionManager.HistoryItem::isUsage)
+            .map(SessionManager.HistoryItem::usage)
+            .findFirst()
+            .orElseThrow();
     }
 
     @Test
