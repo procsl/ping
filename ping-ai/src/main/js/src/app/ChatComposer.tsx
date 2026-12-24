@@ -8,7 +8,10 @@ type Props = {
 };
 
 export default function ChatComposer({sdk}: Props) {
-    const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
+    const running = useSyncExternalStore(
+        sdk.subscribe,
+        () => sdk.getSnapshot().running,
+    );
 
     return (
         <div className="relative shrink-0 px-4 pb-[calc(env(safe-area-inset-bottom)+14px)] pt-2 md:px-8">
@@ -24,7 +27,7 @@ export default function ChatComposer({sdk}: Props) {
                             cancelOnEscape
                             placeholder="给 Agent 发消息..."
                         />
-                        {snapshot.running ? (
+                        {running ? (
                             <ComposerPrimitive.Cancel
                                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-red-50 text-red-600 ring-1 ring-red-200 transition hover:bg-red-100 active:scale-95"
                                 aria-label="停止生成"

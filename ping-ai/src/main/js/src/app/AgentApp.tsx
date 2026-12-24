@@ -149,6 +149,22 @@ export default function AgentApp() {
         }
     }, [sdk]);
 
+    const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+    const openSidebar = useCallback(() => setSidebarOpen(true), []);
+    const dismissError = useCallback(() => setError(""), []);
+    const handleSelect = useCallback((id: string) => {
+        void selectSession(id);
+    }, [selectSession]);
+    const handleCreate = useCallback(() => {
+        void createSession().catch(e => setError(String(e)));
+    }, [createSession]);
+    const handleDelete = useCallback((id: string) => {
+        void deleteSession(id);
+    }, [deleteSession]);
+    const handleBranch = useCallback((messageId: string) => {
+        void branchFromMessage(messageId);
+    }, [branchFromMessage]);
+
     const runtime = useExternalStoreRuntime({
         messages: snapshot.messages,
         isRunning: snapshot.running,
@@ -178,10 +194,10 @@ export default function AgentApp() {
                     sessions={sessions}
                     currentId={currentId}
                     open={sidebarOpen}
-                    onClose={() => setSidebarOpen(false)}
-                    onSelect={id => void selectSession(id)}
-                    onCreate={() => void createSession().catch(e => setError(String(e)))}
-                    onDelete={id => void deleteSession(id)}
+                    onClose={closeSidebar}
+                    onSelect={handleSelect}
+                    onCreate={handleCreate}
+                    onDelete={handleDelete}
                 />
 
                 <main className="flex min-w-0 flex-1 flex-col">
@@ -190,7 +206,7 @@ export default function AgentApp() {
                             type="button"
                             aria-label="打开会话列表"
                             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-stone-600 transition hover:bg-white hover:text-stone-900 md:hidden"
-                            onClick={() => setSidebarOpen(true)}
+                            onClick={openSidebar}
                         >
                             <MenuIcon className="h-5 w-5"/>
                         </button>
@@ -224,7 +240,7 @@ export default function AgentApp() {
 
                         <button
                             type="button"
-                            onClick={() => void createSession().catch(e => setError(String(e)))}
+                            onClick={handleCreate}
                             className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-800 active:scale-[0.98] md:hidden"
                         >
                             <PlusIcon className="h-3.5 w-3.5"/>
@@ -235,8 +251,8 @@ export default function AgentApp() {
                     <ChatThread
                         sdk={sdk}
                         error={error}
-                        onDismissError={() => setError("")}
-                        onBranch={messageId => void branchFromMessage(messageId)}
+                        onDismissError={dismissError}
+                        onBranch={handleBranch}
                         onRewind={rewindToMessage}
                     />
                 </main>

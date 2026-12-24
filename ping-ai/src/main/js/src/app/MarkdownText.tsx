@@ -1,7 +1,8 @@
+import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-export default function MarkdownText({text}: {text: string}) {
+function MarkdownText({text}: {text: string}) {
     return (
         <div className="markdown-body">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -10,3 +11,5 @@ export default function MarkdownText({text}: {text: string}) {
         </div>
     );
 }
+
+export default memo(MarkdownText);

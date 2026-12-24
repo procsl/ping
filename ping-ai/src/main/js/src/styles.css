@@ -90,6 +90,23 @@ button {
   animation-delay: 0.32s;
 }
 
+.stream-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  border-radius: 1px;
+  background: #10b981;
+  vertical-align: -0.15em;
+  animation: caret-blink 1s steps(2, start) infinite;
+}
+
+@keyframes caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
 @keyframes typing-bounce {
   0%,
   60%,

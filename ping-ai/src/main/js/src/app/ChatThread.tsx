@@ -1,4 +1,11 @@
-import { useState, useSyncExternalStore } from "react";
+import {
+    memo,
+    useCallback,
+    useEffect,
+    useMemo,
+    useState,
+    useSyncExternalStore,
+} from "react";
 import {
     MessagePrimitive,
     ThreadPrimitive,
@@ -33,17 +40,24 @@ type Props = {
     onRewind: (messageId: string) => Promise<void>;
 };
 
-export default function ChatThread({
+function ChatThread({
     sdk,
     error,
     onDismissError,
     onBranch,
     onRewind,
 }: Props) {
-    const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
+    const pendingApproval = useSyncExternalStore(
+        sdk.subscribe,
+        () => sdk.getSnapshot().pendingApproval,
+    );
+    const snapshotError = useSyncExternalStore(
+        sdk.subscribe,
+        () => sdk.getSnapshot().error,
+    );
     const composerRuntime = useComposerRuntime();
-    const displayError = error || snapshot.error || "";
-    const rewindToInput = async (messageId: string, text: string) => {
+    const displayError = error || snapshotError || "";
+    const rewindToInput = useCallback(async (messageId: string, text: string) => {
         composerRuntime.setText(text);
         await onRewind(messageId);
         window.requestAnimationFrame(() => {
@@ -52,7 +66,22 @@ export default function ChatThread({
             input?.focus();
             input?.setSelectionRange(input.value.length, input.value.length);
         });
-    };
+    }, [composerRuntime, onRewind]);
+    const userMessageComponent = useCallback(() => (
+        <UserMessage
+            sdk={sdk}
+            onBranch={onBranch}
+            onRewind={(messageId, text) => void rewindToInput(messageId, text)}
+        />
+    ), [onBranch, rewindToInput, sdk]);
+    const assistantMessageComponent = useCallback(
+        () => <AssistantMessage sdk={sdk}/>,
+        [sdk],
+    );
+    const messageComponents = useMemo(() => ({
+        UserMessage: userMessageComponent,
+        AssistantMessage: assistantMessageComponent,
+    }), [assistantMessageComponent, userMessageComponent]);
 
     return (
         <ThreadPrimitive.Root className="thread-backdrop relative flex min-h-0 flex-1 flex-col">
@@ -62,25 +91,13 @@ export default function ChatThread({
                         <EmptyState/>
                     </ThreadPrimitive.Empty>
 
-                    <ThreadPrimitive.Messages
-                        components={{
-                            UserMessage: () => (
-                                <UserMessage
-                                    sdk={sdk}
-                                    onBranch={onBranch}
-                                    onRewind={(messageId, text) =>
-                                        void rewindToInput(messageId, text)}
-                                />
-                            ),
-                            AssistantMessage: () => <AssistantMessage sdk={sdk}/>,
-                        }}
-                    />
+                    <ThreadPrimitive.Messages components={messageComponents}/>
 
-                    {snapshot.pendingApproval && (
+                    {pendingApproval && (
                         <ApprovalCard
-                            key={snapshot.pendingApproval.questionId}
+                            key={pendingApproval.questionId}
                             sdk={sdk}
-                            approval={snapshot.pendingApproval}
+                            approval={pendingApproval}
                         />
                     )}
                 </div>
@@ -111,6 +128,8 @@ export default function ChatThread({
         </ThreadPrimitive.Root>
     );
 }
+
+export default memo(ChatThread);
 
 function ErrorBanner({error, onDismiss}: {
     error: string;
@@ -220,13 +239,21 @@ function UserMessage({
     onRewind: (messageId: string, text: string) => void;
 }) {
     const message = useMessage();
-    const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
-    const meta = snapshot.messages.find(item => item.id === message.id);
+    const meta = useSyncExternalStore(
+        sdk.subscribe,
+        () => sdk.getSnapshot().messages.find(item => item.id === message.id),
+    );
+    const busy = useSyncExternalStore(
+        sdk.subscribe,
+        () => {
+            const snapshot = sdk.getSnapshot();
+            return snapshot.running || snapshot.pendingApproval !== null;
+        },
+    );
     const [copied, setCopied] = useState(false);
     if (!meta) {
         return null;
     }
-    const busy = snapshot.running || snapshot.pendingApproval !== null;
     const copy = async () => {
         try {
             await navigator.clipboard.writeText(meta.text);
@@ -317,8 +344,10 @@ function formatMessageTime(date: Date): string {
 
 function AssistantMessage({sdk}: {sdk: SessionManager}) {
     const message = useMessage();
-    const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
-    const meta = snapshot.messages.find(item => item.id === message.id);
+    const meta = useSyncExternalStore(
+        sdk.subscribe,
+        () => sdk.getSnapshot().messages.find(item => item.id === message.id),
+    );
     const empty = !meta?.text && !meta?.reasoning && (meta?.tools.length ?? 0) === 0;
     const streaming = meta?.status === "running";
 
@@ -432,16 +461,36 @@ function PlainText({text}: {text: string}) {
     return <div className="whitespace-pre-wrap break-words">{text}</div>;
 }
 
-function AssistantText({text}: {text: string}) {
-    return <MarkdownText text={text}/>;
+function AssistantText({text, status}: {
+    text: string;
+    status?: {type: string};
+}) {
+    return (
+        <div className="relative">
+            <MarkdownText text={text}/>
+            {status?.type === "running" && <span className="stream-caret" aria-hidden="true"/>}
+        </div>
+    );
 }
 
-function ReasoningPart({text}: {text: string}) {
+function ReasoningPart({text, status}: {
+    text: string;
+    status?: {type: string};
+}) {
+    const running = status?.type === "running";
+    const [open, setOpen] = useState(running);
+    useEffect(() => {
+        setOpen(running);
+    }, [running]);
     return (
-        <details className="reasoning-details mb-2.5 rounded-xl border border-stone-200/80 bg-stone-50/70">
+        <details
+            open={open}
+            onToggle={event => setOpen(event.currentTarget.open)}
+            className="reasoning-details mb-2.5 rounded-xl border border-stone-200/80 bg-stone-50/70"
+        >
             <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-[11px] font-medium text-stone-500 [&::-webkit-details-marker]:hidden">
                 <ChevronDownIcon className="reasoning-chevron h-3.5 w-3.5 text-stone-400"/>
-                思考过程
+                {running ? "思考中..." : "思考过程"}
             </summary>
             <pre className="scrollbar-thin max-h-72 overflow-y-auto border-t border-stone-200/70 px-3 py-2.5 whitespace-pre-wrap break-words text-[11px] leading-6 text-stone-500">
                 {text}

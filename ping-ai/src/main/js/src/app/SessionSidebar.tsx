@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { SessionView } from "../sdk";
 import {
     CloseIcon,
@@ -19,7 +19,7 @@ type Props = {
     onDelete: (id: string) => void;
 };
 
-export default function SessionSidebar({
+function SessionSidebar({
     sessions,
     currentId,
     open,
@@ -239,3 +239,5 @@ function formatSessionTime(value: string): string {
         day: "numeric",
     });
 }
+
+export default memo(SessionSidebar);
