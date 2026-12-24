@@ -5,7 +5,9 @@ import cn.procsl.ping.boot.ai.core.SessionManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.session.Session;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -69,6 +71,27 @@ public class SessionController {
         sessions.deleteSession(sessionId);
     }
 
+    @PostMapping("/{sessionId}/branch")
+    public ResponseEntity<SessionView> branch(@PathVariable String sessionId,
+                                              @RequestBody MessageOperation body) {
+        Session branch = sessions.branch(sessionId, requireUserMessageIndex(body));
+        return ResponseEntity.status(HttpStatus.CREATED).body(view(branch));
+    }
+
+    @PostMapping("/{sessionId}/rewind")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void rewind(@PathVariable String sessionId,
+                       @RequestBody MessageOperation body) {
+        sessions.rewind(sessionId, requireUserMessageIndex(body));
+    }
+
+    private static int requireUserMessageIndex(MessageOperation body) {
+        if (body == null || body.userMessageIndex() == null) {
+            throw new IllegalArgumentException("user_message_index 不能为空");
+        }
+        return body.userMessageIndex();
+    }
+
     @GetMapping("/{sessionId}/state")
     public SessionManager.SessionState state(@PathVariable String sessionId) {
         return sessions.state(sessionId);
@@ -76,18 +99,35 @@ public class SessionController {
 
     @GetMapping("/{sessionId}/messages")
     public List<MessageView> messages(@PathVariable String sessionId) {
-        return sessions.findMessages(sessionId).stream()
-            .map(this::viewMessage)
+        return sessions.findHistory(sessionId).stream()
+            .map(this::viewHistory)
             .toList();
     }
 
-    private MessageView viewMessage(Message message) {
+    private MessageView viewHistory(SessionManager.HistoryItem item) {
+        if (item.isError()) {
+            String message = item.errorMessage();
+            if (message == null || message.isBlank()) {
+                message = item.errorCode() == null || item.errorCode().isBlank()
+                    ? "模型执行失败" : item.errorCode();
+            }
+            return new MessageView(item.id(), "error", message, null,
+                List.of(), false, List.of(), item.timestamp());
+        }
+        return viewMessage(item);
+    }
+
+    private MessageView viewMessage(SessionManager.HistoryItem item) {
+        Message message = item.message();
         return new MessageView(
+            item.id(),
             message.getMessageType().getValue(),
             message.getText(),
             reasoning(message),
             toolCalls(message),
-            interrupted(message));
+            interrupted(message),
+            toolResults(message),
+            item.timestamp());
     }
 
     private static boolean interrupted(Message message) {
@@ -132,6 +172,21 @@ public class SessionController {
             .toList();
     }
 
+    private static List<ToolResultView> toolResults(Message message) {
+        if (!(message instanceof ToolResponseMessage response)) {
+            return List.of();
+        }
+        return response.getResults().stream()
+            .map(SessionController::toolResult)
+            .toList();
+    }
+
+    private static ToolResultView toolResult(ToolResultPart part) {
+        ToolResponseMessage.ToolResponse response = part.toToolResponse();
+        return new ToolResultView(response.id(), response.name(),
+            response.responseData(), part.isError());
+    }
+
     private SessionView view(Session session) {
         return new SessionView(
             session.id(),
@@ -151,6 +206,9 @@ public class SessionController {
     public record CreateSession(String title) {
     }
 
+    public record MessageOperation(Integer userMessageIndex) {
+    }
+
     public record SessionView(String id, String title,
                               Instant createdAt, Instant expiresAt) {
     }
@@ -158,10 +216,14 @@ public class SessionController {
     public record SessionPage(long total, List<SessionView> items) {
     }
 
-    public record MessageView(String type, String text, String reasoning,
-                              List<ToolCallView> toolCalls, boolean interrupted) {
+    public record MessageView(String id, String type, String text, String reasoning,
+                              List<ToolCallView> toolCalls, boolean interrupted,
+                              List<ToolResultView> toolResults, Instant createdAt) {
     }
 
     public record ToolCallView(String id, String name, String arguments) {
+    }
+
+    public record ToolResultView(String id, String name, String result, boolean isError) {
     }
 }

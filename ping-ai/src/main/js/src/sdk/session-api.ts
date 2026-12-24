@@ -16,6 +16,10 @@ export interface SessionApi {
 
     deleteSession(sessionId: string): Promise<void>;
 
+    branchSession(sessionId: string, userMessageIndex: number): Promise<SessionView>;
+
+    rewindSession(sessionId: string, userMessageIndex: number): Promise<void>;
+
     state(sessionId: string): Promise<SessionState>;
 
     findMessages(sessionId: string): Promise<MessageView[]>;
@@ -51,6 +55,20 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
         async deleteSession(sessionId) {
             await request<void>(sessionPath(sessionId), {method: "DELETE"});
         },
+        async branchSession(sessionId, userMessageIndex) {
+            const wire = await request<WireSession>(
+                `${sessionPath(sessionId)}/branch`, {
+                    method: "POST",
+                    body: JSON.stringify({user_message_index: userMessageIndex}),
+                });
+            return toSessionView(wire);
+        },
+        async rewindSession(sessionId, userMessageIndex) {
+            await request<void>(`${sessionPath(sessionId)}/rewind`, {
+                method: "POST",
+                body: JSON.stringify({user_message_index: userMessageIndex}),
+            });
+        },
         async state(sessionId) {
             const wire = await request<WireSessionState>(
                 `${sessionPath(sessionId)}/state`);
@@ -83,6 +101,7 @@ type WireSessionState = {
 };
 
 type WireMessageView = {
+    id?: string;
     type: string;
     text: string;
     reasoning?: string;
@@ -92,6 +111,13 @@ type WireMessageView = {
         name?: string;
         arguments?: string;
     }>;
+    tool_results?: Array<{
+        id?: string;
+        name?: string;
+        result?: string;
+        is_error?: boolean;
+    }>;
+    created_at?: string;
 };
 
 function sessionPath(sessionId: string): string {
@@ -117,6 +143,7 @@ function toSessionState(wire: WireSessionState): SessionState {
 
 function toMessageView(wire: WireMessageView): MessageView {
     return {
+        id: wire.id,
         type: wire.type,
         text: wire.text,
         reasoning: wire.reasoning,
@@ -126,5 +153,12 @@ function toMessageView(wire: WireMessageView): MessageView {
             name: call.name,
             arguments: call.arguments,
         })),
+        toolResults: wire.tool_results?.map(result => ({
+            id: result.id,
+            name: result.name,
+            result: result.result,
+            isError: result.is_error === true,
+        })),
+        createdAt: wire.created_at,
     };
 }

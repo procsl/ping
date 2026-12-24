@@ -4,8 +4,9 @@ import {
     addToolCall,
     addUsage,
     appendDelta,
+    applyToolResult,
     completeMessage,
-    markMessageIncomplete,
+    failMessage,
     updateMessage,
 } from "./messages";
 import {parseStreamEvent} from "./protocol";
@@ -79,6 +80,47 @@ export class SessionManager {
         return this.api.deleteSession(sessionId);
     }
 
+    async branchFromMessage(messageId: string): Promise<SessionView> {
+        const sessionId = this.currentSessionId;
+        if (!sessionId) {
+            throw new Error("当前没有会话");
+        }
+        const userMessageIndex = this.userMessageIndex(messageId);
+        if (userMessageIndex < 0) {
+            throw new Error("只能从用户消息创建新会话");
+        }
+        const branch = await this.api.branchSession(sessionId, userMessageIndex);
+        await this.loadSession(branch.id);
+        return branch;
+    }
+
+    async rewindToMessage(messageId: string): Promise<void> {
+        const sessionId = this.currentSessionId;
+        if (!sessionId) {
+            throw new Error("当前没有会话");
+        }
+        const userMessageIndex = this.userMessageIndex(messageId);
+        if (userMessageIndex < 0) {
+            throw new Error("只能撤销到用户消息");
+        }
+        await this.api.rewindSession(sessionId, userMessageIndex);
+        await this.loadSession(sessionId);
+    }
+
+    private userMessageIndex(messageId: string): number {
+        let index = 0;
+        for (const message of this.messages) {
+            if (message.role !== "user") {
+                continue;
+            }
+            if (message.id === messageId) {
+                return index;
+            }
+            index++;
+        }
+        return -1;
+    }
+
     state(sessionId: string): Promise<SessionState> {
         return this.api.state(sessionId);
     }
@@ -97,6 +139,12 @@ export class SessionManager {
         }
         this.messages = mergeHistory(items, this.now);
         this.applyLoadedState(sessionId, state, generation);
+        if (state.stopReason === "ERROR" && this.messages.at(-1)?.role !== "error") {
+            this.messages = [
+                ...this.messages,
+                this.newErrorMessage("上一轮回复失败，未收到模型响应。"),
+            ];
+        }
         this.emit();
     }
 
@@ -166,6 +214,14 @@ export class SessionManager {
     close(): void {
         this.stopPolling();
         this.channel.close();
+    }
+
+    clearError(): void {
+        if (this.error === null) {
+            return;
+        }
+        this.error = null;
+        this.emit();
     }
 
     private reset(sessionId: string | null): number {
@@ -242,6 +298,18 @@ export class SessionManager {
             reasoning: "",
             tools: [],
             status: "running",
+            createdAt: this.now(),
+        };
+    }
+
+    private newErrorMessage(text: string): ChatMessage {
+        return {
+            id: this.idGenerator(),
+            role: "error",
+            text,
+            reasoning: "",
+            tools: [],
+            status: "incomplete",
             createdAt: this.now(),
         };
     }
@@ -354,11 +422,14 @@ export class SessionManager {
         if (generation !== this.generation) {
             return;
         }
-        this.messages = markMessageIncomplete(this.messages, assistantId);
+        this.messages = [
+            ...failMessage(this.messages, assistantId),
+            this.newErrorMessage(errorMessage(error)),
+        ];
         this.running = false;
         this.pendingApproval = null;
         this.pendingAssistantId = null;
-        this.error = errorMessage(error);
+        this.error = null;
         this.emit();
     }
 
@@ -373,6 +444,9 @@ export class SessionManager {
             case "llm.tool_call":
                 this.apply(addToolCall(this.messages, assistantId, event.toolCall));
                 break;
+            case "llm.tool_result":
+                this.apply(applyToolResult(this.messages, assistantId, event.toolResult));
+                break;
             case "llm.usage":
                 this.apply(addUsage(this.messages, assistantId, event.usage));
                 break;
@@ -385,8 +459,11 @@ export class SessionManager {
                     this.messages, assistantId, event.reason, event.usage));
                 break;
             case "llm.error":
-                this.error = event.message;
-                this.apply(markMessageIncomplete(this.messages, assistantId));
+                this.messages = [
+                    ...failMessage(this.messages, assistantId),
+                    this.newErrorMessage(event.message),
+                ];
+                this.emit();
                 break;
             default:
                 break;

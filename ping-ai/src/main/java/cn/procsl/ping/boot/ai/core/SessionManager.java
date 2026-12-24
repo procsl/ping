@@ -15,6 +15,7 @@ import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -22,7 +23,10 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.model.tool.ToolCallDecision;
 import org.springframework.ai.model.tool.ToolCallDecisions;
 import org.springframework.ai.model.tool.ToolCallingManager;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.session.CreateSessionRequest;
+import org.springframework.ai.session.EventFilter;
+import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionService;
@@ -42,6 +46,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.time.Instant;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,10 +57,12 @@ import java.util.stream.Collectors;
 /**
  * Agent 会话主流程：基于 Spring AI ChatClient 执行对话、工具审批、暂停恢复与取消。
  */
+@Slf4j
 @Service
 public class SessionManager {
 
     public static final String INTERRUPTED_METADATA = "ping.ai.interrupted";
+    private static final EventType ERROR_EVENT_TYPE = EventType.of("PING.AI.ERROR");
 
     private static final String SYSTEM_PROMPT =
         "你是一个简洁的工具型 Agent，需要时调用工具，回答使用中文。";
@@ -127,6 +134,113 @@ public class SessionManager {
     public List<Message> findMessages(String sessionId) {
         requireSession(sessionId);
         return sessions.getActiveMessages(sessionId);
+    }
+
+    public List<HistoryItem> findHistory(String sessionId) {
+        requireSession(sessionId);
+        return timelineEvents(sessionId).stream()
+            .map(SessionManager::toHistoryItem)
+            .toList();
+    }
+
+    private List<SessionEvent> timelineEvents(String sessionId) {
+        EventFilter filter = EventFilter.builder()
+            .activeView(true)
+            .eventTypes(Set.of(EventType.MESSAGE, ERROR_EVENT_TYPE))
+            .build();
+        return sessions.getEvents(sessionId, filter);
+    }
+
+    private static HistoryItem toHistoryItem(SessionEvent event) {
+        if (ERROR_EVENT_TYPE.equals(event.getType())) {
+            Map<String, Object> payload = event.getPayload();
+            return new HistoryItem(event.getId(), null,
+                payload.get("code") == null ? null : payload.get("code").toString(),
+                payload.get("message") == null ? null : payload.get("message").toString(),
+                event.getTimestamp());
+        }
+        return new HistoryItem(event.getId(), event.getMessage(), null, null,
+            event.getTimestamp());
+    }
+
+    public Session branch(String sessionId, int userMessageIndex) {
+        Session source = requireSession(sessionId);
+        requireSessionIdle(sessionId);
+        List<SessionEvent> prefix = prefixEvents(sessionId, userMessageIndex, true);
+        Session branch = createSession(branchTitle(source));
+        copyEvents(branch.id(), prefix);
+        return branch;
+    }
+
+    public void rewind(String sessionId, int userMessageIndex) {
+        Session source = requireSession(sessionId);
+        requireSessionIdle(sessionId);
+        List<SessionEvent> prefix = prefixEvents(sessionId, userMessageIndex, false);
+        Map<String, Object> metadata = source.metadata() == null
+            ? new LinkedHashMap<>(Map.of(
+                AGENT_METADATA, AGENT_METADATA_VALUE,
+                TITLE_METADATA, "新会话"))
+            : new LinkedHashMap<>(source.metadata());
+        sessions.delete(sessionId);
+        sessions.create(CreateSessionRequest.builder()
+            .id(sessionId)
+            .metadata(metadata)
+            .build());
+        copyEvents(sessionId, prefix);
+    }
+
+    private void requireSessionIdle(String sessionId) {
+        TurnStatus status = turns.status(sessionId);
+        if (status.isRunning() || status.isParked()) {
+            throw new ServiceException(409, "SESSION_BUSY",
+                "会话正在运行或等待审批，无法操作: " + sessionId);
+        }
+    }
+
+    private List<SessionEvent> prefixEvents(String sessionId, int userMessageIndex,
+                                            boolean includeTarget) {
+        if (userMessageIndex < 0) {
+            throw new ServiceException(400, "INVALID_ARGUMENT",
+                "userMessageIndex 不能小于 0");
+        }
+        List<SessionEvent> prefix = new ArrayList<>();
+        int index = 0;
+        for (SessionEvent event : timelineEvents(sessionId)) {
+            if (event.hasMessage() && event.getMessage() instanceof UserMessage) {
+                if (index == userMessageIndex) {
+                    if (includeTarget) {
+                        prefix.add(event);
+                    }
+                    return prefix;
+                }
+                index++;
+            }
+            prefix.add(event);
+        }
+        throw new ServiceException(404, "MESSAGE_NOT_FOUND",
+            "消息不存在: " + userMessageIndex);
+    }
+
+    private void copyEvents(String targetSessionId, List<SessionEvent> events) {
+        for (SessionEvent event : events) {
+            SessionEvent.Builder builder = SessionEvent.builder()
+                .sessionId(targetSessionId)
+                .type(event.getType())
+                .timestamp(event.getTimestamp())
+                .metadata(event.getMetadata());
+            if (event.hasMessage()) {
+                builder.message(event.getMessage());
+            } else {
+                builder.payload(event.getPayload());
+            }
+            sessions.appendEvent(builder.build());
+        }
+    }
+
+    private static String branchTitle(Session source) {
+        String title = source.metadata() == null
+            ? null : Objects.toString(source.metadata().get(TITLE_METADATA), null);
+        return (title == null || title.isBlank() ? "新会话" : title) + " · 分支";
     }
 
     public Flux<StreamEvent> chat(String sessionId, String text) {
@@ -246,12 +360,29 @@ public class SessionManager {
         return cancellation;
     }
 
-    private static Flux<StreamEvent> mapError(Throwable error, String sessionId) {
+    private Flux<StreamEvent> mapError(Throwable error, String sessionId) {
         ServiceException serviceError = toServiceException(error, sessionId);
         if (serviceError != null) {
+            recordError(sessionId, serviceError.getCode(), serviceError.getMessage());
             return Flux.error(serviceError);
         }
-        return Flux.just(EventMapper.error(error));
+        StreamEvent errorEvent = EventMapper.error(error);
+        recordError(sessionId, "AGENT_ERROR", String.valueOf(errorEvent.payload().get("message")));
+        return Flux.just(errorEvent);
+    }
+
+    private void recordError(String sessionId, String code, String message) {
+        try {
+            sessions.appendEvent(SessionEvent.builder()
+                .sessionId(sessionId)
+                .type(ERROR_EVENT_TYPE)
+                .payload(Map.of(
+                    "code", code == null || code.isBlank() ? "AGENT_ERROR" : code,
+                    "message", message == null || message.isBlank() ? "未知错误" : message))
+                .build());
+        } catch (RuntimeException error) {
+            log.warn("保存会话错误事件失败, sessionId={}: {}", sessionId, error.getMessage());
+        }
     }
 
     private Flux<StreamEvent> stream(String sessionId, String text,
@@ -540,6 +671,14 @@ public class SessionManager {
 
     public record SessionState(String status, String stopReason,
                                PendingApproval pendingApproval) {
+    }
+
+    public record HistoryItem(String id, Message message, String errorCode,
+                              String errorMessage, Instant timestamp) {
+
+        public boolean isError() {
+            return message == null;
+        }
     }
 
     public record Page(long total, List<Session> items) {

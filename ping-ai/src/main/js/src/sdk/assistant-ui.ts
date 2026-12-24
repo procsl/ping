@@ -10,22 +10,38 @@ export function toThreadMessage(message: ChatMessage): ThreadMessageLike {
             createdAt: message.createdAt,
         };
     }
+    if (message.role === "error") {
+        return {
+            role: "assistant",
+            id: message.id,
+            content: [{type: "text", text: message.text}],
+            status: {type: "complete", reason: "stop"},
+            createdAt: message.createdAt,
+        };
+    }
 
     const content: any[] = [];
     if (message.reasoning) {
         content.push({type: "reasoning", text: message.reasoning});
     }
-    if (message.text) {
-        content.push({type: "text", text: message.text});
-    }
     for (const tool of message.tools) {
-        content.push({
+        const part: Record<string, unknown> = {
             type: "tool-call",
             toolCallId: tool.id,
             toolName: tool.name,
             args: safeArgs(tool.arguments),
             argsText: tool.arguments,
-        });
+        };
+        if (tool.result !== undefined) {
+            part.result = tool.result;
+        }
+        if (tool.isError) {
+            part.isError = true;
+        }
+        content.push(part);
+    }
+    if (message.text) {
+        content.push({type: "text", text: message.text});
     }
     if (content.length === 0) {
         content.push({type: "text", text: ""});

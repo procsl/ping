@@ -13,6 +13,7 @@ import {
 import { WebSocketChannel } from "../channel/websocketChannel";
 import SessionSidebar from "./SessionSidebar";
 import ChatThread from "./ChatThread";
+import { MenuIcon, PlusIcon, SparklesIcon } from "./icons";
 
 function wsUrl(): string {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -127,6 +128,27 @@ export default function AgentApp() {
         }
     }, [remember, sessions, sdk]);
 
+    const branchFromMessage = useCallback(async (messageId: string) => {
+        try {
+            const created = await sdk.branchFromMessage(messageId);
+            setSessions(previous => [created, ...previous]);
+            remember(created.id);
+            setSidebarOpen(false);
+            setError("");
+        } catch (e) {
+            setError(String(e));
+        }
+    }, [remember, sdk]);
+
+    const rewindToMessage = useCallback(async (messageId: string) => {
+        try {
+            await sdk.rewindToMessage(messageId);
+            setError("");
+        } catch (e) {
+            setError(String(e));
+        }
+    }, [sdk]);
+
     const runtime = useExternalStoreRuntime({
         messages: snapshot.messages,
         isRunning: snapshot.running,
@@ -151,51 +173,73 @@ export default function AgentApp() {
 
     return (
         <AssistantRuntimeProvider runtime={runtime}>
-            <div className="flex h-dvh flex-col bg-[#fafafa] text-zinc-900">
-                <header className="flex h-14 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white px-3 md:px-4">
-                    <button
-                        type="button"
-                        aria-label="打开会话列表"
-                        className="flex h-10 w-10 items-center justify-center rounded-lg text-xl text-zinc-600 active:bg-zinc-100 md:hidden"
-                        onClick={() => setSidebarOpen(true)}
-                    >
-                        ☰
-                    </button>
+            <div className="flex h-dvh overflow-hidden bg-[#f6f6f3] text-stone-900">
+                <SessionSidebar
+                    sessions={sessions}
+                    currentId={currentId}
+                    open={sidebarOpen}
+                    onClose={() => setSidebarOpen(false)}
+                    onSelect={id => void selectSession(id)}
+                    onCreate={() => void createSession().catch(e => setError(String(e)))}
+                    onDelete={id => void deleteSession(id)}
+                />
 
-                    <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium text-zinc-800">
-                            {currentTitle}
+                <main className="flex min-w-0 flex-1 flex-col">
+                    <header className="relative z-20 flex h-16 shrink-0 items-center gap-3 border-b border-stone-200/80 bg-[#f6f6f3]/85 px-4 backdrop-blur-xl md:px-7">
+                        <button
+                            type="button"
+                            aria-label="打开会话列表"
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-stone-600 transition hover:bg-white hover:text-stone-900 md:hidden"
+                            onClick={() => setSidebarOpen(true)}
+                        >
+                            <MenuIcon className="h-5 w-5"/>
+                        </button>
+
+                        <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                                <h1 className="truncate text-[15px] font-semibold tracking-tight text-stone-900">
+                                    {currentTitle}
+                                </h1>
+                                {snapshot.running && (
+                                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200/70">
+                                        <span className="relative flex h-1.5 w-1.5">
+                                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-70"/>
+                                            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500"/>
+                                        </span>
+                                        运行中
+                                    </span>
+                                )}
+                            </div>
+                            <div className="mt-0.5 truncate text-[11px] text-stone-400">
+                                {currentId ? `会话 ${currentId.slice(0, 8)}` : "开始一个新的对话"}
+                            </div>
                         </div>
-                        <div className="truncate text-[11px] text-zinc-400">
-                            {currentId ? `session ${currentId.slice(0, 8)}` : "未选择会话"}
+
+                        <div className="hidden items-center gap-2 rounded-xl bg-white/75 px-3 py-1.5 text-[11px] text-stone-500 ring-1 ring-stone-200/80 backdrop-blur sm:flex">
+                            <span className="flex h-5 w-5 items-center justify-center rounded-md bg-gradient-to-br from-zinc-900 to-emerald-900 text-white">
+                                <SparklesIcon className="h-3 w-3"/>
+                            </span>
+                            WorkBuddy · 混元
                         </div>
-                    </div>
 
-                    <button
-                        type="button"
-                        onClick={() => void createSession().catch(e => setError(String(e)))}
-                        className="flex h-10 items-center rounded-xl bg-zinc-900 px-3 text-sm font-medium text-white active:bg-zinc-700 md:hidden"
-                    >
-                        新建
-                    </button>
-                </header>
+                        <button
+                            type="button"
+                            onClick={() => void createSession().catch(e => setError(String(e)))}
+                            className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-800 active:scale-[0.98] md:hidden"
+                        >
+                            <PlusIcon className="h-3.5 w-3.5"/>
+                            新建
+                        </button>
+                    </header>
 
-                <div className="flex min-h-0 flex-1">
-                    <SessionSidebar
-                        sessions={sessions}
-                        currentId={currentId}
-                        open={sidebarOpen}
-                        onClose={() => setSidebarOpen(false)}
-                        onSelect={id => void selectSession(id)}
-                        onCreate={() => void createSession().catch(e => setError(String(e)))}
-                        onDelete={id => void deleteSession(id)}
-                    />
                     <ChatThread
                         sdk={sdk}
                         error={error}
                         onDismissError={() => setError("")}
+                        onBranch={messageId => void branchFromMessage(messageId)}
+                        onRewind={rewindToMessage}
                     />
-                </div>
+                </main>
             </div>
         </AssistantRuntimeProvider>
     );

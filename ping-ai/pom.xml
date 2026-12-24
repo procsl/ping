@@ -218,15 +218,6 @@
             <properties>
                 <database.type>h2</database.type>
             </properties>
-
-            <dependencies>
-                <dependency>
-                    <groupId>com.h2database</groupId>
-                    <artifactId>h2</artifactId>
-                    <scope>test</scope>
-                </dependency>
-            </dependencies>
-
         </profile>
 
         <profile>

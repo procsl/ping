@@ -2,6 +2,8 @@ export type ToolCall = {
     id: string;
     name: string;
     arguments: string;
+    result?: string;
+    isError?: boolean;
 };
 
 export type ToolResult = {
@@ -19,7 +21,7 @@ export type Usage = {
 
 export type ChatMessage = {
     id: string;
-    role: "user" | "assistant";
+    role: "user" | "assistant" | "error";
     text: string;
     reasoning: string;
     tools: ToolCall[];
@@ -72,12 +74,22 @@ export type ToolCallView = {
     arguments?: string;
 };
 
+export type ToolResultView = {
+    id?: string;
+    name?: string;
+    result?: string;
+    isError?: boolean;
+};
+
 export type MessageView = {
+    id?: string;
     type: string;
     text: string;
     reasoning?: string;
     interrupted?: boolean;
     toolCalls?: ToolCallView[];
+    toolResults?: ToolResultView[];
+    createdAt?: string;
 };
 
 export type StreamEvent =

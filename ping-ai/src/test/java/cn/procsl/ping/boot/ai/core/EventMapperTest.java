@@ -55,11 +55,16 @@ class EventMapperTest {
     }
 
     @Test
-    @DisplayName("未知异常使用稳定错误码")
-    void usesStableErrorCode() {
+    @DisplayName("模型异常包装为错误事件")
+    void mapsError() {
         StreamEvent event = EventMapper.error(new IllegalStateException("boom"));
         assertEquals("llm.error", event.type());
         assertEquals("AGENT_ERROR", event.payload().get("code"));
         assertEquals("boom", event.payload().get("message"));
+
+        StreamEvent nested = EventMapper.error(
+            new RuntimeException(new IllegalStateException("Request failed",
+                new IllegalStateException("连接被拒绝"))));
+        assertEquals("连接被拒绝", nested.payload().get("message"));
     }
 }

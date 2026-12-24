@@ -196,10 +196,17 @@ final class EventMapper {
 
     private static Throwable rootCause(Throwable error) {
         Throwable current = error;
-        while (current != null && current.getCause() != null
-            && "Stream processing failed".equals(current.getMessage())) {
+        while (current != null && hasGenericMessage(current)
+            && current.getCause() != null && current.getCause() != current) {
             current = current.getCause();
         }
         return current;
+    }
+
+    private static boolean hasGenericMessage(Throwable error) {
+        String message = error.getMessage();
+        return message == null || message.isBlank()
+            || message.endsWith("Stream processing failed")
+            || message.endsWith("Request failed");
     }
 }

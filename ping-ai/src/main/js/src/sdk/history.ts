@@ -1,4 +1,4 @@
-import type {ChatMessage, MessageView, ToolCall} from "./types";
+import type {ChatMessage, MessageView, ToolCall, ToolResultView} from "./types";
 
 type PendingHistory = {
     reasoning: string;
@@ -12,29 +12,38 @@ export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage
 
     for (const item of items) {
         if (item.type === "user") {
-            messages.push(userHistoryMessage(item, `history-${index++}`, now));
+            messages.push(userHistoryMessage(item, index++, now));
             resetPending(pending);
             continue;
         }
         if (item.type === "assistant") {
             index = appendAssistant(messages, item, pending, index, now);
+            continue;
+        }
+        if (item.type === "tool") {
+            attachToolResults(messages, pending, item.toolResults ?? []);
+            continue;
+        }
+        if (item.type === "error") {
+            index = appendPending(messages, pending, index, now);
+            messages.push(errorHistoryMessage(item, index++, now));
         }
     }
-    appendPending(messages, pending, `history-${index}`, now);
+    appendPending(messages, pending, index, now);
     return messages;
 }
 
 function userHistoryMessage(item: MessageView,
-                            id: string,
+                            index: number,
                             now: () => Date): ChatMessage {
     return {
-        id,
+        id: messageId(item, index),
         role: "user",
         text: item.text ?? "",
         reasoning: "",
         tools: [],
         status: "complete",
-        createdAt: now(),
+        createdAt: messageDate(item.createdAt, now),
     };
 }
 
@@ -51,13 +60,13 @@ function appendAssistant(messages: ChatMessage[],
         return index;
     }
     messages.push({
-        id: `history-${index}`,
+        id: messageId(item, index),
         role: "assistant",
         text: item.text ?? "",
         reasoning: pending.reasoning + reasoning,
         tools: [...pending.tools, ...tools],
         status: item.interrupted ? "incomplete" : "complete",
-        createdAt: now(),
+        createdAt: messageDate(item.createdAt, now),
     });
     resetPending(pending);
     return index + 1;
@@ -65,13 +74,13 @@ function appendAssistant(messages: ChatMessage[],
 
 function appendPending(messages: ChatMessage[],
                        pending: PendingHistory,
-                       id: string,
-                       now: () => Date): void {
+                       index: number,
+                       now: () => Date): number {
     if (!pending.reasoning && pending.tools.length === 0) {
-        return;
+        return index;
     }
     messages.push({
-        id,
+        id: `history-${index}`,
         role: "assistant",
         text: "",
         reasoning: pending.reasoning,
@@ -79,6 +88,60 @@ function appendPending(messages: ChatMessage[],
         status: "incomplete",
         createdAt: now(),
     });
+    return index + 1;
+}
+
+function errorHistoryMessage(item: MessageView,
+                             index: number,
+                             now: () => Date): ChatMessage {
+    return {
+        id: messageId(item, index),
+        role: "error",
+        text: item.text || "模型执行失败",
+        reasoning: "",
+        tools: [],
+        status: "incomplete",
+        createdAt: messageDate(item.createdAt, now),
+    };
+}
+
+function attachToolResults(messages: ChatMessage[],
+                           pending: PendingHistory,
+                           results: ToolResultView[]): void {
+    for (const result of results) {
+        const pendingTool = pending.tools.find(tool => matchesTool(tool, result));
+        if (pendingTool) {
+            applyToolResult(pendingTool, result);
+            continue;
+        }
+        for (let index = messages.length - 1; index >= 0; index--) {
+            const message = messages[index];
+            if (message.role !== "assistant") {
+                continue;
+            }
+            const tool = message.tools.find(item => matchesTool(item, result));
+            if (tool) {
+                applyToolResult(tool, result);
+                break;
+            }
+        }
+    }
+}
+
+function matchesTool(tool: ToolCall, result: ToolResultView): boolean {
+    if (tool.id && result.id) {
+        return tool.id === result.id;
+    }
+    return tool.name === result.name;
+}
+
+function applyToolResult(tool: ToolCall, result: ToolResultView): void {
+    if (result.result !== undefined) {
+        tool.result = result.result;
+    }
+    if (result.isError !== undefined) {
+        tool.isError = result.isError;
+    }
 }
 
 function historyTools(item: MessageView): ToolCall[] {
@@ -87,6 +150,18 @@ function historyTools(item: MessageView): ToolCall[] {
         name: tool.name ?? "unknown",
         arguments: tool.arguments ?? "{}",
     }));
+}
+
+function messageId(item: MessageView, index: number): string {
+    return item.id ?? `history-${index}`;
+}
+
+function messageDate(value: string | undefined, now: () => Date): Date {
+    if (!value) {
+        return now();
+    }
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? now() : date;
 }
 
 function resetPending(pending: PendingHistory): void {

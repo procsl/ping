@@ -136,6 +136,35 @@ class JpaIntegrationTest {
         assertEquals("301", page.items().get(0).id());
     }
 
+    @Test
+    @DisplayName("JPA 消息分支与撤销到用户消息")
+    void branchesAndRewindsThroughJpa() {
+        sessions.create(CreateSessionRequest.builder()
+            .id("400")
+            .metadata(Map.of("agent", "true", "title", "撤销测试"))
+            .build());
+        model.then(text("一"));
+        model.then(text("二"));
+        model.then(text("三"));
+        agent.chat("400", "问一").collectList().block(TIMEOUT);
+        agent.chat("400", "问二").collectList().block(TIMEOUT);
+        assertEquals(4, agent.findHistory("400").size());
+
+        var branch = agent.branch("400", 1);
+        assertEquals("撤销测试 · 分支",
+            agent.findSession(branch.id()).metadata().get("title"));
+        assertEquals(3, agent.findHistory(branch.id()).size());
+
+        agent.rewind("400", 1);
+        assertEquals(2, agent.findHistory("400").size());
+        assertEquals("撤销测试",
+            agent.findSession("400").metadata().get("title"));
+
+        agent.chat("400", "问三").collectList().block(TIMEOUT);
+        assertEquals(4, agent.findHistory("400").size());
+        assertEquals("三", agent.findHistory("400").get(3).message().getText());
+    }
+
     private static ChatResponse text(String text) {
         return new ChatResponse(List.of(new Generation(new AssistantMessage(text))));
     }

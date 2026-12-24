@@ -1,4 +1,4 @@
-import type {ChatMessage, ToolCall, Usage} from "./types";
+import type {ChatMessage, ToolCall, ToolResult, Usage} from "./types";
 
 export function appendDelta(messages: ChatMessage[],
                             assistantId: string,
@@ -25,6 +25,18 @@ export function addToolCall(messages: ChatMessage[],
     }));
 }
 
+export function applyToolResult(messages: ChatMessage[],
+                                 assistantId: string,
+                                 result: ToolResult): ChatMessage[] {
+    return updateMessage(messages, assistantId, message => ({
+        ...message,
+        tools: message.tools.map(tool =>
+            tool.id === result.id
+                ? {...tool, result: result.result, isError: result.isError}
+                : tool),
+    }));
+}
+
 export function addUsage(messages: ChatMessage[],
                          assistantId: string,
                          usage: Usage): ChatMessage[] {
@@ -45,8 +57,15 @@ export function completeMessage(messages: ChatMessage[],
     }));
 }
 
-export function markMessageIncomplete(messages: ChatMessage[],
-                                      assistantId: string): ChatMessage[] {
+export function failMessage(messages: ChatMessage[],
+                            assistantId: string): ChatMessage[] {
+    const target = messages.find(message => message.id === assistantId);
+    if (!target) {
+        return messages;
+    }
+    if (!target.text && !target.reasoning && target.tools.length === 0) {
+        return messages.filter(message => message.id !== assistantId);
+    }
     return updateMessage(messages, assistantId, message => ({
         ...message,
         status: "incomplete",
