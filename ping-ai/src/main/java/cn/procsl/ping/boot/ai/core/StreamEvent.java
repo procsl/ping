@@ -6,25 +6,25 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
-/** Agent 统一事件信封：只描述事件类型与负载，不承载具体领域字段。 */
-public record AgentEvent(String type, Map<String, Object> payload) {
+/** 流式协议事件信封：只描述事件类型与负载，不承载具体领域字段。 */
+public record StreamEvent(String type, Map<String, Object> payload) {
 
     private static final Pattern TYPE_PATTERN =
         Pattern.compile("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$");
     private static final int MAX_TYPE_LENGTH = 128;
 
-    public AgentEvent {
+    public StreamEvent {
         requireType(type);
         Objects.requireNonNull(payload, "payload 不能为空");
         payload = Collections.unmodifiableMap(new LinkedHashMap<>(payload));
     }
 
-    public AgentEvent(String type) {
+    public StreamEvent(String type) {
         this(type, Map.of());
     }
 
-    public static AgentEvent of(String type, Map<String, Object> payload) {
-        return new AgentEvent(type, payload);
+    public static StreamEvent of(String type, Map<String, Object> payload) {
+        return new StreamEvent(type, payload);
     }
 
     private static void requireType(String type) {

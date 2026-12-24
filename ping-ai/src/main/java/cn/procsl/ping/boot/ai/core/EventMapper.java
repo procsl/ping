@@ -1,24 +1,26 @@
 package cn.procsl.ping.boot.ai.core;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatResponse;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /** 将 Spring AI 响应转换为 llm.* 协议事件。 */
-final class LlmEvents {
+final class EventMapper {
 
     static final String TEXT_DELTA = "llm.text.delta";
     static final String REASONING_DELTA = "llm.reasoning.delta";
     static final String TOOL_CALL = "llm.tool_call";
     static final String TOOL_RESULT = "llm.tool_result";
+    static final String APPROVAL_REQUIRED = "llm.approval_required";
     static final String USAGE = "llm.usage";
     static final String DONE = "llm.done";
     static final String ERROR = "llm.error";
@@ -27,16 +29,16 @@ final class LlmEvents {
     private static final String COMPLETION_TOKENS = "completion_tokens";
     private static final String TOTAL_TOKENS = "total_tokens";
 
-    private LlmEvents() {
+    private EventMapper() {
     }
 
-    static List<AgentEvent> fromResponse(ChatResponse response) {
+    static List<StreamEvent> fromResponse(ChatResponse response) {
         if (response == null || response.getResult() == null
             || response.getResult().getOutput() == null) {
             return List.of();
         }
         AssistantMessage output = response.getResult().getOutput();
-        List<AgentEvent> events = new ArrayList<>();
+        List<StreamEvent> events = new ArrayList<>();
         for (MessagePart part : output.getParts()) {
             if (part instanceof TextPart text
                 && text.text() != null && !text.text().isEmpty()) {
@@ -51,33 +53,39 @@ final class LlmEvents {
             payload.put("id", call.id() == null ? "" : call.id());
             payload.put("name", call.name() == null ? "" : call.name());
             payload.put("arguments", call.arguments() == null ? "" : call.arguments());
-            events.add(AgentEvent.of(TOOL_CALL, payload));
+            events.add(StreamEvent.of(TOOL_CALL, payload));
         }
-        AgentEvent usage = usage(response);
+        StreamEvent usage = usage(response);
         if (usage != null) {
             events.add(usage);
         }
         return events;
     }
 
-    static AgentEvent toolResult(ToolResponseMessage.ToolResponse response) {
+    static StreamEvent toolResult(ToolResultPart part) {
+        var response = part.toToolResponse();
+        String result = response.responseData() == null ? "" : response.responseData();
+        boolean error = part.isError() || ToolErrors.isError(result);
+        if (ToolErrors.isError(result)) {
+            result = ToolErrors.strip(result);
+        }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("id", response.id() == null ? "" : response.id());
         payload.put("name", response.name() == null ? "" : response.name());
-        payload.put("result", response.responseData() == null ? "" : response.responseData());
-        payload.put("is_error", false);
-        return AgentEvent.of(TOOL_RESULT, payload);
+        payload.put("result", result);
+        payload.put("is_error", error);
+        return StreamEvent.of(TOOL_RESULT, payload);
     }
 
-    static AgentEvent usage(ChatResponse response) {
+    static StreamEvent usage(ChatResponse response) {
         if (response == null || response.getMetadata() == null
             || response.getMetadata().getUsage() == null) {
             return null;
         }
         org.springframework.ai.chat.metadata.Usage source = response.getMetadata().getUsage();
-        int prompt = source.getPromptTokens() == null ? 0 : source.getPromptTokens();
-        int completion = source.getCompletionTokens() == null ? 0 : source.getCompletionTokens();
-        int total = source.getTotalTokens() == null ? 0 : source.getTotalTokens();
+        int prompt = token(source.getPromptTokens());
+        int completion = token(source.getCompletionTokens());
+        int total = token(source.getTotalTokens());
         if (prompt == 0 && completion == 0 && total == 0) {
             return null;
         }
@@ -85,28 +93,41 @@ final class LlmEvents {
         payload.put(PROMPT_TOKENS, prompt);
         payload.put(COMPLETION_TOKENS, completion);
         payload.put(TOTAL_TOKENS, total);
-        return AgentEvent.of(USAGE, payload);
+        return StreamEvent.of(USAGE, payload);
     }
 
-    static AgentEvent textDelta(String text) {
-        return AgentEvent.of(TEXT_DELTA, Map.of("text", text));
+    static StreamEvent textDelta(String text) {
+        return StreamEvent.of(TEXT_DELTA, Map.of("text", text));
     }
 
-    static AgentEvent reasoningDelta(String text) {
-        return AgentEvent.of(REASONING_DELTA, Map.of("text", text));
+    static StreamEvent reasoningDelta(String text) {
+        return StreamEvent.of(REASONING_DELTA, Map.of("text", text));
     }
 
-    static AgentEvent done() {
-        return AgentEvent.of(DONE, Map.of("reason", "stop"));
+    static StreamEvent done() {
+        return done("stop");
     }
 
-    static AgentEvent error(Throwable error) {
+    static StreamEvent done(String finishReason) {
+        String reason = finishReason == null || finishReason.isBlank()
+            ? "stop" : finishReason.toLowerCase(Locale.ROOT);
+        if ("end_turn".equals(reason)) {
+            reason = "stop";
+        }
+        return StreamEvent.of(DONE, Map.of("reason", reason));
+    }
+
+    static StreamEvent error(Throwable error) {
         Throwable cause = rootCause(error);
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("code", cause == null ? "AGENT_ERROR" : cause.getClass().getSimpleName());
+        payload.put("code", "AGENT_ERROR");
         payload.put("message", cause == null || cause.getMessage() == null
             ? "未知错误" : cause.getMessage());
-        return AgentEvent.of(ERROR, payload);
+        return StreamEvent.of(ERROR, payload);
+    }
+
+    private static int token(Integer value) {
+        return value == null ? 0 : value;
     }
 
     private static Throwable rootCause(Throwable error) {

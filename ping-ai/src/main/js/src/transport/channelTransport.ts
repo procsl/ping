@@ -24,16 +24,34 @@ export type ChatMsg = {
     createdAt: Date;
 };
 
+export type PendingApproval = {
+    question_id: string;
+    tool_calls: Array<{
+        key: string;
+        name: string;
+        arguments: string;
+        awaiting_decision: boolean;
+    }>;
+};
+
+type SessionState = {
+    status: string;
+    stop_reason?: string | null;
+    pending_approval?: PendingApproval | null;
+};
+
 export type ChatSnapshot = {
     messages: ChatMsg[];
     running: boolean;
     error: string | null;
+    pendingApproval: PendingApproval | null;
 };
 
 type HistoryMessage = {
     type: string;
     text: string;
     reasoning?: string;
+    interrupted?: boolean;
     tool_calls?: Array<{
         id?: string;
         name?: string;
@@ -97,25 +115,14 @@ export class ChatStore {
     private error: string | null = null;
     private generation = 0;
     private currentSessionId: string | null = null;
+    private pendingApproval: PendingApproval | null = null;
+    private pendingAssistantId: string | null = null;
+    private pollTimer: number | null = null;
     private snapshot: ChatSnapshot = this.build();
     private readonly listeners = new Set<() => void>();
 
     constructor(wsUrl: string) {
         this.channel = new ChannelWebSocketHandler(wsUrl);
-        this.channel.on("POST", "/v1/ai/client/approvals", async request => {
-            const body = (request.body ?? {}) as {
-                tool_call_id?: string;
-                name?: string;
-                arguments?: string;
-            };
-            const approved = window.confirm(
-                `执行工具 ${body.name ?? "unknown"}?\n${body.arguments ?? ""}`);
-            if (!approved) {
-                const message = window.prompt("拒绝原因（可选）", "") ?? "";
-                return {action: "deny", message};
-            }
-            return {action: "approve", message: ""};
-        });
     }
 
     subscribe = (listener: () => void): (() => void) => {
@@ -126,15 +133,23 @@ export class ChatStore {
     getSnapshot = (): ChatSnapshot => this.snapshot;
 
     async load(sessionId: string): Promise<void> {
-        this.generation++;
+        this.stopPolling();
+        const generation = ++this.generation;
         this.currentSessionId = sessionId;
         this.messages = [];
         this.running = false;
         this.error = null;
+        this.pendingApproval = null;
+        this.pendingAssistantId = null;
         this.emit();
 
         const items = await api<HistoryMessage[]>(
             `/v1/ai/sessions/${sessionId}/messages`);
+        const state = await api<SessionState>(
+            `/v1/ai/sessions/${sessionId}/state`);
+        if (generation !== this.generation) {
+            return;
+        }
 
         const merged: ChatMsg[] = [];
         let pendingReasoning = "";
@@ -179,7 +194,7 @@ export class ChatStore {
                 text: item.text ?? "",
                 reasoning: pendingReasoning + reasoning,
                 tools: [...pendingTools, ...tools],
-                status: "complete",
+                status: item.interrupted ? "incomplete" : "complete",
                 createdAt: new Date(),
             });
             pendingReasoning = "";
@@ -199,21 +214,57 @@ export class ChatStore {
         }
 
         this.messages = merged;
+        this.pendingApproval = state.pending_approval ?? null;
+        if (this.pendingApproval) {
+            const last = this.messages.at(-1);
+            if (last?.role === "assistant") {
+                last.status = "running";
+                this.pendingAssistantId = last.id;
+            } else {
+                const assistant: ChatMsg = {
+                    id: crypto.randomUUID(),
+                    role: "assistant",
+                    text: "",
+                    reasoning: "",
+                    tools: [],
+                    status: "running",
+                    createdAt: new Date(),
+                };
+                this.messages.push(assistant);
+                this.pendingAssistantId = assistant.id;
+            }
+        } else if (state.status === "RUNNING") {
+            this.running = true;
+            const last = this.messages.at(-1);
+            if (last?.role === "assistant") {
+                last.status = "running";
+            }
+            this.schedulePoll(sessionId, generation);
+        }
         this.emit();
     }
 
     clear(): void {
+        this.stopPolling();
         this.generation++;
         this.currentSessionId = null;
         this.messages = [];
         this.running = false;
         this.error = null;
+        this.pendingApproval = null;
+        this.pendingAssistantId = null;
         this.emit();
     }
 
     async send(sessionId: string, text: string): Promise<void> {
+        this.stopPolling();
         const generation = ++this.generation;
         this.currentSessionId = sessionId;
+        this.pendingApproval = null;
+        this.pendingAssistantId = null;
+        this.messages = this.messages.map(message =>
+            message.role === "assistant" && message.status === "running"
+                ? {...message, status: "incomplete"} : message);
         const user: ChatMsg = {
             id: crypto.randomUUID(),
             role: "user",
@@ -233,48 +284,51 @@ export class ChatStore {
             createdAt: new Date(),
         };
         this.messages = [...this.messages, user, assistant];
+        this.pendingAssistantId = assistant.id;
         this.running = true;
         this.error = null;
         this.emit();
 
-        try {
-            await this.channel.open();
-            for await (const frame of this.channel.requester().stream(
-                "POST", `/v1/ai/sessions/${sessionId}/messages`, {text})) {
-                if (generation !== this.generation) {
-                    return;
-                }
-                if (frame.headers?.is_final === true) {
-                    break;
-                }
-                const event = frame.body as AgentEvent | null;
-                if (!event || typeof event.type !== "string") {
-                    continue;
-                }
-                this.accept(assistant.id, event);
-            }
-            if (generation === this.generation) {
-                this.update(assistant.id, message => message.status === "running"
-                    ? {...message, status: "complete"} : message);
-                this.running = false;
-                this.emit();
-            }
-        } catch (error) {
-            if (generation !== this.generation) {
-                return;
-            }
-            this.update(assistant.id,
-                message => ({...message, status: "incomplete"}));
-            this.running = false;
-            this.error = error instanceof Error ? error.message : String(error);
-            this.emit();
+        await this.streamInto(generation, assistant.id,
+            `/v1/ai/sessions/${sessionId}/messages`, {text});
+    }
+
+    async decide(choices: Record<string, boolean>, message = ""): Promise<void> {
+        const sessionId = this.currentSessionId;
+        const approval = this.pendingApproval;
+        const assistantId = this.pendingAssistantId;
+        if (!sessionId || !approval || !assistantId) {
+            return;
         }
+        this.stopPolling();
+        const generation = ++this.generation;
+        this.pendingApproval = null;
+        this.running = true;
+        this.error = null;
+        const decisions = approval.tool_calls.map(call => {
+            const approved = call.awaiting_decision
+                ? choices[call.key] ?? true : true;
+            return {
+                tool_call_id: call.key,
+                approved,
+                message: call.awaiting_decision && !approved ? message : "",
+            };
+        });
+        this.emit();
+        await this.streamInto(generation, assistantId,
+            `/v1/ai/sessions/${sessionId}/decisions`, {
+                question_id: approval.question_id,
+                decisions,
+            });
     }
 
     async cancel(): Promise<void> {
         const sessionId = this.currentSessionId;
+        this.stopPolling();
         this.generation++;
         this.running = false;
+        this.pendingApproval = null;
+        this.pendingAssistantId = null;
         if (sessionId) {
             try {
                 await this.channel.open();
@@ -292,7 +346,89 @@ export class ChatStore {
     }
 
     dispose(): void {
+        this.stopPolling();
         this.channel.close();
+    }
+
+    private stopPolling(): void {
+        if (this.pollTimer !== null) {
+            window.clearTimeout(this.pollTimer);
+            this.pollTimer = null;
+        }
+    }
+
+    private schedulePoll(sessionId: string, generation: number): void {
+        this.stopPolling();
+        this.pollTimer = window.setTimeout(() => {
+            void this.pollState(sessionId, generation);
+        }, 2000);
+    }
+
+    private async pollState(sessionId: string, generation: number): Promise<void> {
+        this.pollTimer = null;
+        if (generation !== this.generation || this.currentSessionId !== sessionId) {
+            return;
+        }
+        try {
+            const state = await api<SessionState>(
+                `/v1/ai/sessions/${sessionId}/state`);
+            if (generation !== this.generation || this.currentSessionId !== sessionId) {
+                return;
+            }
+            if (state.status === "RUNNING") {
+                this.schedulePoll(sessionId, generation);
+                return;
+            }
+            await this.load(sessionId);
+        } catch (error) {
+            if (generation !== this.generation) {
+                return;
+            }
+            this.running = false;
+            this.error = error instanceof Error ? error.message : String(error);
+            this.emit();
+        }
+    }
+
+    private async streamInto(generation: number, assistantId: string,
+                             path: string, body: unknown): Promise<void> {
+        try {
+            await this.channel.open();
+            for await (const frame of this.channel.requester().stream("POST", path, body)) {
+                if (generation !== this.generation) {
+                    return;
+                }
+                if (frame.headers?.is_final === true) {
+                    break;
+                }
+                const event = frame.body as AgentEvent | null;
+                if (!event || typeof event.type !== "string") {
+                    continue;
+                }
+                this.accept(assistantId, event);
+            }
+            if (generation !== this.generation) {
+                return;
+            }
+            if (!this.pendingApproval) {
+                this.update(assistantId, message => message.status === "running"
+                    ? {...message, status: "complete"} : message);
+                this.pendingAssistantId = null;
+            }
+            this.running = false;
+            this.emit();
+        } catch (error) {
+            if (generation !== this.generation) {
+                return;
+            }
+            this.update(assistantId,
+                message => ({...message, status: "incomplete"}));
+            this.running = false;
+            this.pendingApproval = null;
+            this.pendingAssistantId = null;
+            this.error = error instanceof Error ? error.message : String(error);
+            this.emit();
+        }
     }
 
     private accept(assistantId: string, event: AgentEvent): void {
@@ -309,6 +445,12 @@ export class ChatStore {
                 break;
             case "llm.usage":
                 this.addUsage(assistantId, payload);
+                break;
+            case "llm.approval_required":
+                this.pendingApproval = parsePendingApproval(payload);
+                if (this.pendingApproval) {
+                    this.pendingAssistantId = assistantId;
+                }
                 break;
             case "llm.done":
                 this.complete(assistantId, payload);
@@ -394,8 +536,29 @@ export class ChatStore {
             messages: this.messages,
             running: this.running,
             error: this.error,
+            pendingApproval: this.pendingApproval,
         };
     }
+}
+
+function parsePendingApproval(payload: Record<string, unknown>): PendingApproval | null {
+    const questionId = stringField(payload, "question_id");
+    const rawCalls = payload["tool_calls"];
+    if (!questionId || !Array.isArray(rawCalls)) {
+        return null;
+    }
+    const toolCalls = rawCalls
+        .map(item => {
+            const call = (item ?? {}) as Record<string, unknown>;
+            return {
+                key: stringField(call, "key") ?? "",
+                name: stringField(call, "name") ?? "unknown",
+                arguments: stringField(call, "arguments") ?? "{}",
+                awaiting_decision: call["awaiting_decision"] !== false,
+            };
+        })
+        .filter(call => call.key);
+    return {question_id: questionId, tool_calls: toolCalls};
 }
 
 function stringField(payload: Record<string, unknown>, key: string): string | undefined {

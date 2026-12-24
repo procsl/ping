@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("通道主动请求（不依赖 WebSocket）")
-class ChannelRequesterTest {
+class RequesterTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -22,10 +22,10 @@ class ChannelRequesterTest {
     @DisplayName("request 阻塞等待 response")
     void requestAndResponseWithoutWebSocket() {
         Map<String, Object> sent = new LinkedHashMap<>();
-        SessionChannelRequester[] holder = new SessionChannelRequester[1];
+        WebSocketHandler.SessionRequester[] holder = new WebSocketHandler.SessionRequester[1];
 
         // 假通道：写出 request 后立刻注入一个 response，模拟对端处理。
-        holder[0] = new SessionChannelRequester(frame -> {
+        holder[0] = new WebSocketHandler.SessionRequester(frame -> {
             sent.putAll(frame);
             String responseId = String.valueOf(frame.get("request_id"));
             holder[0].acceptResponse(JSON.readTree("""
@@ -37,7 +37,7 @@ class ChannelRequesterTest {
                   "body": {"message": "pong"}
                 }
                 """.formatted(responseId)));
-        });
+        }, JSON);
 
         JsonNode body = holder[0].request("GET", "/client/ping", Map.of());
 
@@ -49,8 +49,8 @@ class ChannelRequesterTest {
     @Test
     @DisplayName("错误响应直接抛异常")
     void errorResponseThrows() {
-        SessionChannelRequester[] holder = new SessionChannelRequester[1];
-        holder[0] = new SessionChannelRequester(frame -> {
+        WebSocketHandler.SessionRequester[] holder = new WebSocketHandler.SessionRequester[1];
+        holder[0] = new WebSocketHandler.SessionRequester(frame -> {
             String responseId = String.valueOf(frame.get("request_id"));
             holder[0].acceptResponse(JSON.readTree("""
                 {
@@ -61,10 +61,10 @@ class ChannelRequesterTest {
                   "body": {"error_message": "boom"}
                 }
                 """.formatted(responseId)));
-        });
+        }, JSON);
 
-        ChannelRequester.ChannelRequestException error = assertThrows(
-            ChannelRequester.ChannelRequestException.class,
+        Requester.RequestException error = assertThrows(
+            Requester.RequestException.class,
             () -> holder[0].request("GET", "/client/error", Map.of()));
         assertEquals(500, error.statusCode());
         assertEquals("boom", error.getMessage());
@@ -73,12 +73,12 @@ class ChannelRequesterTest {
     @Test
     @DisplayName("没有 response 时按超时失败")
     void timeoutThrows() {
-        SessionChannelRequester requester = new SessionChannelRequester(frame -> {
+        WebSocketHandler.SessionRequester requester = new WebSocketHandler.SessionRequester(frame -> {
             // 不响应
-        });
+        }, JSON);
 
-        ChannelRequester.ChannelRequestException error = assertThrows(
-            ChannelRequester.ChannelRequestException.class,
+        Requester.RequestException error = assertThrows(
+            Requester.RequestException.class,
             () -> requester.request("GET", "/client/timeout", Map.of(),
                 Map.of(), Duration.ofMillis(10)));
         assertEquals(504, error.statusCode());
@@ -88,12 +88,12 @@ class ChannelRequesterTest {
     @Test
     @DisplayName("连接关闭时唤醒等待者")
     void closeWakesUpWaiter() {
-        SessionChannelRequester[] holder = new SessionChannelRequester[1];
-        holder[0] = new SessionChannelRequester(frame ->
-            Thread.ofVirtual().start(() -> holder[0].close("连接已关闭")));
+        WebSocketHandler.SessionRequester[] holder = new WebSocketHandler.SessionRequester[1];
+        holder[0] = new WebSocketHandler.SessionRequester(frame ->
+            Thread.ofVirtual().start(() -> holder[0].close("连接已关闭")), JSON);
 
-        ChannelRequester.ChannelRequestException error = assertThrows(
-            ChannelRequester.ChannelRequestException.class,
+        Requester.RequestException error = assertThrows(
+            Requester.RequestException.class,
             () -> holder[0].request("GET", "/client/close", Map.of(),
                 Map.of(), Duration.ofSeconds(5)));
         assertEquals(500, error.statusCode());

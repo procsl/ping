@@ -1,12 +1,11 @@
 package cn.procsl.ping.boot.ai.api;
 
-import cn.procsl.ping.boot.ai.channel.ChannelDispatcher;
-import cn.procsl.ping.boot.ai.channel.ChannelExchange;
-import cn.procsl.ping.boot.ai.channel.ChannelRequester;
-import cn.procsl.ping.boot.ai.channel.ChannelRequesterProxy;
-import cn.procsl.ping.boot.ai.core.AgentEvent;
-import cn.procsl.ping.boot.ai.core.AgentService;
-import cn.procsl.ping.boot.ai.core.AgentSessionService;
+import cn.procsl.ping.boot.ai.channel.Dispatcher;
+import cn.procsl.ping.boot.ai.channel.Exchange;
+import cn.procsl.ping.boot.ai.channel.Requester;
+import cn.procsl.ping.boot.ai.channel.RequesterProxy;
+import cn.procsl.ping.boot.ai.core.StreamEvent;
+import cn.procsl.ping.boot.ai.core.SessionManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springaicommunity.session.turn.StopReason;
@@ -27,6 +26,7 @@ import org.springframework.ai.session.SessionRepository;
 import org.springframework.context.support.GenericApplicationContext;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
@@ -45,10 +45,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("Agent 通道接口")
 class AgentChannelTest {
 
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder()
+        .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+        .build();
 
     @Test
-    @DisplayName("发送消息时向客户端请求工具审批并流式返回两轮结果")
+    @DisplayName("发送消息暂停后通过 decisions 通道恢复并流式返回结果")
     void streamsApprovalRoundTrip() {
         SessionRepository repository = InMemorySessionRepository.builder().build();
         repository.save(Session.builder().id("1").metadata(Map.of("agent", "true")).build());
@@ -58,29 +60,45 @@ class AgentChannelTest {
         ScriptedChatModel model = new ScriptedChatModel();
         model.then(toolCall("call-1", "getCurrentTime", "{}"));
         model.then(text("时间已获取"));
-        AgentSessionService agent = new AgentService(model, sessions, turns, manager(), List.of());
+        SessionManager agent = new SessionManager(model, sessions, turns, manager(), List.of());
 
-        List<Map<String, Object>> frames = new CopyOnWriteArrayList<>();
-        List<Approval> approvals = new CopyOnWriteArrayList<>();
-        ChannelRequester requester = new ApprovalRequester(approvals);
-        ChannelDispatcher dispatcher = dispatcher(new AgentChannel(agent));
+        List<Map<String, Object>> pausedFrames = new CopyOnWriteArrayList<>();
+        Dispatcher dispatcher = dispatcher(new AgentChannel(agent));
+        Requester requester = new ApprovalRequester(new CopyOnWriteArrayList<>());
 
-        dispatcher.handle(new ChannelExchange(
-            new ChannelExchange.Parameters("ws-1", "request-1", "POST",
+        dispatcher.handle(new Exchange(
+            new Exchange.Parameters("ws-1", "request-1", "POST",
                 "/v1/ai/sessions/1/messages", Map.of(),
                 JSON.readTree("{\"text\":\"现在几点\"}")),
-            frames::add, requester));
+            pausedFrames::add, requester));
 
-        assertEquals(5, frames.size());
-        AgentEvent textEvent = (AgentEvent) frames.get(2).get("body");
+        assertEquals(3, pausedFrames.size());
+        assertEquals("llm.tool_call", ((StreamEvent) pausedFrames.get(0).get("body")).type());
+        StreamEvent approval = (StreamEvent) pausedFrames.get(1).get("body");
+        assertEquals("llm.approval_required", approval.type());
+        String questionId = (String) approval.payload().get("question_id");
+        assertEquals(true, headers(pausedFrames.get(2)).get("is_final"));
+        assertEquals(StopReason.REQUIRES_ACTION, turns.status("1").stopReason());
+
+        List<Map<String, Object>> resumedFrames = new CopyOnWriteArrayList<>();
+        dispatcher.handle(new Exchange(
+            new Exchange.Parameters("ws-1", "request-2", "POST",
+                "/v1/ai/sessions/1/decisions", Map.of(),
+                JSON.readTree("""
+                    {
+                      "question_id": "%s",
+                      "decisions": [
+                        {"tool_call_id": "call-1", "approved": true, "message": ""}
+                      ]
+                    }
+                    """.formatted(questionId))),
+            resumedFrames::add, requester));
+
+        assertEquals(4, resumedFrames.size());
+        StreamEvent textEvent = (StreamEvent) resumedFrames.get(1).get("body");
         assertEquals("llm.text.delta", textEvent.type());
         assertEquals("时间已获取", textEvent.payload().get("text"));
-        assertEquals(true, headers(frames.get(4)).get("is_final"));
-        assertEquals(1, approvals.size());
-        assertEquals("/v1/ai/client/approvals", approvals.get(0).path());
-        assertEquals("call-1", approvals.get(0).body().path("tool_call_id").asString());
-        assertEquals("getCurrentTime", approvals.get(0).body().path("name").asString());
-
+        assertEquals(true, headers(resumedFrames.get(3)).get("is_final"));
         assertEquals(StopReason.END_TURN, turns.status("1").stopReason());
         assertTrue(sessions.getActiveMessages("1").stream()
             .anyMatch(message -> message.getMessageType() == MessageType.TOOL));
@@ -96,15 +114,15 @@ class AgentChannelTest {
         TurnService turns = new TurnService(sessions);
         ScriptedChatModel model = new ScriptedChatModel();
         model.then(Flux.never());
-        AgentSessionService agent = new AgentService(model, sessions, turns, manager(), List.of());
-        ChannelDispatcher dispatcher = dispatcher(new AgentChannel(agent));
+        SessionManager agent = new SessionManager(model, sessions, turns, manager(), List.of());
+        Dispatcher dispatcher = dispatcher(new AgentChannel(agent));
         List<Map<String, Object>> frames = new CopyOnWriteArrayList<>();
         List<Map<String, Object>> cancelFrames = new CopyOnWriteArrayList<>();
-        ApprovalRequester requester = new ApprovalRequester(new CopyOnWriteArrayList<>());
+        Requester requester = new ApprovalRequester(new CopyOnWriteArrayList<>());
 
         FutureTask<Void> running = new FutureTask<>(() -> {
-            dispatcher.handle(new ChannelExchange(
-                new ChannelExchange.Parameters("ws-1", "request-1", "POST",
+            dispatcher.handle(new Exchange(
+                new Exchange.Parameters("ws-1", "request-1", "POST",
                     "/v1/ai/sessions/1/messages", Map.of(),
                     JSON.readTree("{\"text\":\"在吗\"}")),
                 frames::add, requester));
@@ -117,8 +135,8 @@ class AgentChannelTest {
         }
         assertTrue(turns.status("1").isRunning());
 
-        dispatcher.handle(new ChannelExchange(
-            new ChannelExchange.Parameters("ws-1", "request-2", "POST",
+        dispatcher.handle(new Exchange(
+            new Exchange.Parameters("ws-1", "request-2", "POST",
                 "/v1/ai/sessions/1/cancel", Map.of(), null),
             cancelFrames::add, requester));
 
@@ -141,12 +159,12 @@ class AgentChannelTest {
         return (Map<?, ?>) frame.get("headers");
     }
 
-    private static ChannelDispatcher dispatcher(AgentChannel channel) {
+    private static Dispatcher dispatcher(AgentChannel channel) {
         GenericApplicationContext context = new GenericApplicationContext();
-        context.registerBean(ChannelRequesterProxy.class);
+        context.registerBean(RequesterProxy.class);
         context.registerBean(AgentChannel.class, () -> channel);
         context.refresh();
-        ChannelDispatcher dispatcher = new ChannelDispatcher(context);
+        Dispatcher dispatcher = new Dispatcher(context, JSON);
         dispatcher.scanHandlers();
         return dispatcher;
     }
@@ -166,7 +184,7 @@ class AgentChannelTest {
     private record Approval(String path, JsonNode body) {
     }
 
-    private static final class ApprovalRequester implements ChannelRequester {
+    private static final class ApprovalRequester implements Requester {
 
         private final List<Approval> approvals;
 

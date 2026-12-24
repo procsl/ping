@@ -12,14 +12,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("Agent 统一事件协议")
-class AgentEventTest {
+class StreamEventTest {
 
     @Test
     @DisplayName("接受点分小写事件类型并复制负载")
     void acceptsDottedType() {
         Map<String, Object> source = new HashMap<>();
         source.put("text", "你好");
-        AgentEvent event = new AgentEvent("llm.text.delta", source);
+        StreamEvent event = new StreamEvent("llm.text.delta", source);
         source.put("text", "changed");
 
         assertEquals("llm.text.delta", event.type());
@@ -34,8 +34,8 @@ class AgentEventTest {
         for (String type : List.of("llm", ".llm.text", "llm..text", "LLM.text.delta",
             "llm.text-", "llm.text delta", "")) {
             assertThrows(IllegalArgumentException.class,
-                () -> new AgentEvent(type, Map.of()), type);
+                () -> new StreamEvent(type, Map.of()), type);
         }
-        assertTrue(new AgentEvent("ui.open_panel").payload().isEmpty());
+        assertTrue(new StreamEvent("ui.open_panel").payload().isEmpty());
     }
 }

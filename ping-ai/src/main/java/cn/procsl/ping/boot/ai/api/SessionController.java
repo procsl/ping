@@ -1,16 +1,16 @@
 package cn.procsl.ping.boot.ai.api;
 
+import cn.procsl.ping.boot.ai.core.ServiceException;
+import cn.procsl.ping.boot.ai.core.SessionManager;
 import lombok.RequiredArgsConstructor;
-import cn.procsl.ping.boot.jpa.domain.id.SegmentIdentifierGenerator;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
-import org.springframework.ai.session.CreateSessionRequest;
 import org.springframework.ai.session.Session;
-import org.springframework.ai.session.SessionService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,10 +19,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
-import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -34,11 +33,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SessionController {
 
-    private static final String AGENT_METADATA = "agent";
-    private static final String SESSION_ID_SEGMENT = "ai_session";
-
-    private final SessionService sessions;
-    private final SegmentIdentifierGenerator idGenerator;
+    private final SessionManager sessions;
 
     @GetMapping
     public SessionPage list(@RequestParam(defaultValue = "1") int offset,
@@ -46,14 +41,12 @@ public class SessionController {
         int page = Math.max(offset, 1) - 1;
         int size = Math.min(Math.max(limit, 1), 100);
 
-        List<SessionView> all = sessions.findByMetadata(AGENT_METADATA, "true").stream()
-            .sorted(Comparator.comparing(Session::createdAt).reversed())
+        SessionManager.Page result =
+            sessions.findAgentSessions(page * size, size);
+        List<SessionView> all = result.items().stream()
             .map(this::view)
             .toList();
-
-        int from = Math.min(page * size, all.size());
-        int to = Math.min(from + size, all.size());
-        return new SessionPage(all.size(), all.subList(from, to));
+        return new SessionPage(result.total(), all);
     }
 
     @PostMapping
@@ -61,40 +54,58 @@ public class SessionController {
         @RequestBody(required = false) CreateSession body) {
         String title = body == null || body.title() == null || body.title().isBlank()
             ? "新会话" : body.title().trim();
-        Session session = sessions.create(CreateSessionRequest.builder()
-            .id(newSessionId())
-            .metadata(Map.of(AGENT_METADATA, "true", "title", title))
-            .build());
+        Session session = sessions.createSession(title);
         return ResponseEntity.status(HttpStatus.CREATED).body(view(session));
-    }
-
-    /** 会话 ID 生成点：使用 ping_sequence 表生成的 long id（字符串形式）。 */
-    private String newSessionId() {
-        return String.valueOf(idGenerator.nextId(SESSION_ID_SEGMENT));
     }
 
     @GetMapping("/{sessionId}")
     public SessionView get(@PathVariable String sessionId) {
-        return view(require(sessionId));
+        return view(sessions.findSession(sessionId));
     }
 
     @DeleteMapping("/{sessionId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable String sessionId) {
-        require(sessionId);
-        sessions.delete(sessionId);
+        sessions.deleteSession(sessionId);
+    }
+
+    @GetMapping("/{sessionId}/state")
+    public SessionManager.SessionState state(@PathVariable String sessionId) {
+        return sessions.state(sessionId);
     }
 
     @GetMapping("/{sessionId}/messages")
     public List<MessageView> messages(@PathVariable String sessionId) {
-        require(sessionId);
-        return sessions.getActiveMessages(sessionId).stream()
+        return sessions.findMessages(sessionId).stream()
             .map(message -> new MessageView(
                 message.getMessageType().getValue(),
                 message.getText(),
                 reasoning(message),
-                toolCalls(message)))
+                toolCalls(message),
+                interrupted(message)))
             .toList();
+    }
+
+    private static boolean interrupted(Message message) {
+        Object value = message.getMetadata().get(SessionManager.INTERRUPTED_METADATA);
+        return Boolean.TRUE.equals(value);
+    }
+
+    @ExceptionHandler(ServiceException.class)
+    public ResponseEntity<Map<String, Object>> handleServiceException(ServiceException error) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error_code", error.getCode());
+        body.put("error_message", error.getMessage());
+        return ResponseEntity.status(error.getStatusCode()).body(body);
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Map<String, Object>> handleIllegalArgument(
+        IllegalArgumentException error) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error_code", "INVALID_ARGUMENT");
+        body.put("error_message", error.getMessage());
+        return ResponseEntity.badRequest().body(body);
     }
 
     private static String reasoning(Message message) {
@@ -115,15 +126,6 @@ public class SessionController {
         return assistant.getToolCalls().stream()
             .map(call -> new ToolCallView(call.id(), call.name(), call.arguments()))
             .toList();
-    }
-
-    private Session require(String sessionId) {
-        Session session = sessions.findById(sessionId);
-        if (session == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
-                "会话不存在: " + sessionId);
-        }
-        return session;
     }
 
     private SessionView view(Session session) {
@@ -147,7 +149,7 @@ public class SessionController {
     }
 
     public record MessageView(String type, String text, String reasoning,
-                              List<ToolCallView> toolCalls) {
+                              List<ToolCallView> toolCalls, boolean interrupted) {
     }
 
     public record ToolCallView(String id, String name, String arguments) {

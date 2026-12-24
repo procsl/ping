@@ -32,33 +32,29 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(
-    classes = {AgentApplication.class, AgentJpaIntegrationTest.Config.class},
+    classes = {AgentApplication.class, JpaIntegrationTest.Config.class},
     properties = {
         "spring.datasource.url=jdbc:h2:mem:agent-jpa-test;DB_CLOSE_DELAY=-1",
         "spring.jpa.hibernate.ddl-auto=create-drop"
     }
 )
 @DisplayName("Agent JPA 持久化集成")
-class AgentJpaIntegrationTest {
+class JpaIntegrationTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
     @Autowired
-    private AgentSessionService agent;
+    private SessionManager agent;
 
     @Autowired
     private SessionService sessions;
 
     @Autowired
     private TurnService turns;
-
-    @Autowired
-    private AgentRecovery recovery;
 
     @Autowired
     private ScriptedChatModel model;
@@ -69,7 +65,7 @@ class AgentJpaIntegrationTest {
     }
 
     @Test
-    @DisplayName("JPA 会话日志持久化回合、工具调用与结果")
+    @DisplayName("JPA 会话日志持久化回合、工具审批与恢复")
     void persistsTurnAndToolEventsThroughJpa() {
         sessions.create(CreateSessionRequest.builder()
             .id("100")
@@ -78,18 +74,28 @@ class AgentJpaIntegrationTest {
         model.then(toolCall("call-1", "getCurrentTime", "{}"));
         model.then(text("时间已获取"));
 
-        List<AgentEvent> events = agent.chat("100", "现在几点",
-                (toolCallId, name, arguments) ->
-                    new AgentSessionService.ToolDecision(toolCallId, true, null))
+        List<StreamEvent> paused = agent.chat("100", "现在几点")
             .collectList()
             .block(TIMEOUT);
 
-        assertNotNull(events);
-        assertEquals(4, events.size());
-        assertEquals("llm.tool_call", events.get(0).type());
-        assertEquals("llm.tool_result", events.get(1).type());
-        assertEquals("llm.text.delta", events.get(2).type());
-        assertEquals("llm.done", events.get(3).type());
+        assertNotNull(paused);
+        assertEquals(2, paused.size());
+        assertEquals("llm.tool_call", paused.get(0).type());
+        assertEquals("llm.approval_required", paused.get(1).type());
+        assertEquals(StopReason.REQUIRES_ACTION, turns.status("100").stopReason());
+        String questionId = (String) paused.get(1).payload().get("question_id");
+        assertNotNull(questionId);
+
+        List<StreamEvent> resumed = agent.decide("100", questionId,
+                List.of(new SessionManager.ToolDecision("call-1", true, null)))
+            .collectList()
+            .block(TIMEOUT);
+
+        assertNotNull(resumed);
+        assertEquals(3, resumed.size());
+        assertEquals("llm.tool_result", resumed.get(0).type());
+        assertEquals("llm.text.delta", resumed.get(1).type());
+        assertEquals("llm.done", resumed.get(2).type());
         assertEquals(StopReason.END_TURN, turns.status("100").stopReason());
         List<Message> messages = sessions.getActiveMessages("100");
         assertTrue(messages.stream().anyMatch(message -> message.getMessageType() == MessageType.TOOL));
@@ -98,18 +104,36 @@ class AgentJpaIntegrationTest {
     }
 
     @Test
-    @DisplayName("启动恢复中断 JPA 中遗留的运行中回合")
-    void recoveryStopsOrphanRunningTurn() {
+    @DisplayName("JPA 持久化部分回复中断标记并支持元数据分页")
+    void persistsPartialReplyAndPaginatesSessions() {
         sessions.create(CreateSessionRequest.builder()
-            .id("200")
-            .metadata(Map.of("agent", "true"))
+            .id("300")
+            .metadata(Map.of("agent", "true", "title", "分页一"))
             .build());
-        turns.start("200", "run-old");
-        assertTrue(turns.status("200").isRunning());
+        sessions.create(CreateSessionRequest.builder()
+            .id("301")
+            .metadata(Map.of("agent", "true", "title", "分页二"))
+            .build());
+        model.then(Flux.concat(Flux.just(text("部分回复")),
+            Flux.error(new IllegalStateException("模型失败"))));
 
-        assertTrue(recovery.recover() >= 1);
-        assertFalse(turns.status("200").isRunning());
-        assertEquals(StopReason.STOPPED, turns.status("200").stopReason());
+        List<StreamEvent> events = agent.chat("300", "开始")
+            .collectList()
+            .block(TIMEOUT);
+
+        assertNotNull(events);
+        assertEquals("llm.error", events.get(events.size() - 1).type());
+        Message partial = sessions.getActiveMessages("300").stream()
+            .filter(message -> message.getMessageType() == MessageType.ASSISTANT
+                && "部分回复".equals(message.getText()))
+            .findFirst()
+            .orElseThrow();
+        assertEquals(true, partial.getMetadata().get(SessionManager.INTERRUPTED_METADATA));
+
+        SessionManager.Page page = agent.findAgentSessions(0, 1);
+        assertTrue(page.total() >= 2);
+        assertEquals(1, page.items().size());
+        assertEquals("301", page.items().get(0).id());
     }
 
     private static ChatResponse text(String text) {
@@ -144,6 +168,10 @@ class AgentJpaIntegrationTest {
 
         void then(ChatResponse... responses) {
             streams.add(Flux.just(responses));
+        }
+
+        void then(Flux<ChatResponse> stream) {
+            streams.add(stream);
         }
 
         @Override

@@ -30,11 +30,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(
-    classes = {AgentApplication.class, ChannelWebSocketIntegrationTest.TestChannel.class},
+    classes = {AgentApplication.class, WebSocketIntegrationTest.TestChannel.class},
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
 )
 @DisplayName("通道 WebSocket 适配")
-class ChannelWebSocketIntegrationTest {
+class WebSocketIntegrationTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -42,10 +42,10 @@ class ChannelWebSocketIntegrationTest {
     private int port;
 
     @Autowired
-    private ChannelWebSocketHandler channelHandler;
+    private WebSocketHandler channelHandler;
 
     @Test
-    @DisplayName("客户端发 request，服务端反射调用 @ChannelMapping 方法")
+    @DisplayName("客户端发 request，服务端反射调用 @Mapping 方法")
     void invokeAnnotatedMethod() throws Exception {
         CollectingHandler handler = new CollectingHandler();
         WebSocketSession session = connect(handler);
@@ -135,12 +135,34 @@ class ChannelWebSocketIntegrationTest {
     }
 
     @Test
-    @DisplayName("从 ChannelExchange 取 sessionId，服务端再主动请求该客户端")
+    @DisplayName("通道响应使用统一的 snake_case 序列化配置")
+    void responseUsesSnakeCase() throws Exception {
+        CollectingHandler handler = new CollectingHandler();
+        WebSocketSession session = connect(handler);
+        try {
+            session.sendMessage(new TextMessage("""
+                {
+                  "frame_type": "request",
+                  "request_id": "channel-request-view",
+                  "method": "GET",
+                  "path": "/test/view"
+                }
+                """));
+            JsonNode body = awaitFrame(handler).path("body");
+            assertEquals("2026-01-01", body.path("created_at").asString());
+            assertNull(body.get("createdAt"));
+        } finally {
+            session.close(CloseStatus.NORMAL);
+        }
+    }
+
+    @Test
+    @DisplayName("从 Exchange 取 sessionId，服务端再主动请求该客户端")
     void serverInitiatedRequest() throws Exception {
         RespondingHandler handler = new RespondingHandler();
         WebSocketSession session = connect(handler);
         try {
-            // 客户端先请求一次，服务端方法通过 ChannelExchange 拿到自己的 sessionId。
+            // 客户端先请求一次，服务端方法通过 Exchange 拿到自己的 sessionId。
             session.sendMessage(new TextMessage("""
                 {
                   "frame_type": "request",
@@ -444,42 +466,50 @@ class ChannelWebSocketIntegrationTest {
     static class TestChannel {
 
         @Autowired
-        private ChannelRequester requester;
+        private Requester requester;
 
-        @ChannelMapping("/test/hello")
+        @Mapping("/test/hello")
         Map<String, Object> hello() {
             return Map.of("message", "ok");
         }
 
-        @ChannelMapping(value = "/test/echo", method = "POST")
+        @Mapping("/test/view")
+        View view() {
+            return new View("2026-01-01");
+        }
+
+        record View(String createdAt) {
+        }
+
+        @Mapping(value = "/test/echo", method = "POST")
         Map<String, Object> echo(Map<String, Object> body) {
             return body;
         }
 
-        @ChannelMapping("/test/stream")
+        @Mapping("/test/stream")
         Flux<String> stream() {
             return Flux.just("chunk-1", "chunk-2", "chunk-3");
         }
 
-        @ChannelMapping("/test/session")
-        Map<String, Object> session(ChannelExchange.Parameters parameters) {
+        @Mapping("/test/session")
+        Map<String, Object> session(Exchange.Parameters parameters) {
             return Map.of("session_id", parameters.sessionId());
         }
 
-        @ChannelMapping("/test/fail")
+        @Mapping("/test/fail")
         Map<String, Object> fail() {
             throw new IllegalStateException("server boom");
         }
 
-        @ChannelMapping(value = "/test/callback", method = "POST")
-        Map<String, Object> callback(ChannelExchange.Parameters parameters) {
+        @Mapping(value = "/test/callback", method = "POST")
+        Map<String, Object> callback(Exchange.Parameters parameters) {
             // requester 是注入的代理字段，调用时自动切到当前会话
             JsonNode answer = requester.request(
                 "POST", "/client/tool_confirmation", parameters.body());
             return Map.of("decision", answer.path("decision").asString());
         }
 
-        @ChannelMapping(value = "/test/callback_short", method = "POST")
+        @Mapping(value = "/test/callback_short", method = "POST")
         Map<String, Object> callbackShort() {
             requester.request("POST", "/client/tool_confirmation", Map.of(),
                 Map.of(), Duration.ofMillis(300));

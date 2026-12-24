@@ -1,58 +1,55 @@
 package cn.procsl.ping.boot.ai.api;
 
-import cn.procsl.ping.boot.ai.channel.ChannelMapping;
-import cn.procsl.ping.boot.ai.channel.ChannelPathVariable;
-import cn.procsl.ping.boot.ai.channel.ChannelRequester;
-import cn.procsl.ping.boot.ai.core.AgentEvent;
-import cn.procsl.ping.boot.ai.core.AgentSessionService;
+import cn.procsl.ping.boot.ai.channel.Mapping;
+import cn.procsl.ping.boot.ai.channel.PathVariable;
+import cn.procsl.ping.boot.ai.core.ServiceException;
+import cn.procsl.ping.boot.ai.core.SessionManager;
+import cn.procsl.ping.boot.ai.core.StreamEvent;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
-import tools.jackson.databind.JsonNode;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
+import java.util.List;
 
-/** Agent 通道接口：流式发送消息、取消执行。 */
+/** Agent 通道接口：流式发送消息、提交审批决定、取消执行。 */
 @Component
 public class AgentChannel {
 
-    private static final String APPROVAL_PATH = "/v1/ai/client/approvals";
+    private final SessionManager sessions;
 
-    private final AgentSessionService sessions;
-
-    public AgentChannel(AgentSessionService sessions) {
+    public AgentChannel(SessionManager sessions) {
         this.sessions = sessions;
     }
 
-    @ChannelMapping(value = "/v1/ai/sessions/{session_id}/messages", method = "POST")
-    public Flux<AgentEvent> send(@ChannelPathVariable("session_id") String sessionId,
-                                   ChatRequest request, ChannelRequester requester) {
+    @Mapping(value = "/v1/ai/sessions/{session_id}/messages", method = "POST")
+    public Flux<StreamEvent> send(@PathVariable("session_id") String sessionId,
+                                  ChatRequest request) {
         if (request == null || request.text() == null || request.text().isBlank()) {
-            throw new IllegalArgumentException("text 不能为空");
+            throw new ServiceException(400, "INVALID_ARGUMENT", "text 不能为空");
         }
-        AgentSessionService.ToolConfirmation confirmation =
-            (toolCallId, name, arguments) -> confirm(requester, toolCallId, name, arguments);
-        return sessions.chat(sessionId, request.text(), confirmation);
+        return sessions.chat(sessionId, request.text());
     }
 
-    @ChannelMapping(value = "/v1/ai/sessions/{session_id}/cancel", method = "POST")
-    public void cancel(@ChannelPathVariable("session_id") String sessionId) {
+    @Mapping(value = "/v1/ai/sessions/{session_id}/decisions", method = "POST")
+    public Flux<StreamEvent> decide(@PathVariable("session_id") String sessionId,
+                                    DecisionRequest request) {
+        if (request == null || request.questionId() == null || request.questionId().isBlank()) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "question_id 不能为空");
+        }
+        if (request.decisions() == null) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "decisions 不能为空");
+        }
+        return sessions.decide(sessionId, request.questionId(), request.decisions());
+    }
+
+    @Mapping(value = "/v1/ai/sessions/{session_id}/cancel", method = "POST")
+    public void cancel(@PathVariable("session_id") String sessionId) {
         sessions.cancel(sessionId);
     }
 
-    private static AgentSessionService.ToolDecision confirm(ChannelRequester requester,
-                                                       String toolCallId, String name,
-                                                       String arguments) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("tool_call_id", toolCallId);
-        body.put("name", name);
-        body.put("arguments", arguments);
-        JsonNode response = requester.request("POST", APPROVAL_PATH, body);
-        String action = response.path("action").asString("");
-        String message = response.path("message").asString("");
-        return new AgentSessionService.ToolDecision(toolCallId, "approve".equals(action), message);
+    public record ChatRequest(String text) {
     }
 
-    public record ChatRequest(String text) {
+    public record DecisionRequest(String questionId,
+                                  List<SessionManager.ToolDecision> decisions) {
     }
 }

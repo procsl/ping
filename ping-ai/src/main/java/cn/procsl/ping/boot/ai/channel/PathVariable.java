@@ -8,7 +8,7 @@ import java.lang.annotation.Target;
 /** 从通道 path 中提取路径参数，例如 /v1/ai/sessions/{session_id}/messages。 */
 @Target(ElementType.PARAMETER)
 @Retention(RetentionPolicy.RUNTIME)
-public @interface ChannelPathVariable {
+public @interface PathVariable {
 
     String value();
 }

@@ -5,11 +5,11 @@ import tools.jackson.databind.JsonNode;
 import java.util.Map;
 
 /**
- * 入站请求包装对象：传输层解析出原始帧后构造它，交给 {@link ChannelDispatcher}。
+ * 入站请求包装对象：传输层解析出原始帧后构造它，交给 {@link Dispatcher}。
  *
  * <p>它只在框架内部使用：dispatcher 通过 {@link #writer()} 写回响应帧。
  * 业务方法不会拿到整个 exchange，只能注入只读的 {@link Parameters}
- * 或绑定当前会话的 {@link ChannelRequester}，避免手动构帧、绕过统一写回逻辑。</p>
+ * 或绑定当前会话的 {@link Requester}，避免手动构帧、绕过统一写回逻辑。</p>
  *
  * <p>它不依赖任何具体传输实现（WebSocket、MQ、队列皆可）。
  * 会话标识是服务端侧概念，客户端不需要。</p>
@@ -18,10 +18,10 @@ import java.util.Map;
  * @param writer     写回通道，仅框架内部使用
  * @param requester  绑定当前会话的主动请求器，供业务方法反向请求客户端
  */
-public record ChannelExchange(
+public record Exchange(
     Parameters parameters,
     Writer writer,
-    ChannelRequester requester
+    Requester requester
 ) {
 
     /** 服务端会话标识，用于定位客户端。 */

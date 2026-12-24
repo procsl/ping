@@ -7,40 +7,46 @@ import org.springframework.ai.chat.client.advisor.api.BaseAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.session.advisor.SessionMemoryAdvisor;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** 观察当前暂停回合的工具结果并转换为 Agent 事件。 */
+/** 观察当前暂停回合的工具结果并转换为流事件。 */
 final class ToolResultObserver implements BaseAdvisor {
 
     private static final int ORDER = SessionMemoryAdvisor.DEFAULT_ORDER + 200;
 
     private final List<AssistantMessage.ToolCall> pendingCalls;
-    private final Queue<AgentEvent> events;
-    private final Set<Integer> emitted = ConcurrentHashMap.newKeySet();
+    private final Queue<StreamEvent> events;
+    private final Set<Integer> emittedCalls = ConcurrentHashMap.newKeySet();
+    private final Set<Integer> matchedResults = ConcurrentHashMap.newKeySet();
 
-    ToolResultObserver(List<AssistantMessage.ToolCall> pendingCalls, Queue<AgentEvent> events) {
+    ToolResultObserver(List<AssistantMessage.ToolCall> pendingCalls, Queue<StreamEvent> events) {
         this.pendingCalls = List.copyOf(Objects.requireNonNull(pendingCalls, "pendingCalls 不能为空"));
         this.events = Objects.requireNonNull(events, "events 不能为空");
     }
 
     @Override
     public ChatClientRequest before(ChatClientRequest request, AdvisorChain chain) {
-        List<ToolResponseMessage.ToolResponse> responses = responses(request);
+        List<ToolResultPart> results = latestResults(request);
         for (int index = 0; index < pendingCalls.size(); index++) {
-            if (emitted.contains(index)) {
+            if (emittedCalls.contains(index)) {
                 continue;
             }
-            ToolResponseMessage.ToolResponse response = find(pendingCalls.get(index), responses);
-            if (response != null) {
-                emitted.add(index);
-                events.add(LlmEvents.toolResult(response));
+            AssistantMessage.ToolCall call = pendingCalls.get(index);
+            int resultIndex = matchByOrder(index, call, results);
+            if (resultIndex < 0) {
+                resultIndex = matchById(call, results);
+            }
+            if (resultIndex >= 0) {
+                emittedCalls.add(index);
+                matchedResults.add(resultIndex);
+                events.add(EventMapper.toolResult(results.get(resultIndex)));
             }
         }
         return request;
@@ -56,30 +62,43 @@ final class ToolResultObserver implements BaseAdvisor {
         return ORDER;
     }
 
-    private static List<ToolResponseMessage.ToolResponse> responses(ChatClientRequest request) {
-        List<ToolResponseMessage.ToolResponse> responses = new ArrayList<>();
+    private List<ToolResultPart> latestResults(ChatClientRequest request) {
+        ToolResponseMessage latest = null;
         for (Message message : request.prompt().getInstructions()) {
             if (message instanceof ToolResponseMessage toolResponse) {
-                responses.addAll(toolResponse.getResponses());
+                latest = toolResponse;
             }
         }
-        return responses;
+        return latest == null ? List.of() : latest.getResults();
     }
 
-    private static ToolResponseMessage.ToolResponse find(AssistantMessage.ToolCall call,
-                                                         List<ToolResponseMessage.ToolResponse> responses) {
-        for (ToolResponseMessage.ToolResponse response : responses) {
-            if (call.id() != null && !call.id().isBlank()) {
-                if (call.id().equals(response.id())) {
-                    return response;
-                }
+    private int matchByOrder(int index, AssistantMessage.ToolCall call,
+                             List<ToolResultPart> results) {
+        if (index >= results.size() || matchedResults.contains(index)) {
+            return -1;
+        }
+        return matches(call, results.get(index)) ? index : -1;
+    }
+
+    private int matchById(AssistantMessage.ToolCall call, List<ToolResultPart> results) {
+        for (int index = results.size() - 1; index >= 0; index--) {
+            if (matchedResults.contains(index)) {
                 continue;
             }
-            if (Objects.equals(call.name(), response.name())
-                && (response.id() == null || response.id().isBlank())) {
-                return response;
+            if (matches(call, results.get(index))) {
+                return index;
             }
         }
-        return null;
+        return -1;
+    }
+
+    private static boolean matches(AssistantMessage.ToolCall call, ToolResultPart result) {
+        String callId = call.id();
+        String resultId = result.id();
+        if (callId != null && !callId.isBlank()) {
+            return callId.equals(resultId);
+        }
+        return Objects.equals(call.name(), result.name())
+            && (resultId == null || resultId.isBlank());
     }
 }

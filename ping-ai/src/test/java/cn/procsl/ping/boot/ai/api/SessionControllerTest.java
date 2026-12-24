@@ -26,6 +26,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -109,13 +110,25 @@ class SessionControllerTest {
         TurnStatus idle = turns.status(id);
         assertFalse(idle.isRunning());
         assertTrue(idle.stopReason() == null);
-        TurnStatus started = turns.start(id, "run-1");
+        TurnStatus started = turns.start(id, null);
         assertTrue(started.isRunning());
         assertThrows(TurnInProgressException.class, () -> turns.start(id, "run-2"));
+        RestClientResponseException deleteRunning = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.delete().uri("/v1/ai/sessions/{id}", id).retrieve().toBodilessEntity());
+        assertEquals(409, deleteRunning.getStatusCode().value());
         TurnStatus stopped = turns.stop(id, "测试取消");
         assertFalse(stopped.isRunning());
         assertEquals(StopReason.STOPPED, stopped.stopReason());
-        assertEquals("run-1", stopped.runId());
+
+        Map<String, Object> state = rest.get()
+            .uri("/v1/ai/sessions/{id}/state", id)
+            .retrieve()
+            .body(Map.class);
+        assertNotNull(state);
+        assertEquals("IDLE", state.get("status"));
+        assertEquals("STOPPED", state.get("stop_reason"));
+        assertNull(state.get("pending_approval"));
 
         ResponseEntity<Void> deleted = rest.delete()
             .uri("/v1/ai/sessions/{id}", id)
@@ -129,5 +142,12 @@ class SessionControllerTest {
                 .retrieve()
                 .body(Map.class));
         assertEquals(404, missing.getStatusCode().value());
+
+        RestClientResponseException nonNumeric = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.get().uri("/v1/ai/sessions/{id}", "abc")
+                .retrieve()
+                .body(Map.class));
+        assertEquals(404, nonNumeric.getStatusCode().value());
     }
 }

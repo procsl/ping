@@ -31,11 +31,11 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 @Slf4j
 @SpringBootTest(
-    classes = {AgentApplication.class, ChannelFrontendE2ETest.FrontendChannel.class},
+    classes = {AgentApplication.class, FrontendE2ETest.FrontendChannel.class},
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
 )
 @DisplayName("前端 TS 多会话双向请求响应")
-class ChannelFrontendE2ETest {
+class FrontendE2ETest {
 
     private static final int CLIENT_COUNT = 5;
     private static final int TIMEOUT_SECONDS = 120;
@@ -119,31 +119,31 @@ class ChannelFrontendE2ETest {
     static class FrontendChannel {
 
         @Autowired
-        private ChannelRequester requester;
+        private Requester requester;
 
-        @ChannelMapping("/test/session")
-        Map<String, Object> session(ChannelExchange.Parameters parameters) {
+        @Mapping("/test/session")
+        Map<String, Object> session(Exchange.Parameters parameters) {
             return Map.of("session_id", parameters.sessionId());
         }
 
-        @ChannelMapping(value = "/test/echo", method = "POST")
+        @Mapping(value = "/test/echo", method = "POST")
         Map<String, Object> echo(Map<String, Object> body) {
             return body;
         }
 
-        @ChannelMapping("/test/fail")
+        @Mapping("/test/fail")
         Map<String, Object> fail() {
             throw new IllegalStateException("server boom");
         }
 
-        @ChannelMapping(value = "/test/client_fail", method = "POST")
+        @Mapping(value = "/test/client_fail", method = "POST")
         Map<String, Object> clientFail() {
             requester.request("POST", "/client/fail", Map.of());
             return Map.of("decision", "unexpected");
         }
 
-        @ChannelMapping(value = "/test/callback", method = "POST")
-        Map<String, Object> callback(ChannelExchange.Parameters parameters) {
+        @Mapping(value = "/test/callback", method = "POST")
+        Map<String, Object> callback(Exchange.Parameters parameters) {
             // requester 是注入的代理字段，必须自动路由回当前 session。
             JsonNode answer = requester.request(
                 "POST", "/client/tool_confirmation", parameters.body());
@@ -154,7 +154,7 @@ class ChannelFrontendE2ETest {
                 "seq", answer.path("seq").asInt());
         }
 
-        @ChannelMapping("/test/stream")
+        @Mapping("/test/stream")
         Flux<String> stream() {
             return Flux.just("chunk-1", "chunk-2", "chunk-3");
         }

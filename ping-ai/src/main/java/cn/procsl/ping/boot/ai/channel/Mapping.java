@@ -13,7 +13,7 @@ import java.lang.annotation.Target;
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
-public @interface ChannelMapping {
+public @interface Mapping {
 
     /** 请求路径，例如 /v1/ai/sessions/{session_id}/messages；支持 {name} 路径参数。 */
     String value();

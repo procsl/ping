@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.support.GenericApplicationContext;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
@@ -16,14 +17,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("通道入站分发（不依赖 WebSocket）")
-class ChannelDispatcherTest {
+class DispatcherTest {
 
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder()
+        .propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
+        .build();
 
     @Test
     @DisplayName("普通返回值只写一帧")
     void normalResponseWithoutWebSocket() {
-        ChannelDispatcher dispatcher = dispatcher();
+        Dispatcher dispatcher = dispatcher();
         List<Map<String, Object>> responses = new ArrayList<>();
 
         dispatcher.handle(exchange("request-1", "GET", "/test/hello",
@@ -39,7 +42,7 @@ class ChannelDispatcherTest {
     @Test
     @DisplayName("Flux 返回值写成多帧")
     void streamResponseWithoutWebSocket() {
-        ChannelDispatcher dispatcher = dispatcher();
+        Dispatcher dispatcher = dispatcher();
         List<Map<String, Object>> responses = new ArrayList<>();
 
         dispatcher.handle(exchange("request-2", "GET", "/test/stream",
@@ -55,7 +58,7 @@ class ChannelDispatcherTest {
     @Test
     @DisplayName("body 自动转换为方法参数")
     void bodyConvertedToParameter() {
-        ChannelDispatcher dispatcher = dispatcher();
+        Dispatcher dispatcher = dispatcher();
         List<Map<String, Object>> responses = new ArrayList<>();
 
         dispatcher.handle(exchange("request-3", "POST", "/test/echo",
@@ -67,7 +70,7 @@ class ChannelDispatcherTest {
     @Test
     @DisplayName("方法参数可以拿到包装对象上的 sessionId")
     void sessionIdAvailableOnExchange() {
-        ChannelDispatcher dispatcher = dispatcher();
+        Dispatcher dispatcher = dispatcher();
         List<Map<String, Object>> responses = new ArrayList<>();
 
         dispatcher.handle(exchange("request-4", "GET", "/test/session",
@@ -80,9 +83,9 @@ class ChannelDispatcherTest {
     @Test
     @DisplayName("方法可以注入绑定当前会话的 requester 参数")
     void requesterParameterInjected() {
-        ChannelDispatcher dispatcher = dispatcher();
+        Dispatcher dispatcher = dispatcher();
         List<Map<String, Object>> responses = new ArrayList<>();
-        SessionChannelRequester responding = respondingRequester("allowed");
+        WebSocketHandler.SessionRequester responding = respondingRequester("allowed");
 
         dispatcher.handle(exchange("request-5", "POST", "/test/confirm",
             "{\"tool\":\"delete_file\"}", responses::add, responding));
@@ -93,11 +96,11 @@ class ChannelDispatcherTest {
     }
 
     @Test
-    @DisplayName("业务 bean 注入 ChannelRequester 字段后自动切换当前会话")
+    @DisplayName("业务 bean 注入 Requester 字段后自动切换当前会话")
     void requesterFieldInjected() {
-        ChannelDispatcher dispatcher = dispatcher();
+        Dispatcher dispatcher = dispatcher();
         List<Map<String, Object>> responses = new ArrayList<>();
-        SessionChannelRequester responding = respondingRequester("allowed");
+        WebSocketHandler.SessionRequester responding = respondingRequester("allowed");
 
         dispatcher.handle(exchange("request-6", "POST", "/test/field_requester",
             null, responses::add, responding));
@@ -111,16 +114,16 @@ class ChannelDispatcherTest {
     @DisplayName("不在通道请求线程中调用注入的 requester 会报错")
     void requesterProxyFailsOutsideRequest() {
         assertThrows(IllegalStateException.class,
-            () -> new ChannelRequesterProxy()
+            () -> new RequesterProxy()
                 .request("GET", "/client/ping", Map.of()));
     }
 
     /**
      * 模拟客户端：收到服务端的 request 后立刻回 response。
      */
-    private static SessionChannelRequester respondingRequester(String decision) {
-        SessionChannelRequester[] holder = new SessionChannelRequester[1];
-        holder[0] = new SessionChannelRequester(frame -> {
+    private static WebSocketHandler.SessionRequester respondingRequester(String decision) {
+        WebSocketHandler.SessionRequester[] holder = new WebSocketHandler.SessionRequester[1];
+        holder[0] = new WebSocketHandler.SessionRequester(frame -> {
             String responseId = String.valueOf(frame.get("request_id"));
             holder[0].acceptResponse(JSON.readTree("""
                 {
@@ -131,14 +134,14 @@ class ChannelDispatcherTest {
                   "body": {"decision": "%s"}
                 }
                 """.formatted(responseId, decision)));
-        });
+        }, JSON);
         return holder[0];
     }
 
     @Test
     @DisplayName("path 参数可以解析并注入")
     void pathVariableParsed() {
-        ChannelDispatcher dispatcher = dispatcher();
+        Dispatcher dispatcher = dispatcher();
         List<Map<String, Object>> responses = new ArrayList<>();
 
         dispatcher.handle(exchange("request-8", "GET",
@@ -152,83 +155,83 @@ class ChannelDispatcherTest {
         return (Map<?, ?>) response.get("headers");
     }
 
-    private static ChannelExchange exchange(
+    private static Exchange exchange(
         String requestId,
         String method,
         String path,
         String body,
-        ChannelExchange.Writer writer
+        Exchange.Writer writer
     ) {
         return exchange(requestId, method, path, body, writer,
-            new SessionChannelRequester(frame -> {
+            new WebSocketHandler.SessionRequester(frame -> {
                 // 默认不需要主动请求
-            }));
+            }, JSON));
     }
 
-    private static ChannelExchange exchange(
+    private static Exchange exchange(
         String requestId,
         String method,
         String path,
         String body,
-        ChannelExchange.Writer writer,
-        ChannelRequester requester
+        Exchange.Writer writer,
+        Requester requester
     ) {
         JsonNode node = body == null ? null : JSON.readTree(body);
-        return new ChannelExchange(
-            new ChannelExchange.Parameters(
+        return new Exchange(
+            new Exchange.Parameters(
                 "test-session", requestId, method, path, Map.of(), node),
             writer,
             requester);
     }
 
-    private static ChannelDispatcher dispatcher() {
+    private static Dispatcher dispatcher() {
         GenericApplicationContext context = new GenericApplicationContext();
-        context.registerBean(ChannelRequesterProxy.class);
+        context.registerBean(RequesterProxy.class);
         context.registerBean(TestChannel.class,
-            () -> new TestChannel(context.getBean(ChannelRequester.class)));
+            () -> new TestChannel(context.getBean(Requester.class)));
         context.refresh();
-        ChannelDispatcher dispatcher = new ChannelDispatcher(context);
+        Dispatcher dispatcher = new Dispatcher(context, JSON);
         dispatcher.scanHandlers();
         return dispatcher;
     }
 
     static class TestChannel {
 
-        private final ChannelRequester requester;
+        private final Requester requester;
 
-        TestChannel(ChannelRequester requester) {
+        TestChannel(Requester requester) {
             this.requester = requester;
         }
 
-        @ChannelMapping("/test/hello")
+        @Mapping("/test/hello")
         Map<String, Object> hello() {
             return Map.of("message", "ok");
         }
 
-        @ChannelMapping("/test/stream")
+        @Mapping("/test/stream")
         Flux<String> stream() {
             return Flux.just("chunk-1", "chunk-2", "chunk-3");
         }
 
-        @ChannelMapping(value = "/test/echo", method = "POST")
+        @Mapping(value = "/test/echo", method = "POST")
         Map<String, Object> echo(Map<String, Object> body) {
             return body;
         }
 
-        @ChannelMapping("/test/session")
-        Map<String, Object> session(ChannelExchange.Parameters parameters) {
+        @Mapping("/test/session")
+        Map<String, Object> session(Exchange.Parameters parameters) {
             return Map.of("session_id", parameters.sessionId());
         }
 
-        @ChannelMapping(value = "/test/confirm", method = "POST")
-        Map<String, Object> confirm(ChannelExchange.Parameters parameters,
-                                    ChannelRequester requester) {
+        @Mapping(value = "/test/confirm", method = "POST")
+        Map<String, Object> confirm(Exchange.Parameters parameters,
+                                    Requester requester) {
             JsonNode answer = requester.request(
                 "POST", "/client/tool_confirmation", parameters.body());
             return Map.of("decision", answer.path("decision").asString());
         }
 
-        @ChannelMapping(value = "/test/field_requester", method = "POST")
+        @Mapping(value = "/test/field_requester", method = "POST")
         Map<String, Object> fieldRequester() {
             // requester 是注入的代理字段，调用时自动解析到当前会话
             JsonNode answer = requester.request(
@@ -236,8 +239,8 @@ class ChannelDispatcherTest {
             return Map.of("decision", answer.path("decision").asString());
         }
 
-        @ChannelMapping("/v1/ai/items/{item_id}")
-        Map<String, Object> item(@ChannelPathVariable("item_id") String itemId) {
+        @Mapping("/v1/ai/items/{item_id}")
+        Map<String, Object> item(@PathVariable("item_id") String itemId) {
             return Map.of("item_id", itemId);
         }
     }

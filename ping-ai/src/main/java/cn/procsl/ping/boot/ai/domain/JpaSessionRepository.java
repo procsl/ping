@@ -55,7 +55,6 @@ public class JpaSessionRepository implements SessionRepository {
             applySession(entity, session);
             entityManager.persist(entity);
         } else {
-            // 对齐内存实现：保存会话信息时保留既有事件与版本号。
             applySession(entity, session);
             entityManager.merge(entity);
         }
@@ -94,7 +93,7 @@ public class JpaSessionRepository implements SessionRepository {
         Assert.notNull(value, "value must not be null");
         Instant now = Instant.now();
         List<Session> entities = entityManager
-            .createQuery("select s from Session s", Session.class)
+            .createQuery("select s from Session s order by s.createdAt asc, s.sessionId asc", Session.class)
             .getResultList();
         List<org.springframework.ai.session.Session> result = new ArrayList<>();
         for (Session entity : entities) {
@@ -103,7 +102,7 @@ public class JpaSessionRepository implements SessionRepository {
             }
             org.springframework.ai.session.Session session = toSession(entity);
             Object actual = session.metadata().get(key);
-            if (value.equals(actual)) {
+            if (actual != null && value.equals(String.valueOf(actual))) {
                 result.add(session);
             }
         }
@@ -118,7 +117,7 @@ public class JpaSessionRepository implements SessionRepository {
             return;
         }
         entityManager.createQuery("delete from SessionEvent e where e.sessionId = :sessionId")
-            .setParameter("sessionId", sessionId)
+            .setParameter("sessionId", entity.getSessionId())
             .executeUpdate();
         entityManager.remove(entity);
     }
@@ -187,8 +186,8 @@ public class JpaSessionRepository implements SessionRepository {
 
         int claimed = entityManager.createQuery(
                 "update Session s set s.eventVersion = s.eventVersion + 1 "
-                    + "where s.id = :id and s.eventVersion = :expectedVersion")
-            .setParameter("id", session.getId())
+                    + "where s.sessionId = :sessionId and s.eventVersion = :expectedVersion")
+            .setParameter("sessionId", session.getSessionId())
             .setParameter("expectedVersion", expectedVersion)
             .executeUpdate();
         if (claimed != 1) {
@@ -237,27 +236,17 @@ public class JpaSessionRepository implements SessionRepository {
 
     private Session newEntity(org.springframework.ai.session.Session session) {
         Session entity = new Session();
-        entity.assignId(parseSessionId(session.id()));
+        entity.setSessionId(session.id());
         entity.setEventVersion(0L);
         return entity;
     }
 
     private Session findEntity(String sessionId) {
-        Long id = parseSessionId(sessionId);
-        return entityManager.find(Session.class, id);
+        return entityManager.find(Session.class, sessionId);
     }
 
     private Session findEntityForUpdate(String sessionId) {
-        Long id = parseSessionId(sessionId);
-        return entityManager.find(Session.class, id, LockModeType.PESSIMISTIC_WRITE);
-    }
-
-    private static Long parseSessionId(String sessionId) {
-        try {
-            return Long.valueOf(sessionId);
-        } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException("非法 sessionId（应为数字字符串）: " + sessionId, ex);
-        }
+        return entityManager.find(Session.class, sessionId, LockModeType.PESSIMISTIC_WRITE);
     }
 
     private void applySession(Session entity, org.springframework.ai.session.Session session) {
@@ -277,11 +266,10 @@ public class JpaSessionRepository implements SessionRepository {
     }
 
     private List<org.springframework.ai.session.SessionEvent> loadEvents(String sessionId) {
-        String normalizedSessionId = String.valueOf(parseSessionId(sessionId));
         List<SessionEvent> entities = entityManager.createQuery(
                 "select e from SessionEvent e where e.sessionId = :sessionId order by e.seq asc",
                 SessionEvent.class)
-            .setParameter("sessionId", normalizedSessionId)
+            .setParameter("sessionId", sessionId)
             .getResultList();
         List<org.springframework.ai.session.SessionEvent> events = new ArrayList<>(entities.size());
         for (SessionEvent entity : entities) {
@@ -293,7 +281,7 @@ public class JpaSessionRepository implements SessionRepository {
     private void persistEvent(org.springframework.ai.session.SessionEvent event, long seq) {
         SessionEvent entity = new SessionEvent();
         entity.setId(event.getId());
-        entity.setSessionId(String.valueOf(parseSessionId(event.getSessionId())));
+        entity.setSessionId(event.getSessionId());
         entity.setSeq(seq);
         SessionEventCodec.EncodedEvent encoded = eventCodec.encode(event);
         entity.setEventJson(writeJson(new StoredEvent(
@@ -304,10 +292,9 @@ public class JpaSessionRepository implements SessionRepository {
     }
 
     private long nextSeq(String sessionId) {
-        String normalizedSessionId = String.valueOf(parseSessionId(sessionId));
         Long max = entityManager.createQuery(
                 "select max(e.seq) from SessionEvent e where e.sessionId = :sessionId", Long.class)
-            .setParameter("sessionId", normalizedSessionId)
+            .setParameter("sessionId", sessionId)
             .getSingleResult();
         return (max == null ? 0L : max) + 1L;
     }

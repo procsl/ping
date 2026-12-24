@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.ai.channel;
 
+import cn.procsl.ping.boot.ai.core.ServiceException;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.aop.support.AopUtils;
@@ -23,23 +24,23 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * 入站分发核心：按 {@code method + path} 找到 {@link ChannelMapping} 方法并反射调用。
+ * 入站分发核心：按 {@code method + path} 找到 {@link Mapping} 方法并反射调用。
  *
  * <p>path 支持 {@code {name}} 形式的路径参数，和 REST 路径保持一致。
- * 业务方法用 {@link ChannelPathVariable} 获取路径参数。输入是传输层解析好的
- * {@link ChannelExchange}，输出统一通过 {@link ChannelExchange#writer()} 写回。</p>
+ * 业务方法用 {@link PathVariable} 获取路径参数。输入是传输层解析好的
+ * {@link Exchange}，输出统一通过 {@link Exchange#writer()} 写回。</p>
  */
 @Slf4j
 @Component
-public class ChannelDispatcher {
-
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+public class Dispatcher {
 
     private final ApplicationContext applicationContext;
+    private final JsonMapper json;
     private final List<HandlerMethod> handlers = new CopyOnWriteArrayList<>();
 
-    public ChannelDispatcher(ApplicationContext applicationContext) {
+    public Dispatcher(ApplicationContext applicationContext, JsonMapper json) {
         this.applicationContext = applicationContext;
+        this.json = json;
     }
 
     @PostConstruct
@@ -50,7 +51,7 @@ public class ChannelDispatcher {
             }
             Class<?> targetClass = AopUtils.getTargetClass(bean);
             for (Method method : ReflectionUtils.getAllDeclaredMethods(targetClass)) {
-                ChannelMapping mapping = method.getAnnotation(ChannelMapping.class);
+                Mapping mapping = method.getAnnotation(Mapping.class);
                 if (mapping == null) {
                     continue;
                 }
@@ -70,17 +71,17 @@ public class ChannelDispatcher {
     }
 
     /** 处理一个入站请求；普通返回值写一帧，{@link Flux} 写多帧。 */
-    public void handle(ChannelExchange exchange) {
-        ChannelRequester previous = ChannelRequesterProxy.bind(exchange.requester());
+    public void handle(Exchange exchange) {
+        Requester previous = RequesterProxy.bind(exchange.requester());
         try {
             doHandle(exchange);
         } finally {
-            ChannelRequesterProxy.restore(previous);
+            RequesterProxy.restore(previous);
         }
     }
 
-    private void doHandle(ChannelExchange exchange) {
-        ChannelExchange.Parameters parameters = exchange.parameters();
+    private void doHandle(Exchange exchange) {
+        Exchange.Parameters parameters = exchange.parameters();
         String requestId = parameters.requestId();
         String path = parameters.path();
         try {
@@ -99,13 +100,13 @@ public class ChannelDispatcher {
 
             Match match = match(method, path);
             if (match == null) {
-                exchange.writer().write(error(requestId, path, 404,
+                exchange.writer().write(error(requestId, path, 404, "NOT_FOUND",
                     "没有匹配的通道: " + method + " " + path));
                 return;
             }
 
-            ChannelExchange resolved = new ChannelExchange(
-                new ChannelExchange.Parameters(
+            Exchange resolved = new Exchange(
+                new Exchange.Parameters(
                     parameters.sessionId(), requestId, method, path,
                     parameters.headers(), parameters.body(), match.variables()),
                 exchange.writer(), exchange.requester());
@@ -118,14 +119,27 @@ public class ChannelDispatcher {
             }
         } catch (InvocationTargetException ex) {
             Throwable cause = ex.getTargetException();
-            int statusCode = cause instanceof ChannelRequester.ChannelRequestException requestError
+            if (cause instanceof ServiceException serviceError) {
+                log.debug("[CHANNEL] service rejected: {}", serviceError.getMessage());
+                exchange.writer().write(error(requestId, "", serviceError.getStatusCode(),
+                    serviceError.getCode(), message(cause)));
+                return;
+            }
+            if (cause instanceof IllegalArgumentException) {
+                log.debug("[CHANNEL] invalid argument: {}", cause.getMessage());
+                exchange.writer().write(error(requestId, "", 400,
+                    "INVALID_ARGUMENT", message(cause)));
+                return;
+            }
+            int statusCode = cause instanceof Requester.RequestException requestError
                 ? requestError.statusCode() : 500;
             log.warn("[CHANNEL] handler failed: {}", cause.getMessage(), cause);
-            exchange.writer().write(error(requestId, "", statusCode, message(cause)));
+            exchange.writer().write(error(requestId, "", statusCode,
+                statusCode == 404 ? "NOT_FOUND" : "CHANNEL_ERROR", message(cause)));
         } catch (Exception ex) {
-            // 可解析但参数不合法：属于对端请求错误，不打完整堆栈，避免日志风暴。
             log.debug("[CHANNEL] request rejected: {}", ex.getMessage());
-            exchange.writer().write(error(requestId, "", 400, message(ex)));
+            exchange.writer().write(error(requestId, "", 400,
+                "INVALID_ARGUMENT", message(ex)));
         }
     }
 
@@ -142,7 +156,7 @@ public class ChannelDispatcher {
         return null;
     }
 
-    private Object invoke(HandlerMethod handler, ChannelExchange exchange)
+    private Object invoke(HandlerMethod handler, Exchange exchange)
         throws Exception {
         Method method = handler.method();
         Parameter[] declared = method.getParameters();
@@ -154,8 +168,8 @@ public class ChannelDispatcher {
         return method.invoke(handler.bean(), args);
     }
 
-    private Object resolve(Parameter parameter, ChannelExchange exchange) {
-        ChannelPathVariable pathVariable = parameter.getAnnotation(ChannelPathVariable.class);
+    private Object resolve(Parameter parameter, Exchange exchange) {
+        PathVariable pathVariable = parameter.getAnnotation(PathVariable.class);
         if (pathVariable != null) {
             String value = exchange.parameters().pathVariables().get(pathVariable.value());
             if (value == null) {
@@ -164,14 +178,14 @@ public class ChannelDispatcher {
             if (parameter.getType() == String.class) {
                 return value;
             }
-            return JSON.convertValue(value, parameter.getType());
+            return json.convertValue(value, parameter.getType());
         }
 
         Class<?> type = parameter.getType();
-        if (type == ChannelExchange.Parameters.class) {
+        if (type == Exchange.Parameters.class) {
             return exchange.parameters();
         }
-        if (type == ChannelRequester.class) {
+        if (type == Requester.class) {
             return exchange.requester();
         }
         if (type == JsonNode.class) {
@@ -180,10 +194,10 @@ public class ChannelDispatcher {
         if (exchange.parameters().body() == null || exchange.parameters().body().isNull()) {
             return null;
         }
-        return JSON.convertValue(exchange.parameters().body(), type);
+        return json.convertValue(exchange.parameters().body(), type);
     }
 
-    private void sendStream(ChannelExchange.Writer writer, String requestId,
+    private void sendStream(Exchange.Writer writer, String requestId,
                             String path, Flux<?> flux) {
         try {
             for (Object item : flux.toIterable()) {
@@ -198,17 +212,21 @@ public class ChannelDispatcher {
             }
             writer.write(frame(requestId, path, 200, "complete", true, null));
         } catch (RuntimeException ex) {
+            int statusCode = ex instanceof ServiceException serviceError
+                ? serviceError.getStatusCode() : 500;
+            String code = ex instanceof ServiceException serviceError
+                ? serviceError.getCode() : "CHANNEL_STREAM_ERROR";
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("error_code", "CHANNEL_STREAM_ERROR");
+            body.put("error_code", code);
             body.put("error_message", message(ex));
-            writer.write(frame(requestId, path, 500, "error", true, body));
+            writer.write(frame(requestId, path, statusCode, "error", true, body));
         }
     }
 
     private Map<String, Object> error(String requestId, String path,
-                                      int statusCode, String message) {
+                                      int statusCode, String code, String message) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", statusCode == 404 ? "NOT_FOUND" : "CHANNEL_ERROR");
+        body.put("error_code", code);
         body.put("error_message", message == null ? "unknown" : message);
         return frame(requestId == null ? "unknown" : requestId,
             path == null ? "" : path, statusCode, null, true, body);

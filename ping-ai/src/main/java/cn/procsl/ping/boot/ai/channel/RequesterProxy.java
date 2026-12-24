@@ -7,28 +7,28 @@ import java.time.Duration;
 import java.util.Map;
 
 /**
- * 线程感知的 {@link ChannelRequester} 代理。
+ * 线程感知的 {@link Requester} 代理。
  *
  * <p>业务类可以把它作为字段注入；每次调用时，它从当前线程取出
- * {@link ChannelDispatcher} 绑定好的会话 requester，再转发请求。</p>
+ * {@link Dispatcher} 绑定好的会话 requester，再转发请求。</p>
  *
  * <p>它本身不持有任何连接或会话状态，因此可以安全地作为单例 bean 使用。
  * 不在通道请求线程中调用时会抛 {@link IllegalStateException}。</p>
  */
 @Component
-public class ChannelRequesterProxy implements ChannelRequester {
+public class RequesterProxy implements Requester {
 
-    private static final ThreadLocal<ChannelRequester> CURRENT = new ThreadLocal<>();
+    private static final ThreadLocal<Requester> CURRENT = new ThreadLocal<>();
 
     /** 绑定当前线程的会话 requester，返回之前的绑定以支持嵌套调用。 */
-    static ChannelRequester bind(ChannelRequester requester) {
-        ChannelRequester previous = CURRENT.get();
+    static Requester bind(Requester requester) {
+        Requester previous = CURRENT.get();
         CURRENT.set(requester);
         return previous;
     }
 
     /** 恢复之前的绑定；没有则清理。 */
-    static void restore(ChannelRequester previous) {
+    static void restore(Requester previous) {
         if (previous == null) {
             CURRENT.remove();
         } else {
@@ -53,8 +53,8 @@ public class ChannelRequesterProxy implements ChannelRequester {
         return current().request(method, path, body, headers, timeout);
     }
 
-    private static ChannelRequester current() {
-        ChannelRequester requester = CURRENT.get();
+    private static Requester current() {
+        Requester requester = CURRENT.get();
         if (requester == null) {
             throw new IllegalStateException("当前线程不在通道请求上下文中");
         }
