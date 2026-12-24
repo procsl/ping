@@ -4,14 +4,15 @@ import {
     useExternalStoreRuntime,
 } from "@assistant-ui/react";
 import type { AppendMessage } from "@assistant-ui/react";
-import { api, ChatStore, toThreadMessage } from "../transport/channelTransport";
-import SessionSidebar, { type SessionView } from "./SessionSidebar";
+import {
+    createSessionApi,
+    createSessionManager,
+    toThreadMessage,
+    type SessionView,
+} from "../sdk";
+import { WebSocketChannel } from "../channel/websocketChannel";
+import SessionSidebar from "./SessionSidebar";
 import ChatThread from "./ChatThread";
-
-type SessionPage = {
-    total: number;
-    items: SessionView[];
-};
 
 function wsUrl(): string {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -31,8 +32,11 @@ function extractText(content: AppendMessage["content"]): string {
 }
 
 export default function AgentApp() {
-    const store = useMemo(() => new ChatStore(wsUrl()), []);
-    const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+    const sdk = useMemo(() => createSessionManager({
+        api: createSessionApi(),
+        channel: new WebSocketChannel(wsUrl()),
+    }), []);
+    const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
     const [sessions, setSessions] = useState<SessionView[]>([]);
     const [currentId, setCurrentId] = useState<string | null>(null);
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -51,10 +55,10 @@ export default function AgentApp() {
     }, []);
 
     const loadSessions = useCallback(async (): Promise<SessionView[]> => {
-        const page = await api<SessionPage>("/v1/ai/sessions?offset=1&limit=50");
+        const page = await sdk.findSessions(1, 50);
         setSessions(page.items);
         return page.items;
-    }, []);
+    }, [sdk]);
 
     useEffect(() => {
         void loadSessions()
@@ -65,49 +69,47 @@ export default function AgentApp() {
                     return;
                 }
                 remember(selected.id);
-                void store.load(selected.id).catch(e => setError(String(e)));
+                void sdk.loadSession(selected.id).catch(e => setError(String(e)));
             })
             .catch(e => setError(String(e)));
-        return () => store.dispose();
-    }, [loadSessions, remember, store]);
+        return () => sdk.close();
+    }, [loadSessions, remember, sdk]);
 
     const createSession = useCallback(async (): Promise<SessionView> => {
         if (creatingRef.current) {
             return creatingRef.current;
         }
-        const creating = api<SessionView>("/v1/ai/sessions", {
-            method: "POST",
-            body: JSON.stringify({title: "新会话"}),
-        }).then(created => {
-            setSessions(previous => [created, ...previous]);
-            remember(created.id);
-            setSidebarOpen(false);
-            store.clear();
-            return created;
-        }).finally(() => {
-            creatingRef.current = null;
-        });
+        const creating = sdk.createSession("新会话")
+            .then(created => {
+                setSessions(previous => [created, ...previous]);
+                remember(created.id);
+                setSidebarOpen(false);
+                sdk.clearSession();
+                return created;
+            }).finally(() => {
+                creatingRef.current = null;
+            });
         creatingRef.current = creating;
         return creating;
-    }, [remember, store]);
+    }, [remember, sdk]);
 
     const selectSession = useCallback(async (id: string) => {
         remember(id);
         setSidebarOpen(false);
         setError("");
         try {
-            await store.load(id);
+            await sdk.loadSession(id);
         } catch (e) {
             setError(String(e));
         }
-    }, [remember, store]);
+    }, [remember, sdk]);
 
     const deleteSession = useCallback(async (id: string) => {
         if (!window.confirm("删除这个会话？")) {
             return;
         }
         try {
-            await api(`/v1/ai/sessions/${id}`, {method: "DELETE"});
+            await sdk.deleteSession(id);
             const remaining = sessions.filter(session => session.id !== id);
             setSessions(remaining);
             if (currentIdRef.current !== id) {
@@ -116,14 +118,14 @@ export default function AgentApp() {
             const next = remaining[0];
             remember(next?.id ?? null);
             if (next) {
-                await store.load(next.id);
+                await sdk.loadSession(next.id);
             } else {
-                store.clear();
+                sdk.clearSession();
             }
         } catch (e) {
             setError(String(e));
         }
-    }, [remember, sessions, store]);
+    }, [remember, sessions, sdk]);
 
     const runtime = useExternalStoreRuntime({
         messages: snapshot.messages,
@@ -136,12 +138,12 @@ export default function AgentApp() {
                     const created = await createSession();
                     sessionId = created.id;
                 }
-                await store.send(sessionId, extractText(message.content));
+                await sdk.chat(sessionId, extractText(message.content));
             } catch (e) {
                 setError(String(e));
             }
         },
-        onCancel: async () => store.cancel(),
+        onCancel: async () => sdk.cancel(),
     });
 
     const currentTitle = sessions.find(session => session.id === currentId)?.title
@@ -189,7 +191,7 @@ export default function AgentApp() {
                         onDelete={id => void deleteSession(id)}
                     />
                     <ChatThread
-                        store={store}
+                        sdk={sdk}
                         error={error}
                         onDismissError={() => setError("")}
                     />

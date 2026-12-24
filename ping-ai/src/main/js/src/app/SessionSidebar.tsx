@@ -1,9 +1,4 @@
-export type SessionView = {
-    id: string;
-    title: string;
-    created_at: string;
-    expires_at: string;
-};
+import type { SessionView } from "../sdk";
 
 type Props = {
     sessions: SessionView[];

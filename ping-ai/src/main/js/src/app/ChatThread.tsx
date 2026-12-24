@@ -6,16 +6,16 @@ import {
     useMessage,
 } from "@assistant-ui/react";
 import MarkdownText from "./MarkdownText";
-import type { ChatStore, PendingApproval } from "../transport/channelTransport";
+import type { PendingApproval, SessionManager } from "../sdk";
 
 type Props = {
-    store: ChatStore;
+    sdk: SessionManager;
     error: string;
     onDismissError: () => void;
 };
 
-export default function ChatThread({store, error, onDismissError}: Props) {
-    const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+export default function ChatThread({sdk, error, onDismissError}: Props) {
+    const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
 
     return (
         <ThreadPrimitive.Root className="relative flex min-h-0 flex-1 flex-col bg-[#fafafa]">
@@ -28,12 +28,12 @@ export default function ChatThread({store, error, onDismissError}: Props) {
                     <ThreadPrimitive.Messages
                         components={{
                             UserMessage,
-                            AssistantMessage: () => <AssistantMessage store={store}/>,
+                            AssistantMessage: () => <AssistantMessage sdk={sdk}/>,
                         }}
                     />
 
                     {snapshot.pendingApproval && (
-                        <ApprovalCard store={store} approval={snapshot.pendingApproval}/>
+                        <ApprovalCard sdk={sdk} approval={snapshot.pendingApproval}/>
                     )}
 
                     {error && (
@@ -59,26 +59,26 @@ export default function ChatThread({store, error, onDismissError}: Props) {
                 ↓
             </ThreadPrimitive.ScrollToBottom>
 
-            <Composer store={store}/>
+            <Composer sdk={sdk}/>
         </ThreadPrimitive.Root>
     );
 }
 
-function ApprovalCard({store, approval}: {store: ChatStore; approval: PendingApproval}) {
+function ApprovalCard({sdk, approval}: {sdk: SessionManager; approval: PendingApproval}) {
     const [choices, setChoices] = useState<Record<string, boolean>>(() =>
-        Object.fromEntries(approval.tool_calls.map(call => [call.key, true])) as Record<string, boolean>);
+        Object.fromEntries(approval.toolCalls.map(call => [call.key, true])) as Record<string, boolean>);
     const submit = () => {
-        const denied = approval.tool_calls.some(
-            call => call.awaiting_decision && !(choices[call.key] ?? true));
+        const denied = approval.toolCalls.some(
+            call => call.awaitingDecision && !(choices[call.key] ?? true));
         const message = denied
             ? window.prompt("拒绝原因（可选）", "") ?? "" : "";
-        void store.decide(choices, message);
+        void sdk.decide(choices, message);
     };
     return (
         <div className="my-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             <div className="font-medium">需要审批工具调用</div>
             <div className="mt-2 space-y-2">
-                {approval.tool_calls.map(call => {
+                {approval.toolCalls.map(call => {
                     const allowed = choices[call.key] ?? true;
                     return (
                         <div key={call.key}
@@ -87,7 +87,7 @@ function ApprovalCard({store, approval}: {store: ChatStore; approval: PendingApp
                                 <div className="min-w-0 truncate text-xs font-medium text-zinc-700">
                                     {call.name}
                                 </div>
-                                {call.awaiting_decision ? (
+                                {call.awaitingDecision ? (
                                     <div className="flex shrink-0 gap-1">
                                         <button
                                             type="button"
@@ -181,9 +181,9 @@ function UserMessage() {
     );
 }
 
-function AssistantMessage({store}: {store: ChatStore}) {
+function AssistantMessage({sdk}: {sdk: SessionManager}) {
     const message = useMessage();
-    const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+    const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
     const meta = snapshot.messages.find(item => item.id === message.id);
 
     return (
@@ -199,9 +199,9 @@ function AssistantMessage({store}: {store: ChatStore}) {
 
                 {meta?.usage && (
                     <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-400">
-                        <span>prompt {meta.usage.prompt_tokens ?? "?"}</span>
-                        <span>completion {meta.usage.completion_tokens ?? "?"}</span>
-                        <span>total {meta.usage.total_tokens ?? "?"}</span>
+                        <span>prompt {meta.usage.promptTokens ?? "?"}</span>
+                        <span>completion {meta.usage.completionTokens ?? "?"}</span>
+                        <span>total {meta.usage.totalTokens ?? "?"}</span>
                     </div>
                 )}
             </div>
@@ -243,8 +243,8 @@ function ToolPart(props: {toolName?: string; argsText?: string}) {
     );
 }
 
-function Composer({store}: {store: ChatStore}) {
-    const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
+function Composer({sdk}: {sdk: SessionManager}) {
+    const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
 
     return (
         <ComposerPrimitive.Root className="shrink-0 border-t border-zinc-200 bg-white px-3 pb-[calc(env(safe-area-inset-bottom)+12px)] pt-3 md:px-6">
