@@ -51,12 +51,9 @@ public class JpaSessionRepository implements SessionRepository {
         Assert.notNull(session, "session must not be null");
         Session entity = findEntity(session.id());
         if (entity == null) {
-            entity = newEntity(session);
-            applySession(entity, session);
-            entityManager.persist(entity);
+            createEntity(session);
         } else {
-            applySession(entity, session);
-            entityManager.merge(entity);
+            updateEntity(entity, session);
         }
         return session;
     }
@@ -64,15 +61,23 @@ public class JpaSessionRepository implements SessionRepository {
     @Override
     public boolean saveIfAbsent(org.springframework.ai.session.Session session) {
         Assert.notNull(session, "session must not be null");
-        Session existing = findEntity(session.id());
-        if (existing != null) {
+        if (findEntity(session.id()) != null) {
             return false;
         }
+        createEntity(session);
+        entityManager.flush();
+        return true;
+    }
+
+    private void createEntity(org.springframework.ai.session.Session session) {
         Session entity = newEntity(session);
         applySession(entity, session);
         entityManager.persist(entity);
-        entityManager.flush();
-        return true;
+    }
+
+    private void updateEntity(Session entity, org.springframework.ai.session.Session session) {
+        applySession(entity, session);
+        entityManager.merge(entity);
     }
 
     @Override
@@ -101,12 +106,17 @@ public class JpaSessionRepository implements SessionRepository {
                 continue;
             }
             org.springframework.ai.session.Session session = toSession(entity);
-            Object actual = session.metadata().get(key);
-            if (actual != null && value.equals(String.valueOf(actual))) {
+            if (matchesMetadata(session, key, value)) {
                 result.add(session);
             }
         }
         return result;
+    }
+
+    private static boolean matchesMetadata(org.springframework.ai.session.Session session,
+                                           String key, String value) {
+        Object actual = session.metadata().get(key);
+        return actual != null && value.equals(String.valueOf(actual));
     }
 
     @Override
@@ -116,9 +126,7 @@ public class JpaSessionRepository implements SessionRepository {
         if (entity == null) {
             return;
         }
-        entityManager.createQuery("delete from SessionEvent e where e.sessionId = :sessionId")
-            .setParameter("sessionId", entity.getSessionId())
-            .executeUpdate();
+        deleteEvents(entity.getSessionId());
         entityManager.remove(entity);
     }
 
@@ -134,13 +142,21 @@ public class JpaSessionRepository implements SessionRepository {
             return 0;
         }
         List<String> expiredIds = expired.stream().map(Session::getSessionId).toList();
-        entityManager.createQuery("delete from SessionEvent e where e.sessionId in :ids")
-            .setParameter("ids", expiredIds)
-            .executeUpdate();
-        for (Session entity : expired) {
-            entityManager.remove(entity);
-        }
+        deleteEvents(expiredIds);
+        expired.forEach(entityManager::remove);
         return expired.size();
+    }
+
+    private void deleteEvents(String sessionId) {
+        entityManager.createQuery("delete from SessionEvent e where e.sessionId = :sessionId")
+            .setParameter("sessionId", sessionId)
+            .executeUpdate();
+    }
+
+    private void deleteEvents(List<String> sessionIds) {
+        entityManager.createQuery("delete from SessionEvent e where e.sessionId in :ids")
+            .setParameter("ids", sessionIds)
+            .executeUpdate();
     }
 
     @Override
@@ -151,19 +167,21 @@ public class JpaSessionRepository implements SessionRepository {
         if (session == null) {
             throw new IllegalArgumentException("Session not found: " + event.getSessionId());
         }
-
-        Long count = entityManager.createQuery(
-                "select count(e) from SessionEvent e where e.id = :id", Long.class)
-            .setParameter("id", event.getId())
-            .getSingleResult();
-        if (count != null && count > 0) {
+        if (eventExists(event.getId())) {
             return;
         }
-
         long nextSeq = nextSeq(event.getSessionId());
         persistEvent(event, nextSeq);
         session.setEventVersion(session.getEventVersion() + 1);
         entityManager.merge(session);
+    }
+
+    private boolean eventExists(String eventId) {
+        Long count = entityManager.createQuery(
+                "select count(e) from SessionEvent e where e.id = :id", Long.class)
+            .setParameter("id", eventId)
+            .getSingleResult();
+        return count != null && count > 0;
     }
 
     @Override
@@ -172,33 +190,49 @@ public class JpaSessionRepository implements SessionRepository {
         Assert.notEmpty(events, "events must not be empty");
 
         Session session = requireSession(sessionId);
-        Set<String> existingIds = new HashSet<>(entityManager.createQuery(
+        validateEvents(sessionId, events, new HashSet<>(eventIds(sessionId)));
+        if (!claimVersion(session, expectedVersion)) {
+            return false;
+        }
+        long seq = nextSeq(sessionId);
+        for (org.springframework.ai.session.SessionEvent event : events) {
+            persistEvent(event, seq++);
+        }
+        return true;
+    }
+
+    private List<String> eventIds(String sessionId) {
+        return entityManager.createQuery(
                 "select e.id from SessionEvent e where e.sessionId = :sessionId", String.class)
             .setParameter("sessionId", sessionId)
-            .getResultList());
+            .getResultList();
+    }
 
+    private static void validateEvents(String sessionId,
+                                       List<org.springframework.ai.session.SessionEvent> events,
+                                       Set<String> existingIds) {
         for (org.springframework.ai.session.SessionEvent event : events) {
-            Assert.isTrue(sessionId.equals(event.getSessionId()),
-                () -> "Session event " + event.getId() + " has mismatched sessionId: " + event.getSessionId());
-            Assert.isTrue(existingIds.add(event.getId()),
-                () -> "Duplicate session event id: " + event.getId() + " for session " + sessionId);
+            validateEvent(sessionId, event, existingIds);
         }
+    }
 
+    private static void validateEvent(String sessionId,
+                                      org.springframework.ai.session.SessionEvent event,
+                                      Set<String> existingIds) {
+        Assert.isTrue(sessionId.equals(event.getSessionId()),
+            () -> "Session event " + event.getId() + " has mismatched sessionId: " + event.getSessionId());
+        Assert.isTrue(existingIds.add(event.getId()),
+            () -> "Duplicate session event id: " + event.getId() + " for session " + sessionId);
+    }
+
+    private boolean claimVersion(Session session, long expectedVersion) {
         int claimed = entityManager.createQuery(
                 "update Session s set s.eventVersion = s.eventVersion + 1 "
                     + "where s.sessionId = :sessionId and s.eventVersion = :expectedVersion")
             .setParameter("sessionId", session.getSessionId())
             .setParameter("expectedVersion", expectedVersion)
             .executeUpdate();
-        if (claimed != 1) {
-            return false;
-        }
-
-        long seq = nextSeq(sessionId);
-        for (org.springframework.ai.session.SessionEvent event : events) {
-            persistEvent(event, seq++);
-        }
-        return true;
+        return claimed == 1;
     }
 
     @Override

@@ -69,17 +69,11 @@ public class WebSocketHandler extends TextWebSocketHandler implements WebSocketC
 
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
-        JsonNode frame;
-        try {
-            frame = json.readTree(message.getPayload());
-        } catch (RuntimeException ex) {
-            // 无法解析的帧直接丢弃：不返回任何帧，避免对端异常重试形成数据包风暴。
-            log.debug("[CHANNEL][WS] 丢弃无法解析的帧: {}", ex.getMessage());
+        JsonNode frame = parseFrame(message);
+        if (frame == null) {
             return;
         }
-
-        if (frame == null || !frame.isObject()) {
-            // JSON 可解析，但不是协议要求的对象，返回 400。
+        if (!frame.isObject()) {
             send(session, error(400, "帧必须是 JSON 对象"));
             return;
         }
@@ -98,6 +92,16 @@ public class WebSocketHandler extends TextWebSocketHandler implements WebSocketC
         // 入站处理放到虚拟线程：业务方法可能通过 requester 反向请求同一个客户端，
         // 如果占用 WS 接收线程，响应帧无法被处理，会一直等到超时。
         Thread.startVirtualThread(() -> dispatch(session, exchange));
+    }
+
+    private JsonNode parseFrame(TextMessage message) {
+        try {
+            return json.readTree(message.getPayload());
+        } catch (RuntimeException ex) {
+            // 无法解析的帧直接丢弃：不返回任何帧，避免对端异常重试形成数据包风暴。
+            log.debug("[CHANNEL][WS] 丢弃无法解析的帧: {}", ex.getMessage());
+            return null;
+        }
     }
 
     private void dispatch(WebSocketSession session, Exchange exchange) {
@@ -141,18 +145,22 @@ public class WebSocketHandler extends TextWebSocketHandler implements WebSocketC
 
     /** 把文本帧解析成统一包装对象；这是入站流程的解析入口。 */
     private Exchange exchange(WebSocketSession session, JsonNode frame) {
-        String method = text(frame, "method");
-        if (method == null || method.isBlank()) {
-            method = "GET";
-        }
         Exchange.Parameters parameters = new Exchange.Parameters(
             session.getId(),
             text(frame, "request_id"),
-            method.toUpperCase(Locale.ROOT),
+            exchangeMethod(frame),
             text(frame, "path"),
             headers(frame.path("headers")),
             frame.get("body"));
         return new Exchange(parameters, writer(session), requester(session));
+    }
+
+    private static String exchangeMethod(JsonNode frame) {
+        String method = text(frame, "method");
+        if (method == null || method.isBlank()) {
+            return "GET";
+        }
+        return method.toUpperCase(Locale.ROOT);
     }
 
     private Exchange.Writer writer(WebSocketSession session) {
@@ -258,6 +266,20 @@ public class WebSocketHandler extends TextWebSocketHandler implements WebSocketC
             BlockingQueue<JsonNode> responseQueue = new LinkedBlockingQueue<>(1);
             pending.put(requestId, responseQueue);
 
+            try {
+                writer.write(requestFrame(requestId, method, path, body, headers));
+                return awaitResponse(path, responseQueue, timeout);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new RequestException(500, "通道请求被中断");
+            } finally {
+                pending.remove(requestId);
+            }
+        }
+
+        private Map<String, Object> requestFrame(String requestId, String method,
+                                                 String path, Object body,
+                                                 Map<String, String> headers) {
             Map<String, Object> frame = new LinkedHashMap<>();
             frame.put("frame_type", "request");
             frame.put("request_id", requestId);
@@ -265,28 +287,23 @@ public class WebSocketHandler extends TextWebSocketHandler implements WebSocketC
             frame.put("path", path);
             frame.put("headers", headers == null ? Map.of() : headers);
             frame.put("body", body);
+            return frame;
+        }
 
-            try {
-                writer.write(frame);
-                JsonNode response = responseQueue.poll(
-                    timeout.toMillis(), TimeUnit.MILLISECONDS);
-                if (response == null) {
-                    throw new RequestException(504, "通道请求超时: " + path);
-                }
-
-                JsonNode responseHeaders = response.path("headers");
-                int statusCode = responseHeaders.path("status_code").asInt(200);
-                JsonNode responseBody = response.get("body");
-                if (statusCode >= 400) {
-                    throw new RequestException(statusCode, errorMessage(responseBody));
-                }
-                return responseBody;
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                throw new RequestException(500, "通道请求被中断");
-            } finally {
-                pending.remove(requestId);
+        private JsonNode awaitResponse(String path, BlockingQueue<JsonNode> responseQueue,
+                                       Duration timeout) throws InterruptedException {
+            JsonNode response = responseQueue.poll(
+                timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (response == null) {
+                throw new RequestException(504, "通道请求超时: " + path);
             }
+            JsonNode responseHeaders = response.path("headers");
+            int statusCode = responseHeaders.path("status_code").asInt(200);
+            JsonNode responseBody = response.get("body");
+            if (statusCode >= 400) {
+                throw new RequestException(statusCode, errorMessage(responseBody));
+            }
+            return responseBody;
         }
 
         /** 收到对端发回的 response 帧；返回 true 表示命中了本地未完成请求。 */

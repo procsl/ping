@@ -11,6 +11,7 @@ import org.springaicommunity.session.turn.advisor.TurnAdvisors;
 import org.springaicommunity.session.turn.advisor.TurnStatusAdvisor;
 import org.springaicommunity.session.turn.advisor.TurnStoppedException;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -42,9 +43,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 
 /**
  * Agent 会话主流程：基于 Spring AI ChatClient 执行对话、工具审批、暂停恢复与取消。
@@ -59,6 +62,12 @@ public class SessionManager {
     private static final String AGENT_METADATA = "agent";
     private static final String AGENT_METADATA_VALUE = "true";
     private static final String TITLE_METADATA = "title";
+    private static final List<CauseMapping> TURN_ERRORS = List.of(
+        new CauseMapping(TurnInProgressException.class, "AGENT_BUSY", "会话正在运行中"),
+        new CauseMapping(TurnParkedException.class, "APPROVAL_PENDING", "当前会话正在等待审批"),
+        new CauseMapping(TurnNoLongerRunsException.class, "TURN_ENDED", "会话回合已结束"),
+        new CauseMapping(TurnStoppedException.class, "TURN_STOPPED", "会话回合已停止")
+    );
 
     private final SessionService sessions;
     private final TurnService turns;
@@ -122,32 +131,24 @@ public class SessionManager {
 
     public Flux<StreamEvent> chat(String sessionId, String text) {
         requireSession(sessionId);
-        if (text == null || text.isBlank()) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "text 不能为空");
-        }
+        requireChatText(text);
         if (turns.status(sessionId).isRunning()) {
             throw new ServiceException(409, "AGENT_BUSY", "会话正在运行中: " + sessionId);
         }
         return execute(sessionId, text, null, List.of(), true);
     }
 
+    private static void requireChatText(String text) {
+        if (text == null || text.isBlank()) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "text 不能为空");
+        }
+    }
+
     public Flux<StreamEvent> decide(String sessionId, String questionId, List<ToolDecision> decisions) {
         requireSession(sessionId);
-        if (questionId == null || questionId.isBlank()) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "questionId 不能为空");
-        }
-        if (decisions == null) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "decisions 不能为空");
-        }
-        TurnStatus status = turns.status(sessionId);
-        if (!status.isParked()) {
-            throw new ServiceException(409, "NOT_WAITING_APPROVAL",
-                "会话当前不在等待审批状态: " + sessionId);
-        }
-        SessionEvent pending = turns.pendingQuestion(sessionId);
-        if (pending == null) {
-            throw new ServiceException(409, "APPROVAL_EXPIRED", "缺少待审批问题: " + sessionId);
-        }
+        requireQuestionId(questionId);
+        requireDecisions(decisions);
+        SessionEvent pending = requirePendingApproval(sessionId);
         if (!pending.getId().equals(questionId)) {
             throw new ServiceException(409, "APPROVAL_EXPIRED", "审批问题已失效: " + questionId);
         }
@@ -157,24 +158,52 @@ public class SessionManager {
         return execute(sessionId, null, decisionSet, pendingCalls, false);
     }
 
+    private static void requireQuestionId(String questionId) {
+        if (questionId == null || questionId.isBlank()) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "questionId 不能为空");
+        }
+    }
+
+    private static void requireDecisions(List<ToolDecision> decisions) {
+        if (decisions == null) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "decisions 不能为空");
+        }
+    }
+
+    private SessionEvent requirePendingApproval(String sessionId) {
+        TurnStatus status = turns.status(sessionId);
+        if (!status.isParked()) {
+            throw new ServiceException(409, "NOT_WAITING_APPROVAL",
+                "会话当前不在等待审批状态: " + sessionId);
+        }
+        SessionEvent pending = turns.pendingQuestion(sessionId);
+        if (pending == null) {
+            throw new ServiceException(409, "APPROVAL_EXPIRED", "缺少待审批问题: " + sessionId);
+        }
+        return pending;
+    }
+
     public SessionState state(String sessionId) {
         requireSession(sessionId);
         TurnStatus status = turns.status(sessionId);
-        PendingApproval pending = null;
-        if (status.isParked()) {
-            SessionEvent event = turns.pendingQuestion(sessionId);
-            if (event != null) {
-                ToolConfirmationQuestion question = ToolConfirmationQuestion.from(event);
-                List<ApprovalToolCall> calls = question.toolCalls().stream()
-                    .map(call -> new ApprovalToolCall(call.key(), call.name(),
-                        call.arguments(), call.awaitingDecision()))
-                    .toList();
-                pending = new PendingApproval(event.getId(), calls);
-            }
-        }
+        PendingApproval pending = status.isParked()
+            ? pendingApproval(sessionId) : null;
         StopReason stopReason = status.stopReason();
         return new SessionState(status.status().name(),
             stopReason == null ? null : stopReason.name(), pending);
+    }
+
+    private PendingApproval pendingApproval(String sessionId) {
+        SessionEvent event = turns.pendingQuestion(sessionId);
+        if (event == null) {
+            return null;
+        }
+        ToolConfirmationQuestion question = ToolConfirmationQuestion.from(event);
+        List<ApprovalToolCall> calls = question.toolCalls().stream()
+            .map(call -> new ApprovalToolCall(call.key(), call.name(),
+                call.arguments(), call.awaitingDecision()))
+            .toList();
+        return new PendingApproval(event.getId(), calls);
     }
 
     public void cancel(String sessionId) {
@@ -187,6 +216,10 @@ public class SessionManager {
         if (status.isRunning()) {
             turns.stop(sessionId, "用户取消");
         }
+        notifyCancellation(sessionId);
+    }
+
+    private void notifyCancellation(String sessionId) {
         Sinks.Empty<Void> cancellation = cancellations.get(sessionId);
         if (cancellation != null) {
             cancellation.tryEmitEmpty();
@@ -196,73 +229,108 @@ public class SessionManager {
     private Flux<StreamEvent> execute(String sessionId, String text,
                                       ToolCallDecisions resumeDecisions,
                                       List<AssistantMessage.ToolCall> pendingCalls, boolean newTurn) {
+        Sinks.Empty<Void> cancellation = registerCancellation(sessionId);
+        Flux<StreamEvent> events = Flux.defer(() ->
+                stream(sessionId, text, resumeDecisions, pendingCalls, newTurn))
+            .onErrorResume(error -> mapError(error, sessionId))
+            .takeUntilOther(cancellation.asMono());
+        return events.doFinally(signal -> cancellations.remove(sessionId, cancellation));
+    }
+
+    private Sinks.Empty<Void> registerCancellation(String sessionId) {
         Sinks.Empty<Void> cancellation = Sinks.empty();
         if (cancellations.putIfAbsent(sessionId, cancellation) != null) {
             throw new ServiceException(409, "AGENT_BUSY",
                 "会话正在运行中: " + sessionId);
         }
-        Flux<StreamEvent> events = Flux.defer(() -> {
-            Queue<StreamEvent> toolEvents = new ConcurrentLinkedQueue<>();
-            ToolResultObserver observer = pendingCalls.isEmpty()
-                ? null : new ToolResultObserver(pendingCalls, toolEvents);
-            PartialReplyAdvisor partialReply = new PartialReplyAdvisor(sessions, sessionId);
-            ChatClient.ChatClientRequestSpec spec = chatClient.prompt();
-            if (newTurn) {
-                spec.user(text);
-                spec.advisors(SessionAdvisors.session(sessionId));
-            } else {
-                spec.advisors(TurnStatusAdvisor.decisions(sessionId, resumeDecisions));
+        return cancellation;
+    }
+
+    private static Flux<StreamEvent> mapError(Throwable error, String sessionId) {
+        ServiceException serviceError = toServiceException(error, sessionId);
+        if (serviceError != null) {
+            return Flux.error(serviceError);
+        }
+        return Flux.just(EventMapper.error(error));
+    }
+
+    private Flux<StreamEvent> stream(String sessionId, String text,
+                                     ToolCallDecisions resumeDecisions,
+                                     List<AssistantMessage.ToolCall> pendingCalls,
+                                     boolean newTurn) {
+        Queue<StreamEvent> toolEvents = new ConcurrentLinkedQueue<>();
+        StreamState state = new StreamState();
+        ChatClient.ChatClientRequestSpec spec = buildRequest(
+            sessionId, text, resumeDecisions, pendingCalls, newTurn, toolEvents);
+        return spec.stream().chatClientResponse()
+            .concatMapIterable(response -> mapChunk(response, toolEvents, state))
+            .concatWith(Flux.defer(() ->
+                Flux.fromIterable(tailEvents(sessionId, toolEvents, state))));
+    }
+
+    private ChatClient.ChatClientRequestSpec buildRequest(
+        String sessionId, String text, ToolCallDecisions resumeDecisions,
+        List<AssistantMessage.ToolCall> pendingCalls, boolean newTurn,
+        Queue<StreamEvent> toolEvents) {
+        ChatClient.ChatClientRequestSpec spec = chatClient.prompt();
+        if (newTurn) {
+            spec.user(text);
+            spec.advisors(SessionAdvisors.session(sessionId));
+        } else {
+            spec.advisors(TurnStatusAdvisor.decisions(sessionId, resumeDecisions));
+        }
+        PartialReplyAdvisor partialReply = new PartialReplyAdvisor(sessions, sessionId);
+        ToolResultEventAdvisor toolResultAdvisor = pendingCalls.isEmpty()
+            ? null : new ToolResultEventAdvisor(pendingCalls, toolEvents);
+        spec.advisors(advisors -> {
+            advisors.advisors(partialReply);
+            if (toolResultAdvisor != null) {
+                advisors.advisors(toolResultAdvisor);
             }
-            spec.advisors(advisors -> {
-                advisors.advisors(partialReply);
-                if (observer != null) {
-                    advisors.advisors(observer);
-                }
-            });
-            AtomicReference<ChatResponse> paused = new AtomicReference<>();
-            AtomicReference<String> finishReason = new AtomicReference<>();
-            return spec.stream().chatClientResponse()
-                .concatMapIterable(response -> {
-                    List<StreamEvent> eventsInChunk = new ArrayList<>();
-                    drain(toolEvents, eventsInChunk);
-                    ChatResponse chat = response.chatResponse();
-                    if (chat != null) {
-                        Generation result = chat.getResult();
-                        ChatGenerationMetadata metadata =
-                            result == null ? null : result.getMetadata();
-                        if (metadata != null) {
-                            String reason = metadata.getFinishReason();
-                            if (reason != null && !reason.isBlank()) {
-                                finishReason.set(reason);
-                            }
-                        }
-                        if (ToolCallDecisions.isAwaitingDecision(chat)) {
-                            paused.set(chat);
-                        }
-                    }
-                    eventsInChunk.addAll(EventMapper.fromResponse(chat));
-                    return eventsInChunk;
-                })
-                .concatWith(Flux.defer(() -> {
-                    List<StreamEvent> tail = new ArrayList<>();
-                    drain(toolEvents, tail);
-                    if (paused.get() == null) {
-                        tail.add(EventMapper.done(finishReason.get()));
-                    } else {
-                        tail.add(approvalRequired(sessionId));
-                    }
-                    return Flux.fromIterable(tail);
-                }));
-        })
-            .onErrorResume(error -> {
-                ServiceException serviceError = toServiceException(error, sessionId);
-                if (serviceError != null) {
-                    return Flux.error(serviceError);
-                }
-                return Flux.just(EventMapper.error(error));
-            })
-            .takeUntilOther(cancellation.asMono());
-        return events.doFinally(signal -> cancellations.remove(sessionId, cancellation));
+        });
+        return spec;
+    }
+
+    private static List<StreamEvent> mapChunk(ChatClientResponse response,
+                                              Queue<StreamEvent> toolEvents,
+                                              StreamState state) {
+        List<StreamEvent> events = new ArrayList<>();
+        drain(toolEvents, events);
+        ChatResponse chat = response.chatResponse();
+        if (chat == null) {
+            return events;
+        }
+        recordFinishReason(chat, state);
+        if (ToolCallDecisions.isAwaitingDecision(chat)) {
+            state.paused.set(chat);
+        }
+        events.addAll(EventMapper.fromResponse(chat));
+        return events;
+    }
+
+    private static void recordFinishReason(ChatResponse chat, StreamState state) {
+        Generation result = chat.getResult();
+        if (result == null) {
+            return;
+        }
+        ChatGenerationMetadata metadata = result.getMetadata();
+        String reason = metadata.getFinishReason();
+        if (reason == null || reason.isBlank()) {
+            return;
+        }
+        state.finishReason.set(reason);
+    }
+
+    private List<StreamEvent> tailEvents(String sessionId, Queue<StreamEvent> toolEvents,
+                                         StreamState state) {
+        List<StreamEvent> tail = new ArrayList<>();
+        drain(toolEvents, tail);
+        if (state.paused.get() == null) {
+            tail.add(EventMapper.done(state.finishReason.get()));
+        } else {
+            tail.add(approvalRequired(sessionId));
+        }
+        return tail;
     }
 
     private StreamEvent approvalRequired(String sessionId) {
@@ -271,30 +339,38 @@ public class SessionManager {
             throw new IllegalStateException("缺少待审批问题: " + sessionId);
         }
         ToolConfirmationQuestion question = ToolConfirmationQuestion.from(pending);
-        List<Map<String, Object>> calls = new ArrayList<>(question.toolCalls().size());
-        for (ToolConfirmationQuestion.ToolCall call : question.toolCalls()) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("key", call.key());
-            item.put("name", call.name());
-            item.put("arguments", call.arguments());
-            item.put("awaiting_decision", call.awaitingDecision());
-            calls.add(item);
-        }
+        List<Map<String, Object>> calls = question.toolCalls().stream()
+            .map(SessionManager::approvalToolCall)
+            .toList();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("question_id", pending.getId());
         payload.put("tool_calls", calls);
         return StreamEvent.of(EventMapper.APPROVAL_REQUIRED, payload);
     }
 
+    private static Map<String, Object> approvalToolCall(
+        ToolConfirmationQuestion.ToolCall call) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("key", call.key());
+        item.put("name", call.name());
+        item.put("arguments", call.arguments());
+        item.put("awaiting_decision", call.awaitingDecision());
+        return item;
+    }
+
     private Session requireSession(String sessionId) {
-        if (sessionId == null || sessionId.isBlank()) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "sessionId 不能为空");
-        }
+        requireSessionId(sessionId);
         Session session = sessions.findById(sessionId);
         if (session == null) {
             throw new ServiceException(404, "SESSION_NOT_FOUND", "会话不存在: " + sessionId);
         }
         return session;
+    }
+
+    private static void requireSessionId(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "sessionId 不能为空");
+        }
     }
 
     private List<AssistantMessage.ToolCall> pendingCalls(String sessionId) {
@@ -310,45 +386,67 @@ public class SessionManager {
 
     private static ToolCallDecisions toDecisions(ToolConfirmationQuestion question,
                                                  List<ToolDecision> requested) {
-        Map<String, ToolDecision> byKey = new LinkedHashMap<>();
-        for (ToolDecision decision : requested) {
-            if (decision == null) {
-                throw new ServiceException(400, "INVALID_DECISIONS", "工具决定不能为空");
-            }
-            if (byKey.put(decision.toolCallId(), decision) != null) {
-                throw new ServiceException(400, "INVALID_DECISIONS",
-                    "重复的工具决定: " + decision.toolCallId());
-            }
-        }
-        Map<String, Boolean> awaiting = new LinkedHashMap<>();
-        for (ToolConfirmationQuestion.ToolCall call : question.toolCalls()) {
-            awaiting.put(call.key(), call.awaitingDecision());
-        }
-        for (String key : byKey.keySet()) {
-            if (!awaiting.containsKey(key)) {
-                throw new ServiceException(400, "INVALID_DECISIONS", "未知的工具调用: " + key);
-            }
-        }
+        Map<String, ToolDecision> byKey = indexDecisions(requested);
+        requireKnownCalls(byKey, question);
         List<ToolCallDecision> decisions = new ArrayList<>(question.toolCalls().size());
         for (ToolConfirmationQuestion.ToolCall call : question.toolCalls()) {
-            if (!call.awaitingDecision()) {
-                decisions.add(ToolCallDecision.allow(call.key()));
-                continue;
-            }
-            ToolDecision decision = byKey.get(call.key());
-            if (decision == null) {
-                throw new ServiceException(400, "INVALID_DECISIONS",
-                    "缺少工具调用的决定: " + call.key());
-            }
-            if (decision.approved()) {
-                decisions.add(ToolCallDecision.allow(call.key()));
-            } else {
-                String message = decision.message();
-                decisions.add(message == null || message.isBlank()
-                    ? ToolCallDecision.deny(call.key()) : ToolCallDecision.deny(call.key(), message));
-            }
+            decisions.add(toDecision(call, byKey));
         }
         return new ToolCallDecisions(decisions);
+    }
+
+    private static Map<String, ToolDecision> indexDecisions(List<ToolDecision> requested) {
+        Map<String, ToolDecision> byKey = new LinkedHashMap<>();
+        for (ToolDecision decision : requested) {
+            addDecision(byKey, decision);
+        }
+        return byKey;
+    }
+
+    private static void addDecision(Map<String, ToolDecision> byKey, ToolDecision decision) {
+        if (decision == null) {
+            throw new ServiceException(400, "INVALID_DECISIONS", "工具决定不能为空");
+        }
+        if (byKey.put(decision.toolCallId(), decision) != null) {
+            throw new ServiceException(400, "INVALID_DECISIONS",
+                "重复的工具决定: " + decision.toolCallId());
+        }
+    }
+
+    private static void requireKnownCalls(Map<String, ToolDecision> byKey,
+                                          ToolConfirmationQuestion question) {
+        Set<String> known = question.toolCalls().stream()
+            .map(ToolConfirmationQuestion.ToolCall::key)
+            .collect(Collectors.toSet());
+        for (String key : byKey.keySet()) {
+            if (!known.contains(key)) {
+                throw new ServiceException(400, "INVALID_DECISIONS",
+                    "未知的工具调用: " + key);
+            }
+        }
+    }
+
+    private static ToolCallDecision toDecision(ToolConfirmationQuestion.ToolCall call,
+                                               Map<String, ToolDecision> byKey) {
+        if (!call.awaitingDecision()) {
+            return ToolCallDecision.allow(call.key());
+        }
+        ToolDecision decision = byKey.get(call.key());
+        if (decision == null) {
+            throw new ServiceException(400, "INVALID_DECISIONS",
+                "缺少工具调用的决定: " + call.key());
+        }
+        if (decision.approved()) {
+            return ToolCallDecision.allow(call.key());
+        }
+        return deniedDecision(call.key(), decision.message());
+    }
+
+    private static ToolCallDecision deniedDecision(String key, String message) {
+        if (message == null || message.isBlank()) {
+            return ToolCallDecision.deny(key);
+        }
+        return ToolCallDecision.deny(key, message);
     }
 
     static ServiceException toServiceException(Throwable error, String sessionId) {
@@ -356,28 +454,26 @@ public class SessionManager {
         if (serviceError != null) {
             return serviceError;
         }
-        if (findCause(error, TurnInProgressException.class) != null) {
-            return new ServiceException(409, "AGENT_BUSY",
-                "会话正在运行中: " + sessionId);
+        return turnError(error, sessionId);
+    }
+
+    private static ServiceException turnError(Throwable error, String sessionId) {
+        for (CauseMapping mapping : TURN_ERRORS) {
+            if (findCause(error, mapping.type()) != null) {
+                return new ServiceException(409, mapping.code(),
+                    mapping.messagePrefix() + ": " + sessionId);
+            }
         }
-        if (findCause(error, TurnParkedException.class) != null) {
-            return new ServiceException(409, "APPROVAL_PENDING",
-                "当前会话正在等待审批: " + sessionId);
-        }
-        if (findCause(error, TurnNoLongerRunsException.class) != null) {
-            return new ServiceException(409, "TURN_ENDED",
-                "会话回合已结束: " + sessionId);
-        }
-        if (findCause(error, TurnStoppedException.class) != null) {
-            return new ServiceException(409, "TURN_STOPPED",
-                "会话回合已停止: " + sessionId);
-        }
+        return notParkedError(error, sessionId);
+    }
+
+    private static ServiceException notParkedError(Throwable error, String sessionId) {
         IllegalStateException stateError = findCause(error, IllegalStateException.class);
-        if (stateError != null && isNotParked(stateError)) {
-            return new ServiceException(409, "NOT_WAITING_APPROVAL",
-                "会话当前不在等待审批状态: " + sessionId);
+        if (stateError == null || !isNotParked(stateError)) {
+            return null;
         }
-        return null;
+        return new ServiceException(409, "NOT_WAITING_APPROVAL",
+            "会话当前不在等待审批状态: " + sessionId);
     }
 
     private static boolean isNotParked(IllegalStateException error) {
@@ -410,10 +506,21 @@ public class SessionManager {
     private static List<ToolCallback> callbacks(List<ToolCallbackProvider> providers) {
         List<ToolCallback> callbacks = new ArrayList<>();
         if (providers != null) {
-            providers.forEach(provider -> callbacks.addAll(List.of(provider.getToolCallbacks())));
+            for (ToolCallbackProvider provider : providers) {
+                callbacks.addAll(List.of(provider.getToolCallbacks()));
+            }
         }
         callbacks.addAll(List.of(ToolCallbacks.from(new TimeTool())));
         return List.copyOf(callbacks);
+    }
+
+    private static final class StreamState {
+        private final AtomicReference<ChatResponse> paused = new AtomicReference<>();
+        private final AtomicReference<String> finishReason = new AtomicReference<>();
+    }
+
+    private record CauseMapping(Class<? extends Throwable> type, String code,
+                                String messagePrefix) {
     }
 
     public record ToolDecision(String toolCallId, boolean approved, String message) {

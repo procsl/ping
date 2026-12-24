@@ -77,13 +77,17 @@ public class SessionController {
     @GetMapping("/{sessionId}/messages")
     public List<MessageView> messages(@PathVariable String sessionId) {
         return sessions.findMessages(sessionId).stream()
-            .map(message -> new MessageView(
-                message.getMessageType().getValue(),
-                message.getText(),
-                reasoning(message),
-                toolCalls(message),
-                interrupted(message)))
+            .map(this::viewMessage)
             .toList();
+    }
+
+    private MessageView viewMessage(Message message) {
+        return new MessageView(
+            message.getMessageType().getValue(),
+            message.getText(),
+            reasoning(message),
+            toolCalls(message),
+            interrupted(message));
     }
 
     private static boolean interrupted(Message message) {
@@ -129,13 +133,19 @@ public class SessionController {
     }
 
     private SessionView view(Session session) {
-        Object title = session.metadata() == null
-            ? null : session.metadata().get("title");
         return new SessionView(
             session.id(),
-            title == null ? "新会话" : title.toString(),
+            title(session),
             session.createdAt(),
             session.expiresAt());
+    }
+
+    private static String title(Session session) {
+        if (session.metadata() == null) {
+            return "新会话";
+        }
+        Object title = session.metadata().get("title");
+        return title == null ? "新会话" : title.toString();
     }
 
     public record CreateSession(String title) {

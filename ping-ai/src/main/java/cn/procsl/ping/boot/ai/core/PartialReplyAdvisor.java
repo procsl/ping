@@ -67,15 +67,25 @@ final class PartialReplyAdvisor implements StreamAdvisor {
             return;
         }
         AssistantMessage output = result.getOutput();
-        if (output == null) {
+        for (MessagePart part : output.getParts()) {
+            appendPart(part, text, reasoning);
+        }
+    }
+
+    private static void appendPart(MessagePart part, StringBuilder text,
+                                   StringBuilder reasoning) {
+        if (part instanceof TextPart delta) {
+            appendIfPresent(text, delta.text());
             return;
         }
-        for (MessagePart part : output.getParts()) {
-            if (part instanceof TextPart delta && delta.text() != null) {
-                text.append(delta.text());
-            } else if (part instanceof ReasoningPart delta && delta.text() != null) {
-                reasoning.append(delta.text());
-            }
+        if (part instanceof ReasoningPart delta) {
+            appendIfPresent(reasoning, delta.text());
+        }
+    }
+
+    private static void appendIfPresent(StringBuilder target, String value) {
+        if (value != null) {
+            target.append(value);
         }
     }
 
@@ -86,6 +96,15 @@ final class PartialReplyAdvisor implements StreamAdvisor {
         if (!persisted.compareAndSet(false, true)) {
             return;
         }
+        try {
+            sessions.appendMessage(sessionId, interruptedMessage(text, reasoning));
+        } catch (RuntimeException error) {
+            log.warn("保存部分回复失败, sessionId={}: {}", sessionId, error.getMessage());
+        }
+    }
+
+    private static AssistantMessage interruptedMessage(StringBuilder text,
+                                                       StringBuilder reasoning) {
         List<MessagePart> parts = new ArrayList<>();
         if (!text.isEmpty()) {
             parts.add(TextPart.of(text.toString()));
@@ -93,14 +112,9 @@ final class PartialReplyAdvisor implements StreamAdvisor {
         if (!reasoning.isEmpty()) {
             parts.add(ReasoningPart.of(reasoning.toString()));
         }
-        AssistantMessage message = AssistantMessage.builder()
+        return AssistantMessage.builder()
             .parts(parts)
             .properties(Map.of(SessionManager.INTERRUPTED_METADATA, true))
             .build();
-        try {
-            sessions.appendMessage(sessionId, message);
-        } catch (RuntimeException error) {
-            log.warn("保存部分回复失败, sessionId={}: {}", sessionId, error.getMessage());
-        }
     }
 }

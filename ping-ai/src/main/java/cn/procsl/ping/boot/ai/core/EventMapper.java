@@ -34,66 +34,98 @@ final class EventMapper {
     }
 
     static List<StreamEvent> fromResponse(ChatResponse response) {
-        if (response == null) {
-            return List.of();
-        }
-        Generation result = response.getResult();
-        if (result == null) {
-            return List.of();
-        }
-        AssistantMessage output = result.getOutput();
+        AssistantMessage output = output(response);
         if (output == null) {
             return List.of();
         }
         List<StreamEvent> events = new ArrayList<>();
+        appendDeltas(output, events);
+        appendToolCalls(output, events);
+        appendUsage(response, events);
+        return events;
+    }
+
+    private static AssistantMessage output(ChatResponse response) {
+        if (response == null) {
+            return null;
+        }
+        Generation result = response.getResult();
+        if (result == null) {
+            return null;
+        }
+        return result.getOutput();
+    }
+
+    private static void appendDeltas(AssistantMessage output, List<StreamEvent> events) {
         for (MessagePart part : output.getParts()) {
-            if (part instanceof TextPart text) {
-                String value = text.text();
-                if (value != null && !value.isEmpty()) {
-                    events.add(textDelta(value));
-                }
-            } else if (part instanceof ReasoningPart reasoning) {
-                String value = reasoning.text();
-                if (value != null && !value.isEmpty()) {
-                    events.add(reasoningDelta(value));
-                }
+            StreamEvent event = delta(part);
+            if (event != null) {
+                events.add(event);
             }
         }
+    }
+
+    private static StreamEvent delta(MessagePart part) {
+        if (part instanceof TextPart text) {
+            return textDeltaOrNull(text.text());
+        }
+        if (part instanceof ReasoningPart reasoning) {
+            return reasoningDeltaOrNull(reasoning.text());
+        }
+        return null;
+    }
+
+    private static StreamEvent textDeltaOrNull(String value) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        return textDelta(value);
+    }
+
+    private static StreamEvent reasoningDeltaOrNull(String value) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        return reasoningDelta(value);
+    }
+
+    private static void appendToolCalls(AssistantMessage output, List<StreamEvent> events) {
         for (AssistantMessage.ToolCall call : output.getToolCalls()) {
             Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("id", call.id() == null ? "" : call.id());
-            payload.put("name", call.name() == null ? "" : call.name());
-            payload.put("arguments", call.arguments() == null ? "" : call.arguments());
+            payload.put("id", nullToEmpty(call.id()));
+            payload.put("name", nullToEmpty(call.name()));
+            payload.put("arguments", nullToEmpty(call.arguments()));
             events.add(StreamEvent.of(TOOL_CALL, payload));
         }
+    }
+
+    private static void appendUsage(ChatResponse response, List<StreamEvent> events) {
         StreamEvent usage = usage(response);
         if (usage != null) {
             events.add(usage);
         }
-        return events;
     }
 
     static StreamEvent toolResult(ToolResultPart part) {
         var response = part.toToolResponse();
-        String result = response.responseData() == null ? "" : response.responseData();
-        boolean error = part.isError() || ToolErrors.isError(result);
-        if (ToolErrors.isError(result)) {
+        String result = nullToEmpty(response.responseData());
+        boolean resultError = ToolErrors.isError(result);
+        if (resultError) {
             result = ToolErrors.strip(result);
         }
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("id", response.id() == null ? "" : response.id());
-        payload.put("name", response.name() == null ? "" : response.name());
+        payload.put("id", nullToEmpty(response.id()));
+        payload.put("name", nullToEmpty(response.name()));
         payload.put("result", result);
-        payload.put("is_error", error);
+        payload.put("is_error", part.isError() || resultError);
         return StreamEvent.of(TOOL_RESULT, payload);
     }
 
     static StreamEvent usage(ChatResponse response) {
-        if (response == null || response.getMetadata() == null
-            || response.getMetadata().getUsage() == null) {
+        var source = usageSource(response);
+        if (source == null) {
             return null;
         }
-        org.springframework.ai.chat.metadata.Usage source = response.getMetadata().getUsage();
         int prompt = token(source.getPromptTokens());
         int completion = token(source.getCompletionTokens());
         int total = token(source.getTotalTokens());
@@ -105,6 +137,14 @@ final class EventMapper {
         payload.put(COMPLETION_TOKENS, completion);
         payload.put(TOTAL_TOKENS, total);
         return StreamEvent.of(USAGE, payload);
+    }
+
+    private static org.springframework.ai.chat.metadata.Usage usageSource(ChatResponse response) {
+        if (response == null) {
+            return null;
+        }
+        var metadata = response.getMetadata();
+        return metadata.getUsage();
     }
 
     static StreamEvent textDelta(String text) {
@@ -120,21 +160,34 @@ final class EventMapper {
     }
 
     static StreamEvent done(String finishReason) {
-        String reason = finishReason == null || finishReason.isBlank()
-            ? "stop" : finishReason.toLowerCase(Locale.ROOT);
-        if ("end_turn".equals(reason)) {
-            reason = "stop";
+        return StreamEvent.of(DONE, Map.of("reason", normalizeReason(finishReason)));
+    }
+
+    private static String normalizeReason(String finishReason) {
+        if (finishReason == null || finishReason.isBlank()) {
+            return "stop";
         }
-        return StreamEvent.of(DONE, Map.of("reason", reason));
+        String reason = finishReason.toLowerCase(Locale.ROOT);
+        return "end_turn".equals(reason) ? "stop" : reason;
     }
 
     static StreamEvent error(Throwable error) {
         Throwable cause = rootCause(error);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("code", "AGENT_ERROR");
-        payload.put("message", cause == null || cause.getMessage() == null
-            ? "未知错误" : cause.getMessage());
+        payload.put("message", errorMessage(cause));
         return StreamEvent.of(ERROR, payload);
+    }
+
+    private static String errorMessage(Throwable error) {
+        if (error == null || error.getMessage() == null) {
+            return "未知错误";
+        }
+        return error.getMessage();
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 
     private static int token(Integer value) {
@@ -144,8 +197,7 @@ final class EventMapper {
     private static Throwable rootCause(Throwable error) {
         Throwable current = error;
         while (current != null && current.getCause() != null
-            && current.getMessage() != null
-            && current.getMessage().equals("Stream processing failed")) {
+            && "Stream processing failed".equals(current.getMessage())) {
             current = current.getCause();
         }
         return current;

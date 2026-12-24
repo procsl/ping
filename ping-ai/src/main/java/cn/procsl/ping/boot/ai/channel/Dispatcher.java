@@ -46,28 +46,37 @@ public class Dispatcher {
     @PostConstruct
     public void scanHandlers() {
         for (Object bean : applicationContext.getBeansOfType(Object.class).values()) {
-            if (bean == this) {
-                continue;
-            }
-            Class<?> targetClass = AopUtils.getTargetClass(bean);
-            for (Method method : ReflectionUtils.getAllDeclaredMethods(targetClass)) {
-                Mapping mapping = method.getAnnotation(Mapping.class);
-                if (mapping == null) {
-                    continue;
-                }
-                String httpMethod = mapping.method().toUpperCase(Locale.ROOT);
-                PathPattern pattern = PathPattern.parse(mapping.value());
-                boolean duplicate = handlers.stream().anyMatch(handler ->
-                    handler.httpMethod().equals(httpMethod)
-                        && handler.pattern().pattern().equals(pattern.pattern()));
-                if (duplicate) {
-                    throw new IllegalStateException(
-                        "重复的通道映射: " + httpMethod + " " + pattern.pattern());
-                }
-                handlers.add(new HandlerMethod(bean, httpMethod, method, pattern));
+            if (bean != this) {
+                scanBean(bean);
             }
         }
         log.info("[CHANNEL] registered {} handler(s)", handlers.size());
+    }
+
+    private void scanBean(Object bean) {
+        Class<?> targetClass = AopUtils.getTargetClass(bean);
+        for (Method method : ReflectionUtils.getAllDeclaredMethods(targetClass)) {
+            Mapping mapping = method.getAnnotation(Mapping.class);
+            if (mapping != null) {
+                register(bean, method, mapping);
+            }
+        }
+    }
+
+    private void register(Object bean, Method method, Mapping mapping) {
+        String httpMethod = mapping.method().toUpperCase(Locale.ROOT);
+        PathPattern pattern = PathPattern.parse(mapping.value());
+        if (exists(httpMethod, pattern)) {
+            throw new IllegalStateException(
+                "重复的通道映射: " + httpMethod + " " + pattern.pattern());
+        }
+        handlers.add(new HandlerMethod(bean, httpMethod, method, pattern));
+    }
+
+    private boolean exists(String httpMethod, PathPattern pattern) {
+        return handlers.stream().anyMatch(handler ->
+            handler.httpMethod().equals(httpMethod)
+                && handler.pattern().pattern().equals(pattern.pattern()));
     }
 
     /** 处理一个入站请求；普通返回值写一帧，{@link Flux} 写多帧。 */
@@ -85,19 +94,8 @@ public class Dispatcher {
         String requestId = parameters.requestId();
         String path = parameters.path();
         try {
-            if (requestId == null || requestId.isBlank()) {
-                throw new IllegalArgumentException("request_id 不能为空");
-            }
-            if (path == null || !path.startsWith("/")) {
-                throw new IllegalArgumentException("path 必须以 / 开头");
-            }
-
-            String method = parameters.method();
-            if (method == null || method.isBlank()) {
-                method = "GET";
-            }
-            method = method.toUpperCase(Locale.ROOT);
-
+            validate(parameters);
+            String method = normalizedMethod(parameters.method());
             Match match = match(method, path);
             if (match == null) {
                 exchange.writer().write(error(requestId, path, 404, "NOT_FOUND",
@@ -105,47 +103,82 @@ public class Dispatcher {
                 return;
             }
 
-            Exchange resolved = new Exchange(
-                new Exchange.Parameters(
-                    parameters.sessionId(), requestId, method, path,
-                    parameters.headers(), parameters.body(), match.variables()),
-                exchange.writer(), exchange.requester());
-
+            Exchange resolved = resolveExchange(exchange, match, method);
             Object result = invoke(match.handler(), resolved);
-            if (result instanceof Flux<?> flux) {
-                Flux<?> stream = flux;
-                if (exchange.requester() != null) {
-                    stream = flux.contextWrite(context ->
-                        context.put(RequesterProxy.CONTEXT_KEY, exchange.requester()));
-                }
-                sendStream(exchange.writer(), requestId, path, stream);
-            } else {
-                exchange.writer().write(frame(requestId, path, 200, null, true, result));
-            }
+            writeResult(exchange, requestId, path, result);
         } catch (InvocationTargetException ex) {
-            Throwable cause = ex.getTargetException();
-            if (cause instanceof ServiceException serviceError) {
-                log.debug("[CHANNEL] service rejected: {}", serviceError.getMessage());
-                exchange.writer().write(error(requestId, "", serviceError.getStatusCode(),
-                    serviceError.getCode(), message(cause)));
-                return;
-            }
-            if (cause instanceof IllegalArgumentException) {
-                log.debug("[CHANNEL] invalid argument: {}", cause.getMessage());
-                exchange.writer().write(error(requestId, "", 400,
-                    "INVALID_ARGUMENT", message(cause)));
-                return;
-            }
-            int statusCode = cause instanceof Requester.RequestException requestError
-                ? requestError.statusCode() : 500;
-            log.warn("[CHANNEL] handler failed: {}", cause.getMessage(), cause);
-            exchange.writer().write(error(requestId, "", statusCode,
-                statusCode == 404 ? "NOT_FOUND" : "CHANNEL_ERROR", message(cause)));
+            handleInvocationFailure(exchange, requestId, ex.getTargetException());
         } catch (Exception ex) {
             log.debug("[CHANNEL] request rejected: {}", ex.getMessage());
             exchange.writer().write(error(requestId, "", 400,
                 "INVALID_ARGUMENT", message(ex)));
         }
+    }
+
+    private static void validate(Exchange.Parameters parameters) {
+        requireText(parameters.requestId(), "request_id 不能为空");
+        requirePath(parameters.path());
+    }
+
+    private static void requireText(String value, String message) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+
+    private static void requirePath(String path) {
+        if (path == null || !path.startsWith("/")) {
+            throw new IllegalArgumentException("path 必须以 / 开头");
+        }
+    }
+
+    private static String normalizedMethod(String method) {
+        if (method == null || method.isBlank()) {
+            return "GET";
+        }
+        return method.toUpperCase(Locale.ROOT);
+    }
+
+    private static Exchange resolveExchange(Exchange exchange, Match match, String method) {
+        Exchange.Parameters parameters = exchange.parameters();
+        Exchange.Parameters resolved = new Exchange.Parameters(
+            parameters.sessionId(), parameters.requestId(), method, parameters.path(),
+            parameters.headers(), parameters.body(), match.variables());
+        return new Exchange(resolved, exchange.writer(), exchange.requester());
+    }
+
+    private void writeResult(Exchange exchange, String requestId, String path, Object result) {
+        if (!(result instanceof Flux<?> flux)) {
+            exchange.writer().write(frame(requestId, path, 200, null, true, result));
+            return;
+        }
+        Flux<?> stream = flux;
+        Requester requester = exchange.requester();
+        if (requester != null) {
+            stream = flux.contextWrite(context ->
+                context.put(RequesterProxy.CONTEXT_KEY, requester));
+        }
+        sendStream(exchange.writer(), requestId, path, stream);
+    }
+
+    private void handleInvocationFailure(Exchange exchange, String requestId, Throwable cause) {
+        if (cause instanceof ServiceException serviceError) {
+            log.debug("[CHANNEL] service rejected: {}", serviceError.getMessage());
+            exchange.writer().write(error(requestId, "", serviceError.getStatusCode(),
+                serviceError.getCode(), message(cause)));
+            return;
+        }
+        if (cause instanceof IllegalArgumentException) {
+            log.debug("[CHANNEL] invalid argument: {}", cause.getMessage());
+            exchange.writer().write(error(requestId, "", 400,
+                "INVALID_ARGUMENT", message(cause)));
+            return;
+        }
+        int statusCode = cause instanceof Requester.RequestException requestError
+            ? requestError.statusCode() : 500;
+        log.warn("[CHANNEL] handler failed: {}", cause.getMessage(), cause);
+        exchange.writer().write(error(requestId, "", statusCode,
+            statusCode == 404 ? "NOT_FOUND" : "CHANNEL_ERROR", message(cause)));
     }
 
     private Match match(String method, String path) {
@@ -176,17 +209,24 @@ public class Dispatcher {
     private Object resolve(Parameter parameter, Exchange exchange) {
         PathVariable pathVariable = parameter.getAnnotation(PathVariable.class);
         if (pathVariable != null) {
-            String value = exchange.parameters().pathVariables().get(pathVariable.value());
-            if (value == null) {
-                throw new IllegalArgumentException("缺少路径参数: " + pathVariable.value());
-            }
-            if (parameter.getType() == String.class) {
-                return value;
-            }
-            return json.convertValue(value, parameter.getType());
+            return resolvePath(parameter, pathVariable, exchange);
         }
+        return resolvePayload(parameter.getType(), exchange);
+    }
 
-        Class<?> type = parameter.getType();
+    private Object resolvePath(Parameter parameter, PathVariable pathVariable,
+                               Exchange exchange) {
+        String value = exchange.parameters().pathVariables().get(pathVariable.value());
+        if (value == null) {
+            throw new IllegalArgumentException("缺少路径参数: " + pathVariable.value());
+        }
+        if (parameter.getType() == String.class) {
+            return value;
+        }
+        return json.convertValue(value, parameter.getType());
+    }
+
+    private Object resolvePayload(Class<?> type, Exchange exchange) {
         if (type == Exchange.Parameters.class) {
             return exchange.parameters();
         }
@@ -196,46 +236,62 @@ public class Dispatcher {
         if (type == JsonNode.class) {
             return exchange.parameters().body();
         }
-        if (exchange.parameters().body() == null || exchange.parameters().body().isNull()) {
+        return convertBody(type, exchange);
+    }
+
+    private Object convertBody(Class<?> type, Exchange exchange) {
+        JsonNode body = exchange.parameters().body();
+        if (body == null || body.isNull()) {
             return null;
         }
-        return json.convertValue(exchange.parameters().body(), type);
+        return json.convertValue(body, type);
     }
 
     private void sendStream(Exchange.Writer writer, String requestId,
                             String path, Flux<?> flux) {
         try {
             for (Object item : flux.toIterable()) {
-                String eventType = "message";
-                Object body = item;
-                if (item instanceof ServerSentEvent<?> sse) {
-                    String event = sse.event();
-                    eventType = event == null || event.isBlank()
-                        ? "message" : event;
-                    body = sse.data();
-                }
-                writer.write(frame(requestId, path, 206, eventType, false, body));
+                writer.write(streamFrame(requestId, path, item));
             }
             writer.write(frame(requestId, path, 200, "complete", true, null));
         } catch (RuntimeException ex) {
-            int statusCode = ex instanceof ServiceException serviceError
-                ? serviceError.getStatusCode() : 500;
-            String code = ex instanceof ServiceException serviceError
-                ? serviceError.getCode() : "CHANNEL_STREAM_ERROR";
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("error_code", code);
-            body.put("error_message", message(ex));
-            writer.write(frame(requestId, path, statusCode, "error", true, body));
+            writer.write(streamErrorFrame(requestId, path, ex));
         }
+    }
+
+    private Map<String, Object> streamFrame(String requestId, String path, Object item) {
+        if (item instanceof ServerSentEvent<?> sse) {
+            String event = sse.event();
+            String eventType = event == null || event.isBlank() ? "message" : event;
+            return frame(requestId, path, 206, eventType, false, sse.data());
+        }
+        return frame(requestId, path, 206, "message", false, item);
+    }
+
+    private Map<String, Object> streamErrorFrame(String requestId, String path,
+                                                 RuntimeException error) {
+        int statusCode = 500;
+        String code = "CHANNEL_STREAM_ERROR";
+        if (error instanceof ServiceException serviceError) {
+            statusCode = serviceError.getStatusCode();
+            code = serviceError.getCode();
+        }
+        return frame(requestId, path, statusCode, "error", true,
+            errorBody(code, message(error)));
     }
 
     private Map<String, Object> error(String requestId, String path,
                                       int statusCode, String code, String message) {
+        return frame(requestId == null ? "unknown" : requestId,
+            path == null ? "" : path, statusCode, null, true,
+            errorBody(code, message == null ? "unknown" : message));
+    }
+
+    private static Map<String, Object> errorBody(String code, String message) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("error_code", code);
         body.put("error_message", message == null ? "unknown" : message);
-        return frame(requestId == null ? "unknown" : requestId,
-            path == null ? "" : path, statusCode, null, true, body);
+        return body;
     }
 
     private Map<String, Object> frame(String requestId, String path,
@@ -288,27 +344,37 @@ public class Dispatcher {
         }
 
         Map<String, String> match(String path) {
-            String trimmed = path.startsWith("/") ? path.substring(1) : path;
-            String[] parts = trimmed.isEmpty() ? new String[0] : trimmed.split("/", -1);
+            String[] parts = parts(path);
             if (parts.length != segments.size()) {
                 return null;
             }
 
             Map<String, String> variables = new LinkedHashMap<>();
             for (int index = 0; index < parts.length; index++) {
-                String expected = segments.get(index);
-                if (expected.startsWith("{") && expected.endsWith("}")) {
-                    String name = expected.substring(1, expected.length() - 1);
-                    if (name.isBlank()) {
-                        return null;
-                    }
-                    variables.put(name,
-                        URLDecoder.decode(parts[index], StandardCharsets.UTF_8));
-                } else if (!expected.equals(parts[index])) {
+                if (!matchSegment(index, parts[index], variables)) {
                     return null;
                 }
             }
             return variables;
+        }
+
+        private static String[] parts(String path) {
+            String trimmed = path.startsWith("/") ? path.substring(1) : path;
+            return trimmed.isEmpty() ? new String[0] : trimmed.split("/", -1);
+        }
+
+        private boolean matchSegment(int index, String value,
+                                     Map<String, String> variables) {
+            String expected = segments.get(index);
+            if (!expected.startsWith("{") || !expected.endsWith("}")) {
+                return expected.equals(value);
+            }
+            String name = expected.substring(1, expected.length() - 1);
+            if (name.isBlank()) {
+                return false;
+            }
+            variables.put(name, URLDecoder.decode(value, StandardCharsets.UTF_8));
+            return true;
         }
     }
 }

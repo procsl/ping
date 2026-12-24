@@ -16,8 +16,8 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** 观察当前暂停回合的工具结果并转换为流事件。 */
-final class ToolResultObserver implements BaseAdvisor {
+/** 将当前暂停回合的工具结果匹配并转换为流事件。 */
+final class ToolResultEventAdvisor implements BaseAdvisor {
 
     private static final int ORDER = SessionMemoryAdvisor.DEFAULT_ORDER + 200;
 
@@ -26,7 +26,7 @@ final class ToolResultObserver implements BaseAdvisor {
     private final Set<Integer> emittedCalls = ConcurrentHashMap.newKeySet();
     private final Set<Integer> matchedResults = ConcurrentHashMap.newKeySet();
 
-    ToolResultObserver(List<AssistantMessage.ToolCall> pendingCalls, Queue<StreamEvent> events) {
+    ToolResultEventAdvisor(List<AssistantMessage.ToolCall> pendingCalls, Queue<StreamEvent> events) {
         this.pendingCalls = List.copyOf(Objects.requireNonNull(pendingCalls, "pendingCalls 不能为空"));
         this.events = Objects.requireNonNull(events, "events 不能为空");
     }
@@ -35,21 +35,32 @@ final class ToolResultObserver implements BaseAdvisor {
     public ChatClientRequest before(ChatClientRequest request, AdvisorChain chain) {
         List<ToolResultPart> results = latestResults(request);
         for (int index = 0; index < pendingCalls.size(); index++) {
-            if (emittedCalls.contains(index)) {
-                continue;
-            }
-            AssistantMessage.ToolCall call = pendingCalls.get(index);
-            int resultIndex = matchByOrder(index, call, results);
-            if (resultIndex < 0) {
-                resultIndex = matchById(call, results);
-            }
-            if (resultIndex >= 0) {
-                emittedCalls.add(index);
-                matchedResults.add(resultIndex);
-                events.add(EventMapper.toolResult(results.get(resultIndex)));
-            }
+            emitResult(index, results);
         }
         return request;
+    }
+
+    private void emitResult(int index, List<ToolResultPart> results) {
+        if (emittedCalls.contains(index)) {
+            return;
+        }
+        AssistantMessage.ToolCall call = pendingCalls.get(index);
+        int resultIndex = matchResult(index, call, results);
+        if (resultIndex < 0) {
+            return;
+        }
+        emittedCalls.add(index);
+        matchedResults.add(resultIndex);
+        events.add(EventMapper.toolResult(results.get(resultIndex)));
+    }
+
+    private int matchResult(int index, AssistantMessage.ToolCall call,
+                            List<ToolResultPart> results) {
+        int resultIndex = matchByOrder(index, call, results);
+        if (resultIndex >= 0) {
+            return resultIndex;
+        }
+        return matchById(call, results);
     }
 
     @Override

@@ -23,22 +23,50 @@ public class AgentChannel {
     @Mapping(value = "/v1/ai/sessions/{session_id}/messages", method = "POST")
     public Flux<StreamEvent> send(@PathVariable("session_id") String sessionId,
                                   ChatRequest request) {
-        if (request == null || request.text() == null || request.text().isBlank()) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "text 不能为空");
-        }
-        return sessions.chat(sessionId, request.text());
+        return sessions.chat(sessionId, requireText(request));
     }
 
     @Mapping(value = "/v1/ai/sessions/{session_id}/decisions", method = "POST")
     public Flux<StreamEvent> decide(@PathVariable("session_id") String sessionId,
                                     DecisionRequest request) {
-        if (request == null || request.questionId() == null || request.questionId().isBlank()) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "question_id 不能为空");
+        if (request == null) {
+            throw invalidArgument("question_id 不能为空");
         }
-        if (request.decisions() == null) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "decisions 不能为空");
+        String questionId = requireQuestionId(request.questionId());
+        return sessions.decide(sessionId, questionId, requireDecisions(request.decisions()));
+    }
+
+    private static String requireText(ChatRequest request) {
+        if (request == null) {
+            throw invalidArgument("text 不能为空");
         }
-        return sessions.decide(sessionId, request.questionId(), request.decisions());
+        return requireText(request.text());
+    }
+
+    private static String requireText(String text) {
+        if (text == null || text.isBlank()) {
+            throw invalidArgument("text 不能为空");
+        }
+        return text;
+    }
+
+    private static String requireQuestionId(String questionId) {
+        if (questionId == null || questionId.isBlank()) {
+            throw invalidArgument("question_id 不能为空");
+        }
+        return questionId;
+    }
+
+    private static List<SessionManager.ToolDecision> requireDecisions(
+        List<SessionManager.ToolDecision> decisions) {
+        if (decisions == null) {
+            throw invalidArgument("decisions 不能为空");
+        }
+        return decisions;
+    }
+
+    private static ServiceException invalidArgument(String message) {
+        return new ServiceException(400, "INVALID_ARGUMENT", message);
     }
 
     @Mapping(value = "/v1/ai/sessions/{session_id}/cancel", method = "POST")

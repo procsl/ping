@@ -28,12 +28,20 @@ public record StreamEvent(String type, Map<String, Object> payload) {
     }
 
     private static void requireType(String type) {
-        if (type == null || type.isBlank()) {
+        if (isBlank(type)) {
             throw new IllegalArgumentException("事件 type 不能为空");
         }
-        if (type.length() > MAX_TYPE_LENGTH
-            || !TYPE_PATTERN.matcher(type).matches()) {
+        if (isInvalidFormat(type)) {
             throw new IllegalArgumentException("事件 type 必须为点分小写名称: " + type);
         }
+    }
+
+    private static boolean isBlank(String type) {
+        return type == null || type.isBlank();
+    }
+
+    private static boolean isInvalidFormat(String type) {
+        return type.length() > MAX_TYPE_LENGTH
+            || !TYPE_PATTERN.matcher(type).matches();
     }
 }
