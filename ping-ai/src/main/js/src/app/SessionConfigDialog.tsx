@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import type {
     AgentConfigView,
     ConfigApi,
@@ -10,7 +9,8 @@ import type {
     ToolConfigView,
 } from "../sdk";
 import AgentAvatar from "./AgentAvatar";
-import { CloseIcon, SettingsIcon } from "./icons";
+import { SettingsIcon } from "./icons";
+import { Button, Badge, Dialog, EmptyHint, SectionTitle, Switch } from "./ui";
 
 type Props = {
     open: boolean;
@@ -99,22 +99,6 @@ export default function SessionConfigDialog({
     }, [open, sessionId, configApi, sessionApi, initialAgentId,
         initialToolConfirmations, agents]);
 
-    useEffect(() => {
-        if (!open) {
-            return;
-        }
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Escape" && !saving) {
-                onClose();
-            }
-        };
-        document.addEventListener("keydown", handleKeyDown);
-        return () => document.removeEventListener("keydown", handleKeyDown);
-    }, [onClose, open, saving]);
-
-    if (!open) {
-        return null;
-    }
 
     const modelName = (id: number | null): string => {
         if (id === null) {
@@ -161,44 +145,32 @@ export default function SessionConfigDialog({
         }
     };
 
-    return createPortal(
-        <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--overlay-bg)] backdrop-blur-[2px] sm:items-center sm:p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-label={session ? "会话配置" : "新会话配置"}
-            onClick={event => {
-                if (event.target === event.currentTarget) {
-                    onClose();
-                }
-            }}
-        >
-            <div className="flex max-h-[88vh] w-full max-w-[560px] flex-col overflow-hidden rounded-t-[16px] border border-[var(--border)] bg-[var(--bg-surface)] shadow-[var(--shadow)] sm:max-h-[82vh] sm:rounded-[12px]">
-                <header className="flex shrink-0 items-center gap-2.5 border-b border-[var(--border)] px-4 py-3.5 sm:px-5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)]">
-                        <SettingsIcon className="h-4 w-4"/>
-                    </span>
-                    <div className="min-w-0 flex-1">
-                        <h2 className="text-[14px] font-medium leading-5 text-[var(--fg)]">
-                            {session ? "会话配置" : "新会话配置"}
-                        </h2>
-                        <div className="truncate text-[11px] leading-4 text-[var(--fg-muted)]">
-                            {session
-                                ? `${session.title || "新会话"} · ${session.id.slice(0, 8)}`
-                                : "保存后将应用到新建会话"}
-                        </div>
-                    </div>
-                    <button
-                        type="button"
-                        aria-label="关闭会话配置"
-                        onClick={onClose}
-                        className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 sm:h-8 sm:w-8"
+    return (
+        <Dialog
+            open={open}
+            title={session ? "会话配置" : "新会话配置"}
+            subtitle={session
+                ? `${session.title || "新会话"} · ${session.id.slice(0, 8)}`
+                : "保存后将应用到新建会话"}
+            icon={<SettingsIcon className="h-4 w-4"/>}
+            ariaLabel={session ? "会话配置" : "新会话配置"}
+            busy={saving}
+            footer={(
+                <>
+                    <Button variant="secondary" onClick={onClose}>
+                        取消
+                    </Button>
+                    <Button
+                        variant="primary"
+                        onClick={() => void save()}
+                        disabled={loading || saving || agents.length === 0}
                     >
-                        <CloseIcon className="h-4 w-4"/>
-                    </button>
-                </header>
-
-                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+                        {saving ? "保存中..." : "保存"}
+                    </Button>
+                </>
+            )}
+            onClose={onClose}
+        >
                     {loading ? (
                         <div className="py-12 text-center text-[12px] text-[var(--fg-muted)]">
                             加载中...
@@ -214,9 +186,7 @@ export default function SessionConfigDialog({
                             <section>
                                 <SectionTitle title="Agent"/>
                                 {agents.length === 0 ? (
-                                    <div className="rounded-[10px] border border-dashed border-[var(--border)] px-3 py-6 text-center text-[12px] text-[var(--fg-muted)]">
-                                        还没有 Agent，请先在全局配置中创建
-                                    </div>
+                                    <EmptyHint text="还没有 Agent，请先在全局配置中创建"/>
                                 ) : (
                                     <div className="space-y-2">
                                         {agents.map(agent => {
@@ -241,9 +211,7 @@ export default function SessionConfigDialog({
                                                                 {agent.name}
                                                             </span>
                                                             {agent.defaultAgent && (
-                                                                <span className="rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--fg-muted)]">
-                                                                    默认
-                                                                </span>
+                                                                <Badge>默认</Badge>
                                                             )}
                                                         </span>
                                                         <span className="mt-1 block truncate text-[11px] leading-4 text-[var(--fg-muted)]">
@@ -272,9 +240,7 @@ export default function SessionConfigDialog({
                                     按工具设置调用前是否需要确认；关闭后该工具自动同意执行。
                                 </div>
                                 {tools.length === 0 ? (
-                                    <div className="rounded-[10px] border border-dashed border-[var(--border)] px-3 py-6 text-center text-[12px] text-[var(--fg-muted)]">
-                                        暂无可用工具
-                                    </div>
+                                    <EmptyHint text="暂无可用工具"/>
                                 ) : (
                                     <div className="space-y-2">
                                         {tools.map(tool => {
@@ -295,29 +261,7 @@ export default function SessionConfigDialog({
                                                             </div>
                                                         )}
                                                     </div>
-                                                    <div className="flex shrink-0 flex-col items-end gap-1">
-                                                        <button
-                                                            type="button"
-                                                            role="switch"
-                                                            aria-checked={checked}
-                                                            aria-label={`${tool.name} 调用前确认`}
-                                                            onClick={() => toggleTool(tool.name)}
-                                                            className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors duration-150 ${
-                                                                checked
-                                                                    ? "border-transparent bg-[var(--contrast-bg)]"
-                                                                    : "border-[var(--border)] bg-[var(--fill)]"
-                                                            }`}
-                                                        >
-                                                            <span className={`absolute left-1 top-1 h-4 w-4 rounded-full bg-[var(--bg-surface)] shadow-sm transition-transform duration-150 ${
-                                                                checked
-                                                                    ? "translate-x-5"
-                                                                    : "translate-x-0"
-                                                            }`}/>
-                                                        </button>
-                                                        <span className="text-[10px] text-[var(--fg-muted)]">
-                                                            {checked ? "调用前确认" : "自动同意"}
-                                                        </span>
-                                                    </div>
+                                                    <Switch checked={checked} onChange={() => toggleTool(tool.name)} ariaLabel={`${tool.name} 调用前确认`} label/>
                                                 </div>
                                             );
                                         })}
@@ -326,38 +270,10 @@ export default function SessionConfigDialog({
                             </section>
                         </div>
                     )}
-                </div>
-
-                <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--bg-deep)] px-4 py-3 sm:px-5">
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="inline-flex h-10 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-4 text-[13px] font-medium text-[var(--fg)] transition-colors hover:bg-[var(--fill-soft)] active:scale-[0.99] sm:h-8 sm:text-[12px]"
-                    >
-                        取消
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => void save()}
-                        disabled={loading || saving || agents.length === 0}
-                        className="inline-flex h-10 items-center justify-center rounded-[8px] bg-[var(--contrast-bg)] px-4 text-[13px] font-medium text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-[0.99] disabled:opacity-50 sm:h-8 sm:text-[12px]"
-                    >
-                        {saving ? "保存中..." : "保存"}
-                    </button>
-                </footer>
-            </div>
-        </div>,
-        document.body,
+        </Dialog>
     );
 }
 
-function SectionTitle({title}: {title: string}) {
-    return (
-        <h3 className="mb-2 text-[12px] font-medium text-[var(--fg)]">
-            {title}
-        </h3>
-    );
-}
 
 function messageOf(cause: unknown): string {
     return cause instanceof Error ? cause.message : String(cause);

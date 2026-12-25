@@ -907,3 +907,60 @@ html.dark .shiki span {
     transition: none;
   }
 }
+
+.ui-popover {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--fg);
+  box-shadow: var(--shadow);
+}
+
+.ui-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  border-radius: 6px;
+  padding: 7px 10px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg);
+  transition: background-color 120ms ease;
+}
+
+.ui-menu-item:hover,
+.ui-menu-item[data-highlighted="true"] {
+  background: var(--fill-soft);
+}
+
+.ui-menu-group {
+  padding: 8px 10px 4px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.04em;
+  color: var(--fg-faint);
+}
+
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  padding: 2px 6px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--fg-muted);
+}
+
+button:focus-visible,
+select:focus-visible,
+[role="button"]:focus-visible,
+[role="option"]:focus-visible,
+[role="menuitem"]:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--ring) 55%, transparent);
+  outline-offset: -1px;
+}

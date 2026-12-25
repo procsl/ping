@@ -9,6 +9,7 @@ import {
     TrashIcon,
 } from "./icons";
 import AgentAvatar from "./AgentAvatar";
+import { buttonClassName, iconButtonClassName, SearchInput } from "./ui";
 
 type Props = {
     sessions: SessionView[];
@@ -100,7 +101,7 @@ function SessionSidebar({
                     type="button"
                     aria-label="关闭会话列表"
                     onClick={onClose}
-                    className="flex h-9 w-9 items-center justify-center rounded-[6px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 md:hidden"
+                    className={`${iconButtonClassName("md")} md:hidden`}
                 >
                     <CloseIcon className="h-4 w-4"/>
                 </button>
@@ -109,32 +110,20 @@ function SessionSidebar({
             <button
                 type="button"
                 onClick={onCreate}
-                className="mx-2 flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-3 text-[13px] font-medium text-[var(--fg)] transition-colors duration-150 hover:bg-[var(--fill-soft)] active:scale-[0.99]"
+                className={`${buttonClassName("secondary", "md")} mx-2 !h-9`}
             >
                 <PlusIcon className="h-3.5 w-3.5"/>
                 新建会话
             </button>
 
-            <div className="mx-2 mt-2 flex h-9 shrink-0 items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--fg-muted)] transition-colors focus-within:border-[var(--ring)]">
-                <SearchIcon className="h-3.5 w-3.5 shrink-0"/>
-                <input
-                    value={query}
-                    onChange={event => setQuery(event.target.value)}
-                    placeholder="搜索会话"
-                    enterKeyHint="search"
-                    className="min-w-0 flex-1 bg-transparent text-base text-[var(--fg)] outline-none placeholder:text-[var(--fg-faint)] sm:text-[12px]"
-                />
-                {query && (
-                    <button
-                        type="button"
-                        aria-label="清空搜索"
-                        onClick={() => setQuery("")}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-muted)] hover:bg-[var(--fill-soft)] hover:text-[var(--fg)]"
-                    >
-                        <CloseIcon className="h-3 w-3"/>
-                    </button>
-                )}
-            </div>
+                        <SearchInput
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+                onClear={() => setQuery("")}
+                placeholder="搜索会话"
+                enterKeyHint="search"
+                className="mx-2 mt-2 !w-auto bg-[var(--bg-surface)]"
+            />
 
             <div className="flex items-center justify-between px-3 pb-0.5 pt-4 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--fg-muted)]">
                 <span>最近会话</span>
@@ -218,7 +207,7 @@ function SessionSidebar({
                             onClose();
                             onOpenSettings();
                         }}
-                        className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95"
+                        className={`${iconButtonClassName("sm")} ml-auto`}
                     >
                         <SettingsIcon className="h-3.5 w-3.5"/>
                     </button>
@@ -243,7 +232,7 @@ function SessionSidebar({
                     <button
                         type="button"
                         aria-label="关闭会话列表"
-                        className="absolute inset-0 bg-black/20 backdrop-blur-sm"
+                        className="absolute inset-0 bg-[var(--overlay-bg)] backdrop-blur-sm"
                         onClick={onClose}
                     />
                     <aside className="animate-drawer-in absolute inset-y-0 left-0 flex w-[86vw] max-w-[280px] flex-col overscroll-contain border-r border-[var(--border)] bg-[var(--bg-deep)] pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-[var(--shadow)]">

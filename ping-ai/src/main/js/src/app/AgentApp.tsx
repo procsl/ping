@@ -24,6 +24,7 @@ import ConfigDialog from "./ConfigDialog";
 import SessionConfigDialog from "./SessionConfigDialog";
 import AgentAvatar from "./AgentAvatar";
 import ThemeSwitcher from "./ThemeSwitcher";
+import { iconButtonClassName } from "./ui";
 import { MenuIcon, SettingsIcon, TrashIcon } from "./icons";
 
 function wsUrl(): string {
@@ -443,7 +444,7 @@ export default function AgentApp() {
                             <button
                                 type="button"
                                 aria-label="打开会话列表"
-                                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 md:hidden"
+                                className={`${iconButtonClassName("md")} md:hidden`}
                                 onClick={openSidebar}
                             >
                                 <MenuIcon className="h-4 w-4"/>
@@ -482,7 +483,7 @@ export default function AgentApp() {
                                     aria-label="打开会话配置"
                                     title="会话配置"
                                     onClick={() => setSessionConfigOpen(true)}
-                                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 sm:h-8 sm:w-8"
+                                    className={iconButtonClassName("md")}
                                 >
                                     <SettingsIcon className="h-4 w-4"/>
                                 </button>

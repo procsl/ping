@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { createPortal } from "react-dom";
 import type {
     AgentConfigInput,
     AgentConfigView,
@@ -11,7 +10,8 @@ import type {
     ToolConfigView,
 } from "../sdk";
 import ConfirmDialog from "./ConfirmDialog";
-import { CloseIcon, PlusIcon, SettingsIcon, TrashIcon } from "./icons";
+import { PlusIcon, SettingsIcon, TrashIcon } from "./icons";
+import { buttonClassName, Dialog, EmptyHint, iconButtonClassName, inputClassName, labelClassName, Switch } from "./ui";
 import AgentAvatar from "./AgentAvatar";
 import SearchableModelSelect from "./SearchableModelSelect";
 
@@ -64,10 +64,10 @@ const EMPTY_MODEL: ModelDraft = {
     apiKey: "",
 };
 
-const INPUT_CLASS = "h-10 w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] px-3 text-base text-[var(--fg)] outline-none transition-colors placeholder:text-[var(--fg-faint)] focus:border-[var(--ring)] sm:h-8 sm:text-[12px]";
-const LABEL_CLASS = "mb-1.5 block text-[11px] font-medium text-[var(--fg-muted)]";
-const PRIMARY_BUTTON = "inline-flex h-10 items-center justify-center rounded-[8px] bg-[var(--contrast-bg)] px-4 text-[13px] font-medium text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-[0.99] disabled:opacity-50 sm:h-8 sm:text-[12px]";
-const SECONDARY_BUTTON = "inline-flex h-10 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-3 text-[13px] font-medium text-[var(--fg)] transition-colors hover:bg-[var(--fill-soft)] active:scale-[0.99] sm:h-8 sm:text-[12px]";
+const INPUT_CLASS = inputClassName;
+const LABEL_CLASS = labelClassName;
+const PRIMARY_BUTTON = buttonClassName("primary");
+const SECONDARY_BUTTON = buttonClassName("secondary");
 
 export default function ConfigDialog({
     open,
@@ -126,22 +126,6 @@ export default function ConfigDialog({
         };
     }, [api, open]);
 
-    useEffect(() => {
-        if (!open) {
-            return;
-        }
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Escape" && deleteTarget === null) {
-                onClose();
-            }
-        };
-        document.addEventListener("keydown", handleKeyDown);
-        return () => document.removeEventListener("keydown", handleKeyDown);
-    }, [deleteTarget, onClose, open]);
-
-    if (!open) {
-        return null;
-    }
 
     const startCreateAgent = () => {
         setTab("agents");
@@ -342,53 +326,33 @@ export default function ConfigDialog({
         ? models.find(item => item.id === editingModelId)
         : undefined;
 
-    return createPortal(
+    const tabs = (
+        <div className="flex gap-1 px-3 py-1.5 sm:px-4">
+            <TabButton active={tab === "agents"} onClick={() => setTab("agents")}>
+                Agent
+            </TabButton>
+            <TabButton active={tab === "models"} onClick={() => setTab("models")}>
+                模型
+            </TabButton>
+            <TabButton active={tab === "tools"} onClick={() => setTab("tools")}>
+                工具
+            </TabButton>
+        </div>
+    );
+
+    return (
         <>
-            <div
-                className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--overlay-bg)] backdrop-blur-[2px] sm:items-center sm:p-4"
-                role="dialog"
-                aria-modal="true"
-                aria-label="配置"
-                onClick={event => {
-                    if (event.target === event.currentTarget) {
-                        onClose();
-                    }
-                }}
+            <Dialog
+                open={open}
+                title="配置"
+                subtitle="模型与 Agent 设置"
+                icon={<SettingsIcon className="h-4 w-4"/>}
+                ariaLabel="配置"
+                maxWidthClass="max-w-[760px]"
+                heightClass="h-[88vh] sm:h-[82vh]"
+                subheader={tabs}
+                onClose={onClose}
             >
-                <div className="flex h-[88vh] w-full max-w-[760px] flex-col overflow-hidden rounded-t-[16px] border border-[var(--border)] bg-[var(--bg-surface)] shadow-[var(--shadow)] sm:h-[82vh] sm:rounded-[12px]">
-                    <header className="flex shrink-0 items-center gap-2.5 border-b border-[var(--border)] px-4 py-3.5 sm:px-5">
-                        <span className="flex h-8 w-8 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)]">
-                            <SettingsIcon className="h-4 w-4"/>
-                        </span>
-                        <div className="min-w-0 flex-1">
-                            <h2 className="text-[14px] font-medium leading-5 text-[var(--fg)]">配置</h2>
-                            <div className="truncate text-[11px] leading-4 text-[var(--fg-muted)]">
-                                模型与 Agent 设置
-                            </div>
-                        </div>
-                        <button
-                            type="button"
-                            aria-label="关闭配置"
-                            onClick={onClose}
-                            className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 sm:h-8 sm:w-8"
-                        >
-                            <CloseIcon className="h-4 w-4"/>
-                        </button>
-                    </header>
-
-                    <div className="flex shrink-0 gap-1 border-b border-[var(--border)] px-3 py-1.5 sm:px-4">
-                        <TabButton active={tab === "agents"} onClick={() => setTab("agents")}>
-                            Agent
-                        </TabButton>
-                        <TabButton active={tab === "models"} onClick={() => setTab("models")}>
-                            模型
-                        </TabButton>
-                        <TabButton active={tab === "tools"} onClick={() => setTab("tools")}>
-                            工具
-                        </TabButton>
-                    </div>
-
-                    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
                         {error && (
                             <div className="mb-3 rounded-[8px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2.5 text-[12px] leading-5 text-[var(--danger-fg)]">
                                 {error}
@@ -526,7 +490,7 @@ export default function ConfigDialog({
                                                             {agent.name}
                                                         </span>
                                                         {agent.defaultAgent && (
-                                                            <span className="rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--fg-muted)]">
+                                                            <span className="ui-badge">
                                                                 默认
                                                             </span>
                                                         )}
@@ -551,7 +515,7 @@ export default function ConfigDialog({
                                                     <button
                                                         type="button"
                                                         aria-label="删除 Agent"
-                                                        className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--danger-fg)] active:scale-95 sm:h-8 sm:w-8"
+                                                        className={iconButtonClassName("md", "danger")}
                                                         onClick={() => setDeleteTarget({
                                                             type: "agents",
                                                             id: agent.id,
@@ -719,7 +683,7 @@ export default function ConfigDialog({
                                                         <span className="truncate text-[12px] font-medium text-[var(--fg)]">
                                                             {model.name}
                                                         </span>
-                                                        <span className="rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--fg-muted)]">
+                                                        <span className="ui-badge">
                                                             {model.model}
                                                         </span>
                                                     </div>
@@ -742,7 +706,7 @@ export default function ConfigDialog({
                                                     <button
                                                         type="button"
                                                         aria-label="删除模型"
-                                                        className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--danger-fg)] active:scale-95 sm:h-8 sm:w-8"
+                                                        className={iconButtonClassName("md", "danger")}
                                                         onClick={() => setDeleteTarget({
                                                             type: "models",
                                                             id: model.id,
@@ -779,7 +743,7 @@ export default function ConfigDialog({
                                                             {tool.name}
                                                         </span>
                                                         {tool.defaultRequiresConfirmation && (
-                                                            <span className="rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--fg-muted)]">
+                                                            <span className="ui-badge">
                                                                 默认确认
                                                             </span>
                                                         )}
@@ -790,39 +754,15 @@ export default function ConfigDialog({
                                                         </div>
                                                     )}
                                                 </div>
-                                                <div className="flex shrink-0 flex-col items-end gap-1">
-                                                    <button
-                                                        type="button"
-                                                        role="switch"
-                                                        aria-checked={tool.requiresConfirmation}
-                                                        aria-label={`${tool.name} 调用前确认`}
-                                                        disabled={savingTools}
-                                                        onClick={() => void toggleTool(tool)}
-                                                        className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors duration-150 disabled:opacity-50 ${
-                                                            tool.requiresConfirmation
-                                                                ? "border-transparent bg-[var(--contrast-bg)]"
-                                                                : "border-[var(--border)] bg-[var(--fill)]"
-                                                        }`}
-                                                    >
-                                                        <span className={`absolute left-1 top-1 h-4 w-4 rounded-full bg-[var(--bg-surface)] shadow-sm transition-transform duration-150 ${
-                                                            tool.requiresConfirmation
-                                                                ? "translate-x-5"
-                                                                : "translate-x-0"
-                                                        }`}/>
-                                                    </button>
-                                                    <span className="text-[10px] text-[var(--fg-muted)]">
-                                                        {tool.requiresConfirmation ? "调用前确认" : "自动同意"}
-                                                    </span>
-                                                </div>
+                                                <Switch checked={tool.requiresConfirmation} onChange={() => void toggleTool(tool)} ariaLabel={`${tool.name} 调用前确认`} disabled={savingTools} label/>
                                             </div>
                                         ))}
                                     </div>
                                 )}
                             </div>
                         )}
-                    </div>
-                </div>
-            </div>
+
+            </Dialog>
             <ConfirmDialog
                 open={deleteTarget !== null}
                 title={deleteTarget?.type === "agents" ? "删除 Agent" : "删除模型"}
@@ -835,8 +775,7 @@ export default function ConfigDialog({
                 onConfirm={() => void confirmDelete()}
                 onCancel={() => setDeleteTarget(null)}
             />
-        </>,
-        document.body,
+        </>
     );
 }
 
@@ -876,13 +815,7 @@ function SectionHeader({title, actionLabel, onAction}: {
     );
 }
 
-function EmptyHint({text}: {text: string}) {
-    return (
-        <div className="rounded-[10px] border border-dashed border-[var(--border)] px-3 py-8 text-center text-[12px] text-[var(--fg-muted)]">
-            {text}
-        </div>
-    );
-}
+
 
 function messageOf(cause: unknown): string {
     return cause instanceof Error ? cause.message : String(cause);

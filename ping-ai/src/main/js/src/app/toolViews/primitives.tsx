@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import ResizableBox from "../ResizableBox";
 import { copyText } from "../clipboard";
 import { CheckIcon, CopyIcon } from "../icons";
+import { iconButtonClassName } from "../ui";
 
 export function CopyButton({text, className = ""}: {text: string; className?: string}) {
     const [copied, setCopied] = useState(false);
@@ -32,7 +33,7 @@ export function CopyButton({text, className = ""}: {text: string; className?: st
             onClick={() => void copy()}
             aria-label={copied ? "已复制" : "复制"}
             title={copied ? "已复制" : "复制"}
-            className={`flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 ${className}`}
+            className={`${iconButtonClassName("sm")} ${className}`}
         >
             {copied ? <CheckIcon className="h-3.5 w-3.5"/> : <CopyIcon className="h-3.5 w-3.5"/>}
         </button>
