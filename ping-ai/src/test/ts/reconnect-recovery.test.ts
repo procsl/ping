@@ -956,9 +956,9 @@ test("过程时间线工具行提取、命令计数与标题文案", async () =>
         toolLineOf("shell", JSON.stringify({command: "ls\n-la"})).line,
         "Shell ls -la",
     );
-    assert.equal(traceHeaderLabel(7, true, false), "已运行 7 条命令");
-    assert.equal(traceHeaderLabel(2, false, false), "已运行 2 个操作");
-    assert.equal(traceHeaderLabel(0, false, true), "思考中");
+    assert.equal(traceHeaderLabel(7, true), "已运行 7 条命令");
+    assert.equal(traceHeaderLabel(2, false), "已运行 2 个操作");
+    assert.equal(traceHeaderLabel(0, false), "处理过程");
     const content = [
         {type: "reasoning"},
         {type: "tool-call", toolName: "shell"},
@@ -967,4 +967,25 @@ test("过程时间线工具行提取、命令计数与标题文案", async () =>
     ];
     assert.deepEqual(traceToolStats(content, [0, 1, 2]), {toolCount: 2, shellOnly: true});
     assert.deepEqual(traceToolStats(content, [1, 2]), {toolCount: 2, shellOnly: true});
+});
+
+
+test("工具之间的叙述文本归入轨迹组，最终回答留在轨迹外", async () => {
+    const {createTraceGroupBy} = await import("../../main/js/src/app/traceUtils");
+    const items = [
+        {type: "reasoning", text: "先看一下"},
+        {type: "tool-call", toolName: "shell", argsText: "{}"},
+        {type: "text", text: "中间查到的结果，再确认一下"},
+        {type: "tool-call", toolName: "shell", argsText: "{}"},
+        {type: "text", text: "这是最终回答"},
+    ];
+    const groupBy = createTraceGroupBy(items as never);
+    assert.deepEqual(groupBy(items[0] as never), ["group-trace"]);
+    assert.deepEqual(groupBy(items[1] as never), ["group-trace"]);
+    assert.deepEqual(groupBy(items[2] as never), ["group-trace"]);
+    assert.deepEqual(groupBy(items[3] as never), ["group-trace"]);
+    assert.deepEqual(groupBy(items[4] as never), []);
+
+    const plainText = [{type: "text", text: "普通回答"}];
+    assert.deepEqual(createTraceGroupBy(plainText as never)(plainText[0] as never), []);
 });

@@ -1,6 +1,5 @@
 import {useMemo, useState, type ReactNode} from "react";
 import {
-    groupPartByType,
     INTERNAL,
     useAuiState,
     type ReasoningMessagePartProps,
@@ -11,21 +10,28 @@ import {ChevronDownIcon} from "./icons";
 import {parseToolArgs, resolveToolView, resultTextOf} from "./toolViews/registry";
 import {toolLineOf, traceHeaderLabel, traceToolStats} from "./traceUtils";
 
-export const traceGroupBy = groupPartByType({
-    reasoning: ["group-trace"],
-    "tool-call": ["group-trace"],
-});
+export function AssistantText({text, status}: {text: string; status: {type: string}}) {
+    const part = INTERNAL.useSmooth(
+        {type: "text", text, status} as Parameters<typeof INTERNAL.useSmooth>[0],
+        true,
+    );
+    return (
+        <MarkdownText
+            text={part.text}
+            status={part.status.type === "running" ? "running" : "complete"}
+        />
+    );
+}
 
-export function TraceGroup({indices, status, children}: {
+export function TraceGroup({indices, children}: {
     indices: readonly number[];
-    status: {type: string};
+    status?: {type: string};
     children: ReactNode;
 }) {
     const [open, setOpen] = useState(true);
-    const content = useAuiState(s => s.message.content);
+    const content = useAuiState(s => s.message.parts);
     const stats = useMemo(() => traceToolStats(content, indices), [content, indices]);
-    const running = status.type === "running";
-    const label = traceHeaderLabel(stats.toolCount, stats.shellOnly, running);
+    const label = traceHeaderLabel(stats.toolCount, stats.shellOnly);
 
     return (
         <div className="my-1.5">
@@ -36,7 +42,6 @@ export function TraceGroup({indices, status, children}: {
                 className="flex items-center gap-1.5 rounded-[4px] py-0.5 text-left text-[13px] font-medium leading-5 text-[var(--fg)] transition-colors hover:text-[var(--fg-muted)]"
             >
                 <span>{label}</span>
-                {running && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--fg-muted)]"/>}
                 <ChevronDownIcon className={`h-3 w-3 text-[var(--fg-muted)] transition-transform duration-150 ${open ? "" : "-rotate-90"}`}/>
             </button>
             {open && (
@@ -55,12 +60,10 @@ export function ReasoningTraceLeaf({text, status}: ReasoningMessagePartProps) {
         return null;
     }
     return (
-        <div className="min-w-0">
-            <div className="text-[12px] leading-4 text-[var(--fg-muted)]">
-                {status.type === "running" ? "思考中" : "思考"}
-            </div>
-            <div className="mt-1 text-[14px] leading-[23px] text-[var(--fg)]">
-                <MarkdownText text={text} status={status.type === "running" ? "running" : "complete"}/>
+        <div className="min-w-0 text-[var(--fg)]">
+            <div className="text-[12px] leading-4 text-[var(--fg-muted)]">思考</div>
+            <div className="mt-1">
+                <AssistantText text={text} status={status}/>
             </div>
         </div>
     );

@@ -1,3 +1,5 @@
+import type {PartState} from "@assistant-ui/react";
+
 export type ToolLineInfo = {
     prefix: string;
     text: string;
@@ -44,12 +46,34 @@ export function toolLineOf(toolName: string, argsText: string | undefined): Tool
     };
 }
 
-export function traceHeaderLabel(toolCount: number, shellOnly: boolean, running: boolean): string {
+export function traceHeaderLabel(toolCount: number, shellOnly: boolean): string {
     if (toolCount === 0) {
-        return running ? "思考中" : "思考过程";
+        return "处理过程";
     }
     const unit = shellOnly ? "条命令" : "个操作";
     return `已运行 ${toolCount} ${unit}`;
+}
+
+export function createTraceGroupBy(content: readonly PartState[]) {
+    let lastToolIndex = -1;
+    for (let i = 0; i < content.length; i += 1) {
+        if (content[i]?.type === "tool-call") {
+            lastToolIndex = i;
+        }
+    }
+    const indexByRef = new Map<PartState, number>(content.map((item, index) => [item, index]));
+    return (part: PartState): readonly `group-${string}`[] => {
+        if (part.type === "reasoning" || part.type === "tool-call") {
+            return ["group-trace"];
+        }
+        if (part.type === "text") {
+            const index = indexByRef.get(part) ?? -1;
+            if (lastToolIndex >= 0 && index !== -1 && index < lastToolIndex) {
+                return ["group-trace"];
+            }
+        }
+        return [];
+    };
 }
 
 export function traceToolStats(

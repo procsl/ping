@@ -8,7 +8,6 @@ import {
     useSyncExternalStore,
 } from "react";
 import {
-    INTERNAL,
     MessagePrimitive,
     ThreadPrimitive,
     useAui,
@@ -28,7 +27,8 @@ import type {AgentConfigView, ModelConfigView,
 import AgentAvatar from "./AgentAvatar";
 import { buildAssistantFooterMeta } from "./assistantMeta";
 import { iconButtonClassName } from "./ui";
-import {ReasoningTraceLeaf, TraceGroup, TraceToolLeaf, traceGroupBy} from "./TraceBlocks";
+import {AssistantText, ReasoningTraceLeaf, TraceGroup, TraceToolLeaf} from "./TraceBlocks";
+import {createTraceGroupBy} from "./traceUtils";
 import {
     AlertIcon,
     ArrowDownIcon,
@@ -538,11 +538,12 @@ function AssistantMessage({sdk, agent, modelLabel}: {
     modelLabel?: string | null;
 }) {
     const messageId = useAuiState(s => s.message.id);
+    const messageParts = useAuiState(s => s.message.parts);
+    const groupBy = useMemo(() => createTraceGroupBy(messageParts), [messageParts]);
     const meta = useSyncExternalStore(
         sdk.subscribe,
         () => sdk.getSnapshot().messages.find(item => item.id === messageId),
     );
-    const empty = !meta?.text && !meta?.reasoning && (meta?.tools.length ?? 0) === 0;
     const streaming = meta?.status === "running";
 
     if (meta?.role === "error") {
@@ -556,12 +557,6 @@ function AssistantMessage({sdk, agent, modelLabel}: {
                 <span className="text-[13px] font-medium leading-5 text-[var(--fg)] sm:text-[12px]">
                     {agent?.name ?? "Agent"}
                 </span>
-                {streaming && (
-                    <span className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-muted)]">
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--fg-muted)]"/>
-                        {empty ? "正在思考" : "正在回复"}
-                    </span>
-                )}
                 {meta?.status === "incomplete" && (
                     <span className="ui-badge">
                         已中断
@@ -570,11 +565,11 @@ function AssistantMessage({sdk, agent, modelLabel}: {
             </div>
 
             <div className="min-w-0 space-y-2 sm:space-y-1.5">
-<MessagePrimitive.GroupedParts groupBy={traceGroupBy}>
+                <MessagePrimitive.GroupedParts groupBy={groupBy}>
                     {({part, children}) => {
                         switch (part.type) {
                             case "group-trace":
-                                return <TraceGroup indices={part.indices} status={part.status}>{children}</TraceGroup>;
+                                return <TraceGroup indices={part.indices}>{children}</TraceGroup>;
                             case "reasoning":
                                 return <ReasoningTraceLeaf {...part}/>;
                             case "tool-call":
@@ -592,7 +587,12 @@ function AssistantMessage({sdk, agent, modelLabel}: {
                     }}
                 </MessagePrimitive.GroupedParts>
 
-                {streaming && empty && <TypingIndicator/>}
+                {streaming && (
+                    <div className="mt-2 flex items-center gap-1.5 text-[12px] leading-4 text-[var(--fg-muted)]">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--fg-muted)]"/>
+                        <span>工作中</span>
+                    </div>
+                )}
 
                 {!streaming && meta && meta.text.trim() ? (
                     <AssistantFooter
@@ -637,15 +637,6 @@ function AssistantAvatar({agent}: {agent: AgentConfigView | null}) {
     );
 }
 
-function TypingIndicator() {
-    return (
-        <div className="flex items-center gap-1.5 py-1.5" aria-label="Agent 正在思考">
-            <span className="typing-dot"/>
-            <span className="typing-dot"/>
-            <span className="typing-dot"/>
-        </div>
-    );
-}
 
 function AssistantFooter({text, durationMs, usage, modelLabel}: {
     text: string;
@@ -694,19 +685,4 @@ function PlainText({text}: {text: string}) {
     return <div className="whitespace-pre-wrap break-words">{text}</div>;
 }
 
-function AssistantText({text, status}: {
-    text: string;
-    status: {type: string};
-}) {
-    const part = INTERNAL.useSmooth(
-        {type: "text", text, status} as Parameters<typeof INTERNAL.useSmooth>[0],
-        true,
-    );
-    return (
-        <MarkdownText
-            text={part.text}
-            status={part.status.type === "running" ? "running" : "complete"}
-        />
-    );
-}
 
