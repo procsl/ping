@@ -5,6 +5,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.metadata.ToolMetadata;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -16,8 +17,9 @@ public class ToolRegistry {
 
     private final List<ToolCallback> callbacks;
 
+    @Autowired
     public ToolRegistry(List<ToolCallbackProvider> providers, ToolWorkspace workspace,
-                        Ripgrep ripgrep) {
+                        Ripgrep ripgrep, MediaFileService mediaFiles) {
         List<ToolCallback> registered = new ArrayList<>();
         if (providers != null) {
             for (ToolCallbackProvider provider : providers) {
@@ -25,11 +27,16 @@ public class ToolRegistry {
             }
         }
         registered.addAll(List.of(ToolCallbacks.from(
-            new ReadTool(workspace),
+            new ReadTool(workspace, mediaFiles),
             new WriteTool(workspace),
             new ShellTool(workspace),
             new FileSearchTool(workspace, ripgrep))));
         this.callbacks = List.copyOf(registered);
+    }
+
+    public ToolRegistry(List<ToolCallbackProvider> providers, ToolWorkspace workspace,
+                        Ripgrep ripgrep) {
+        this(providers, workspace, ripgrep, null);
     }
 
     public List<ToolCallback> callbacks() {

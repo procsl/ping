@@ -100,11 +100,14 @@ class MultimodalSessionTest {
         MediaFileService files = new MediaFileService(inMemoryFileRepo(), 100L);
         SessionManager agent = agent(recordingModel(new CopyOnWriteArrayList<>()), sessions, turns, files);
 
-        MediaFileService.FileInfo txt = files.store("note.txt", "text/plain", "hello".getBytes());
+        MediaFileService.FileInfo zip = files.store("archive.zip", "application/zip", new byte[]{80, 75, 3, 4});
         ServiceException unsupported = assertThrows(ServiceException.class,
-            () -> agent.chat("1", "总结", List.of(txt.id())));
+            () -> agent.chat("1", "总结", List.of(zip.id())));
         assertEquals(415, unsupported.getStatusCode());
         assertEquals("UNSUPPORTED_MEDIA_TYPE", unsupported.getCode());
+
+        MediaFileService.FileInfo txt = files.store("note.txt", "text/plain", "正文内容".getBytes());
+        agent.chat("1", "总结", List.of(txt.id())).collectList().block(TIMEOUT);
 
         ServiceException missing = assertThrows(ServiceException.class,
             () -> agent.chat("1", "看图", List.of("missing-id")));

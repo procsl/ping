@@ -213,7 +213,8 @@ export class SessionManager {
     }
 
     async chat(sessionId: string, text: string,
-               fileIds: string[] = [], attachments: FileAttachment[] = []): Promise<void> {
+               fileIds: string[] = [], attachments: FileAttachment[] = [],
+               modelFileIds?: string[]): Promise<void> {
         if (!text.trim() && fileIds.length === 0) {
             throw new Error("消息内容和附件不能同时为空");
         }
@@ -240,7 +241,11 @@ export class SessionManager {
             sessionId,
             assistant.id,
             sessionPath(sessionId, "messages"),
-            {text, ...(fileIds.length > 0 ? {file_ids: fileIds} : {})},
+            {
+                text,
+                ...(fileIds.length > 0 ? {file_ids: fileIds} : {}),
+                ...(modelFileIds && modelFileIds.length > 0 ? {model_file_ids: modelFileIds} : {}),
+            },
         );
     }
 

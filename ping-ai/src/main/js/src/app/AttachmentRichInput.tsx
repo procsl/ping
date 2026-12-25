@@ -24,7 +24,7 @@ import {
     attachmentFormatter,
     displayAttachmentMention,
 } from "./attachmentMentions";
-import {CloseIcon, FileTextIcon, ImageIcon} from "./icons";
+import {AudioIcon, CloseIcon, FileTextIcon, ImageIcon, VideoIcon} from "./icons";
 
 export default function AttachmentRichInput({mobile, placeholder}: {mobile: boolean; placeholder?: string}) {
     return (
@@ -43,9 +43,13 @@ export default function AttachmentRichInput({mobile, placeholder}: {mobile: bool
 
 function AttachmentMentionChip({directiveType, label}: DirectiveChipProps) {
     const [editor] = useLexicalComposerContext();
-    const isImage = !label.endsWith(".pdf");
-    const status = useAuiState(s =>
-        s.composer.attachments.find(item => item.name === label || item.name === label.slice(1))?.status.type);
+    const matched = useAuiState(s =>
+        s.composer.attachments.find(item => item.name === label || item.name === label.slice(1)));
+    const contentType = (matched?.contentType || matched?.file?.type || label).toLowerCase();
+    const isImage = contentType.startsWith("image/");
+    const isAudio = contentType.startsWith("audio/");
+    const isVideo = contentType.startsWith("video/");
+    const status = matched?.status.type;
     const uploading = status === "running";
 
     const removeNode = () => {
@@ -76,9 +80,10 @@ function AttachmentMentionChip({directiveType, label}: DirectiveChipProps) {
             }`}
             title={uploading ? "上传中..." : label}
         >
-            {isImage
-                ? <ImageIcon className="h-3 w-3 shrink-0 text-[var(--fg-muted)]"/>
-                : <FileTextIcon className="h-3 w-3 shrink-0 text-[var(--fg-muted)]"/>}
+            {isImage ? <ImageIcon className="h-3 w-3 shrink-0 text-[var(--fg-muted)]"/>
+                : isAudio ? <AudioIcon className="h-3 w-3 shrink-0 text-[var(--fg-muted)]"/>
+                    : isVideo ? <VideoIcon className="h-3 w-3 shrink-0 text-[var(--fg-muted)]"/>
+                        : <FileTextIcon className="h-3 w-3 shrink-0 text-[var(--fg-muted)]"/>}
             <span>{displayAttachmentMention(label)}</span>
             <button
                 type="button"

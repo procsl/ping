@@ -6,8 +6,9 @@ import {
 } from "@assistant-ui/react";
 import type {Attachment} from "@assistant-ui/react";
 import type {AgentConfigView, ModelConfigView, ProviderCatalogGroup, SessionManager} from "../sdk";
-import {ArrowUpIcon, CloseIcon, PlusIcon, StopIcon} from "./icons";
+import {ArrowUpIcon, AudioIcon, CloseIcon, PlusIcon, StopIcon, VideoIcon} from "./icons";
 import {formatFileSize} from "./MessageAttachments";
+import {useMediaPreview} from "./media/MediaPreviewContext";
 import ModelPicker from "./ModelPicker";
 import AgentSelect from "./AgentSelect";
 import AttachmentRichInput from "./AttachmentRichInput";
@@ -127,7 +128,7 @@ export default function ChatComposer({
                                 multiple
                                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95"
                                 aria-label="上传文件"
-                                title="上传图片、MP3/WAV 音频或 PDF（也可直接粘贴或拖入）"
+                                title="上传图片、音频、视频、PDF 或文本文件（也可粘贴或拖入）"
                             >
                                 <PlusIcon className="h-4 w-4"/>
                             </ComposerPrimitive.AddAttachment>
@@ -178,44 +179,75 @@ function DraftAttachmentChip({attachment, onRemove}: {
     attachment: Attachment;
     onRemove: () => void;
 }) {
-    const [preview, setPreview] = useState<string | null>(null);
-    const isImage = attachment.type === "image"
-        && (attachment.contentType?.startsWith("image/") || attachment.file?.type.startsWith("image/"));
+    const previewApi = useMediaPreview();
+    const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+    const contentType = (attachment.contentType || attachment.file?.type || "").toLowerCase();
+    const isImage = contentType.startsWith("image/") || attachment.type === "image";
+    const isVideo = contentType.startsWith("video/");
+    const isAudio = contentType.startsWith("audio/");
 
     useEffect(() => {
-        if (!isImage || !attachment.file) {
-            setPreview(null);
+        if (!attachment.file || (!isImage && !isVideo)) {
+            setPreviewUrl(null);
             return;
         }
         const url = URL.createObjectURL(attachment.file);
-        setPreview(url);
+        setPreviewUrl(url);
         return () => URL.revokeObjectURL(url);
-    }, [isImage, attachment.file]);
+    }, [isImage, isVideo, attachment.file]);
 
     const uploading = attachment.status.type === "running";
     const failed = attachment.status.type === "incomplete";
     const size = (attachment as Attachment & {size?: number}).size ?? attachment.file?.size ?? 0;
 
+    const openPreview = () => {
+        if (attachment.file) {
+            const objectUrl = URL.createObjectURL(attachment.file);
+            previewApi.open({url: objectUrl, name: attachment.name, contentType});
+            return;
+        }
+        if (previewUrl) {
+            previewApi.open({url: previewUrl, name: attachment.name, contentType});
+        }
+    };
+
+    const kindLabel = isImage ? "图片" : isVideo ? "视频" : isAudio ? "音频" : contentType.includes("pdf") ? "PDF" : null;
+
     return (
         <div
             title={failed && attachment.status.type === "incomplete" ? attachment.status.message : attachment.name}
-            className={`flex max-w-[230px] items-center gap-2 rounded-[8px] border px-2 py-1.5 ${
+            className={`flex max-w-[240px] items-center gap-2 rounded-[8px] border px-2 py-1.5 ${
                 failed
                     ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]"
                     : "border-[var(--border)] bg-[var(--bg-surface)] text-[var(--fg)]"
             }`}
         >
-            {preview ? (
-                <img src={preview} alt={attachment.name} className="h-8 w-8 shrink-0 rounded-[5px] object-cover"/>
-            ) : (
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[5px] bg-[var(--fill-soft)] text-[10px] font-medium uppercase text-[var(--fg-muted)]">
-                    {attachment.type === "document" ? "PDF" : "FILE"}
-                </span>
-            )}
+            <button
+                type="button"
+                onClick={openPreview}
+                title={`${attachment.name} · 点击预览`}
+                className="shrink-0 rounded-[5px]"
+            >
+                {previewUrl && isImage ? (
+                    <img src={previewUrl} alt={attachment.name} className="h-8 w-8 rounded-[5px] object-cover"/>
+                ) : isVideo ? (
+                    <span className="flex h-8 w-8 items-center justify-center rounded-[5px] bg-[var(--fill-soft)] text-[var(--fg-muted)]">
+                        <VideoIcon className="h-4 w-4"/>
+                    </span>
+                ) : isAudio ? (
+                    <span className="flex h-8 w-8 items-center justify-center rounded-[5px] bg-[var(--fill-soft)] text-[var(--fg-muted)]">
+                        <AudioIcon className="h-4 w-4"/>
+                    </span>
+                ) : (
+                    <span className="flex h-8 w-8 items-center justify-center rounded-[5px] bg-[var(--fill-soft)] text-[10px] font-medium uppercase text-[var(--fg-muted)]">
+                        {kindLabel || "FILE"}
+                    </span>
+                )}
+            </button>
             <span className="min-w-0 flex-1">
                 <span className="block truncate text-[11px] font-medium leading-4">{attachment.name}</span>
                 <span className="block text-[10px] leading-4 text-[var(--fg-muted)]">
-                    {uploading ? "上传中…" : failed ? "上传失败" : formatFileSize(size)}
+                    {uploading ? "处理中…" : failed ? "上传失败" : `${kindLabel ? `${kindLabel} · ` : ""}${formatFileSize(size)}`}
                 </span>
             </span>
             <button

@@ -107,6 +107,22 @@ public class ProviderModelService {
         return List.copyOf(merged);
     }
 
+    public List<String> cachedInputModalities(Long configId, String modelName) {
+        if (configId == null || modelName == null || modelName.isBlank()) {
+            return null;
+        }
+        CachedModels cached = catalogCache.get(configId);
+        if (cached == null) {
+            return null;
+        }
+        return cached.models().stream()
+            .filter(item -> modelName.equals(item.id()))
+            .findFirst()
+            .map(ProviderModel::inputModalities)
+            .map(list -> list.stream().map(String::toLowerCase).toList())
+            .orElse(null);
+    }
+
     private List<ProviderModel> fetchCached(ModelConfig config) {
         Instant now = Instant.now();
         CachedModels cached = catalogCache.get(config.getId());

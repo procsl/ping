@@ -5,24 +5,33 @@ import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.api.AdvisorChain;
 import org.springframework.ai.chat.client.advisor.api.BaseAdvisor;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.session.advisor.SessionMemoryAdvisor;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.function.Function;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** 在会话历史合并与消息落库之后、调用模型之前，把 file_ids 引用还原为模型可用的媒体字节。 */
+/** 在会话历史合并与消息落库之后、调用模型之前，把 file_ids 引用和 read 工具媒体引用还原为模型可用媒体。 */
 final class MediaHydrationAdvisor implements BaseAdvisor {
 
-    private final Function<List<String>, List<Media>> loader;
+    private static final String HYDRATED_FLAG = "ping.ai.media_hydrated";
+    private static final Pattern MEDIA_TAG_PATTERN = Pattern.compile(
+        "<media\\s+[^>]*?file_id=\"([^\"]+)\"[^>]*?/>");
 
-    MediaHydrationAdvisor(Function<List<String>, List<Media>> loader) {
-        this.loader = Objects.requireNonNull(loader, "loader 不能为空");
+    private final MediaFileService mediaFiles;
+    private final Set<String> modalities;
+
+    MediaHydrationAdvisor(MediaFileService mediaFiles, Set<String> modalities) {
+        this.mediaFiles = mediaFiles;
+        this.modalities = modalities;
     }
 
     @Override
@@ -33,29 +42,126 @@ final class MediaHydrationAdvisor implements BaseAdvisor {
     @Override
     public ChatClientRequest before(ChatClientRequest request, AdvisorChain chain) {
         List<Message> instructions = request.prompt().getInstructions();
-        boolean hasFiles = instructions.stream()
-            .anyMatch(message -> message instanceof UserMessage
-                && !MediaFileService.fileIdsOf(message.getMetadata()).isEmpty());
-        if (!hasFiles) {
-            return request;
-        }
-
-        Map<List<String>, List<Media>> cache = new HashMap<>();
         List<Message> hydrated = new ArrayList<>(instructions.size());
-        for (Message message : instructions) {
+        boolean changed = false;
+        int index = 0;
+        while (index < instructions.size()) {
+            Message message = instructions.get(index);
             if (message instanceof UserMessage userMessage) {
-                List<String> fileIds = MediaFileService.fileIdsOf(userMessage.getMetadata());
-                if (!fileIds.isEmpty()) {
-                    List<Media> media = cache.computeIfAbsent(fileIds, loader);
-                    hydrated.add(userMessage.mutate().media(media).build());
-                    continue;
+                Message next = hydrateUserMessage(userMessage);
+                changed |= next != userMessage;
+                hydrated.add(next);
+                index += 1;
+                continue;
+            }
+            if (message instanceof ToolResponseMessage) {
+                int end = index;
+                List<ToolResponseMessage> group = new ArrayList<>();
+                while (end < instructions.size()
+                    && instructions.get(end) instanceof ToolResponseMessage toolMessage) {
+                    group.add(toolMessage);
+                    end += 1;
                 }
+                List<Media> toolMedia = new ArrayList<>();
+                List<Message> processedGroup = new ArrayList<>(group.size());
+                for (ToolResponseMessage toolMessage : group) {
+                    Message cleaned = hydrateToolMessage(toolMessage, toolMedia);
+                    changed |= cleaned != toolMessage;
+                    processedGroup.add(cleaned);
+                }
+                hydrated.addAll(processedGroup);
+                if (!toolMedia.isEmpty()) {
+                    changed = true;
+                    hydrated.add(UserMessage.builder()
+                        .text("以下是 read 工具读取到的媒体文件内容，请查看并分析：")
+                        .media(dedupeMedia(toolMedia))
+                        .metadata(Map.of(HYDRATED_FLAG, true))
+                        .build());
+                }
+                index = end;
+                continue;
             }
             hydrated.add(message);
+            index += 1;
+        }
+        if (!changed) {
+            return request;
         }
         return request.mutate()
             .prompt(request.prompt().mutate().messages(hydrated).build())
             .build();
+    }
+
+    private Message hydrateUserMessage(UserMessage userMessage) {
+        Map<String, Object> metadata = userMessage.getMetadata();
+        List<String> fileIds = MediaFileService.fileIdsOf(metadata);
+        if (fileIds.isEmpty() || Boolean.TRUE.equals(metadata.get(HYDRATED_FLAG))) {
+            return userMessage;
+        }
+        List<String> modelIds = MediaFileService.modelFileIdsOf(metadata);
+        MediaFileService.ModelPayload payload = mediaFiles.toModelPayload(fileIds, modelIds, modalities);
+        Map<String, Object> updatedMetadata = new LinkedHashMap<>(metadata);
+        updatedMetadata.put(HYDRATED_FLAG, true);
+        UserMessage.Builder builder = userMessage.mutate().metadata(updatedMetadata);
+        if (!payload.notes().isEmpty()) {
+            String baseText = userMessage.getText() == null ? "" : userMessage.getText();
+            String joined = String.join("\n\n", payload.notes());
+            builder.text(baseText.isBlank() ? joined : baseText + "\n\n" + joined);
+        }
+        List<Media> merged = new ArrayList<>(userMessage.getMedia());
+        merged.addAll(payload.media());
+        builder.media(dedupeMedia(merged));
+        return builder.build();
+    }
+
+    private Message hydrateToolMessage(ToolResponseMessage toolMessage, List<Media> sink) {
+        List<ToolResponseMessage.ToolResponse> original = toolMessage.getResponses();
+        List<ToolResponseMessage.ToolResponse> updated = new ArrayList<>(original.size());
+        boolean changed = false;
+        for (ToolResponseMessage.ToolResponse response : original) {
+            String data = response.responseData();
+            if (data == null || !data.contains("<media ")) {
+                updated.add(response);
+                continue;
+            }
+            Matcher matcher = MEDIA_TAG_PATTERN.matcher(data);
+            List<String> ids = new ArrayList<>();
+            while (matcher.find()) {
+                ids.add(matcher.group(1));
+            }
+            if (ids.isEmpty()) {
+                updated.add(response);
+                continue;
+            }
+            String cleanedText = matcher.replaceAll("").replaceAll("\\n{3,}", "\n\n").trim();
+            MediaFileService.ModelPayload payload = mediaFiles.toModelPayload(ids, ids, modalities);
+            if (!payload.notes().isEmpty()) {
+                cleanedText = cleanedText + "\n\n" + String.join("\n\n", payload.notes());
+            }
+            sink.addAll(payload.media());
+            updated.add(new ToolResponseMessage.ToolResponse(response.id(), response.name(), cleanedText));
+            changed = true;
+        }
+        if (!changed) {
+            return toolMessage;
+        }
+        return ToolResponseMessage.builder()
+            .metadata(Map.copyOf(toolMessage.getMetadata()))
+            .responses(updated)
+            .build();
+    }
+
+    private static List<Media> dedupeMedia(List<Media> media) {
+        Set<String> seenIds = new LinkedHashSet<>();
+        List<Media> result = new ArrayList<>(media.size());
+        for (Media item : media) {
+            String id = item.getId();
+            if (id != null && !seenIds.add(id)) {
+                continue;
+            }
+            result.add(item);
+        }
+        return List.copyOf(result);
     }
 
     @Override

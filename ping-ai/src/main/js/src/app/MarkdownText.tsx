@@ -14,6 +14,8 @@ import ReactMarkdown, {type Components} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {copyText} from "./clipboard";
 import {CheckIcon, CopyIcon} from "./icons";
+import {useMediaPreview} from "./media/MediaPreviewContext";
+import {isPreviewableMediaUrl} from "./media/mediaTypes";
 import ShikiCode from "./code/ShikiCode";
 
 const REMARK_PLUGINS = [remarkGfm];
@@ -92,8 +94,60 @@ function CodeBlock({children}: ComponentPropsWithoutRef<"pre">) {
     );
 }
 
+function MarkdownImage({src, alt}: ComponentPropsWithoutRef<"img">) {
+    const preview = useMediaPreview();
+    const url = typeof src === "string" ? src : "";
+    if (!url) {
+        return null;
+    }
+    return (
+        <button
+            type="button"
+            className="markdown-image-button"
+            title={alt ? `${alt} · 点击预览大图` : "点击预览大图"}
+            aria-label={alt ? `预览图片 ${alt}` : "预览图片"}
+            onClick={event => {
+                event.preventDefault();
+                event.stopPropagation();
+                preview.open({url, name: alt || undefined, contentType: "image/*"});
+            }}
+        >
+            <img src={url} alt={alt ?? ""} loading="lazy" className="markdown-image-el"/>
+            {alt && <span className="markdown-image-caption">{alt}</span>}
+        </button>
+    );
+}
+
+function MarkdownLink({href, children}: ComponentPropsWithoutRef<"a">) {
+    const preview = useMediaPreview();
+    const target = typeof href === "string" ? href : "";
+    if (target && isPreviewableMediaUrl(target)) {
+        const label = collectText(children).trim();
+        return (
+            <a
+                href={target}
+                onClick={event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    preview.openUrl(target, label && label !== target ? label : undefined);
+                }}
+                title="点击在预览器中打开（不会跳转离开对话）"
+            >
+                {children}
+            </a>
+        );
+    }
+    return (
+        <a href={target || undefined} target="_blank" rel="noopener noreferrer">
+            {children}
+        </a>
+    );
+}
+
 const MARKDOWN_COMPONENTS: Components = {
     pre: CodeBlock,
+    img: MarkdownImage,
+    a: MarkdownLink,
 };
 
 const MarkdownRenderer = memo(function MarkdownRenderer({text}: {text: string}) {

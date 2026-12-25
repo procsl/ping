@@ -4,9 +4,10 @@ import { languageFromPath } from "../code/language";
 import { CodeBlock, ErrorBlock, PendingHint } from "./primitives";
 import type { ToolView, ToolViewContext } from "./types";
 import { numberArg, stringArg } from "./utils";
+import { extractToolMedia } from "./mediaResult";
 
 export function createReadToolView(context: ToolViewContext): ToolView {
-    const filePath = stringArg(context.args, "filePath") || stringArg(context.args, "path") || "未指定文件";
+    const filePath = stringArg(context.args, "path") || stringArg(context.args, "filePath") || "未指定文件";
     const offset = numberArg(context.args, "offset");
     const limit = numberArg(context.args, "limit");
     const meta: string[] = [];
@@ -39,7 +40,7 @@ export function createReadToolView(context: ToolViewContext): ToolView {
         title,
         subtitle,
         subtitleMono: true,
-        body: <ReadResult text={context.resultText} filePath={filePath}/>,
+        body: <ReadResult text={extractToolMedia(context.resultText).cleanText} filePath={filePath}/>,
     };
 }
 

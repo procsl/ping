@@ -4,17 +4,16 @@ import type {
     PendingAttachment,
 } from "@assistant-ui/react";
 import type {FileApi, UploadedFile} from "./file-api";
+import {MEDIA_FILE_ACCEPT, extractVideoFrameFiles, isVideoMedia, needsAudioTranscode, transcodeAudioToWavFile} from "./media-prepare";
 
-export const MEDIA_FILE_ACCEPT = [
-    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".pdf",
-    "image/png", "image/jpeg", "image/webp", "image/gif",
-    "audio/mp3", "audio/mpeg", "audio/wav", "application/pdf",
-].join(",");
+export {MEDIA_FILE_ACCEPT};
 
-type SizedAttachment = CompleteAttachment & {size?: number};
+type SizedAttachment = CompleteAttachment & {size?: number; modelFileIds?: string[]};
 
 export function createMediaAttachmentAdapter(fileApi: FileApi): AttachmentAdapter {
     const uploadedByLocalId = new Map<string, UploadedFile>();
+    const modelIdsByLocalId = new Map<string, string[]>();
+    const derivedIdsByLocalId = new Map<string, string[]>();
 
     return {
         accept: MEDIA_FILE_ACCEPT,
@@ -36,6 +35,8 @@ export function createMediaAttachmentAdapter(fileApi: FileApi): AttachmentAdapte
             try {
                 const uploaded = await fileApi.upload(file);
                 uploadedByLocalId.set(localId, uploaded);
+                const modelIds = await prepareModelInputs(file, uploaded.id, fileApi, localId, derivedIdsByLocalId);
+                modelIdsByLocalId.set(localId, modelIds);
                 yield {
                     ...base,
                     name: uploaded.name,
@@ -60,6 +61,9 @@ export function createMediaAttachmentAdapter(fileApi: FileApi): AttachmentAdapte
                 throw new Error(`附件尚未上传成功: ${attachment.name}`);
             }
             uploadedByLocalId.delete(attachment.id);
+            const modelFileIds = modelIdsByLocalId.get(attachment.id) ?? [uploaded.id];
+            modelIdsByLocalId.delete(attachment.id);
+            derivedIdsByLocalId.delete(attachment.id);
             const complete: SizedAttachment = {
                 id: uploaded.id,
                 type: attachmentKind(uploaded.contentType),
@@ -68,23 +72,62 @@ export function createMediaAttachmentAdapter(fileApi: FileApi): AttachmentAdapte
                 status: {type: "complete"},
                 content: [],
                 size: uploaded.size,
+                modelFileIds,
             };
             return complete;
         },
 
         async remove(attachment) {
             const uploaded = uploadedByLocalId.get(attachment.id);
-            if (!uploaded) {
-                return;
-            }
+            const derivedIds = derivedIdsByLocalId.get(attachment.id) ?? [];
             uploadedByLocalId.delete(attachment.id);
-            try {
-                await fileApi.remove(uploaded.id);
-            } catch {
-                // 文件已被引用或网络异常时，仍允许从前端草稿移除
+            modelIdsByLocalId.delete(attachment.id);
+            derivedIdsByLocalId.delete(attachment.id);
+            const idsToRemove = [
+                ...(uploaded ? [uploaded.id] : []),
+                ...derivedIds.filter(id => id !== uploaded?.id),
+            ];
+            for (const id of idsToRemove) {
+                try {
+                    await fileApi.remove(id);
+                } catch {
+                    // 文件已被引用或网络异常时，仍允许从前端草稿移除
+                }
             }
         },
     };
+}
+
+async function prepareModelInputs(
+    file: File,
+    uploadedId: string,
+    fileApi: FileApi,
+    localId: string,
+    derivedIdsByLocalId: Map<string, string[]>,
+): Promise<string[]> {
+    try {
+        if (needsAudioTranscode(file.type, file.name)) {
+            const wav = await transcodeAudioToWavFile(file);
+            const uploadedWav = await fileApi.upload(wav);
+            derivedIdsByLocalId.set(localId, [uploadedWav.id]);
+            return [uploadedWav.id];
+        }
+        if (isVideoMedia(file.type, file.name)) {
+            const frames = await extractVideoFrameFiles(file);
+            const ids: string[] = [];
+            for (const frame of frames) {
+                const uploadedFrame = await fileApi.upload(frame);
+                ids.push(uploadedFrame.id);
+            }
+            derivedIdsByLocalId.set(localId, ids);
+            if (ids.length > 0) {
+                return ids;
+            }
+        }
+    } catch {
+        // 浏览器端派生媒体失败时退回原文件，由后端按模型能力附注说明
+    }
+    return [uploadedId];
 }
 
 function attachmentKind(contentType: string): string {

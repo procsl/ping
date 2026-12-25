@@ -1015,3 +1015,44 @@ select:focus-visible,
 .reasoning-md .markdown-body b {
   color: var(--fg-muted);
 }
+
+.markdown-image-button {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.8em 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  overflow: hidden;
+  cursor: zoom-in;
+  text-align: left;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.markdown-image-button:hover {
+  border-color: var(--fg-muted);
+  box-shadow: var(--card-shadow);
+}
+
+.markdown-body .markdown-image-button .markdown-image-el {
+  display: block;
+  max-width: min(100%, 520px);
+  max-height: 380px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  border-radius: 0;
+  object-fit: contain;
+}
+
+.markdown-image-caption {
+  display: block;
+  padding: 4px 10px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--fg-muted);
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface);
+}

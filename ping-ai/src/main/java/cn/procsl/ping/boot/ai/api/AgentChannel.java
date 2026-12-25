@@ -24,7 +24,8 @@ public class AgentChannel {
     public Flux<StreamEvent> send(@PathVariable("session_id") String sessionId,
                                   ChatRequest request) {
         return sessions.chat(sessionId, request == null ? null : request.text(),
-            request == null ? null : request.fileIds());
+            request == null ? null : request.fileIds(),
+            request == null ? null : request.modelFileIds());
     }
 
     @Mapping(value = "/v1/ai/sessions/{session_id}/decisions", method = "POST")
@@ -71,7 +72,7 @@ public class AgentChannel {
         sessions.cancel(sessionId);
     }
 
-    public record ChatRequest(String text, List<String> fileIds) {
+    public record ChatRequest(String text, List<String> fileIds, List<String> modelFileIds) {
     }
 
     public record DecisionRequest(String questionId,

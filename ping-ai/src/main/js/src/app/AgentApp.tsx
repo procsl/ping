@@ -328,11 +328,22 @@ export default function AgentApp() {
                 contentType: item.contentType ?? "application/octet-stream",
                 size: (item as {size?: number}).size ?? 0,
             }));
+            const fileIds = attachments.map(item => item.id);
+            const rawAttachments = message.attachments ?? [];
+            const modelFileIds = rawAttachments.flatMap(item => {
+                const custom = (item as {modelFileIds?: unknown}).modelFileIds;
+                return Array.isArray(custom)
+                    ? custom.filter((id): id is string => typeof id === "string")
+                    : [item.id];
+            });
+            const hasDerived = modelFileIds.length !== fileIds.length
+                || modelFileIds.some((id, idx) => id !== fileIds[idx]);
             await sdk.chat(
                 sessionId,
                 extractText(message.content),
-                attachments.map(item => item.id),
+                fileIds,
                 attachments,
+                hasDerived ? modelFileIds : undefined,
             );
         } catch (e) {
             setError(String(e));
@@ -490,6 +501,10 @@ export default function AgentApp() {
         },
         [configApi],
     );
+
+    useEffect(() => {
+        void fetchCatalog(false).catch(() => undefined);
+    }, [fetchCatalog]);
 
     const handleConfigReload = useCallback(async () => {
         await loadConfig();

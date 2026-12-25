@@ -2,7 +2,11 @@ package cn.procsl.ping.boot.ai.core;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.util.StringUtils;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -12,50 +16,94 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
-/** 内置文件读取工具，按 OpenCode 的读取约定返回带行号内容。 */
+/** 内置文件读取工具，按 OpenCode 的读取约定返回行号文本、目录列表与多模态媒体引用。 */
 public class ReadTool {
 
     private static final int DEFAULT_READ_LIMIT = 2000;
+    private static final int MAX_PAGE_BYTES = 50 * 1024;
+    private static final int MAX_DIR_ENTRIES = 1000;
     private static final int MAX_LINE_LENGTH = 2000;
-    private static final long MAX_FILE_BYTES = 10L * 1024 * 1024;
+    private static final long MAX_MEDIA_FILE_BYTES = 20L * 1024 * 1024;
     private static final int BINARY_SNIFF_BYTES = 4096;
     private static final Set<String> BINARY_EXTENSIONS = Set.of(
         ".zip", ".tar", ".gz", ".exe", ".dll", ".so", ".class", ".jar", ".war",
         ".7z", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods",
         ".odp", ".bin", ".dat", ".obj", ".o", ".a", ".lib", ".wasm", ".pyc", ".pyo");
     private static final List<String> ENV_WHITELIST = List.of(".env.sample", ".example");
+    private static final Map<String, String> MEDIA_EXTENSIONS = Map.ofEntries(
+        Map.entry("png", "image/png"), Map.entry("jpg", "image/jpeg"),
+        Map.entry("jpeg", "image/jpeg"), Map.entry("webp", "image/webp"),
+        Map.entry("gif", "image/gif"), Map.entry("bmp", "image/bmp"),
+        Map.entry("pdf", "application/pdf"),
+        Map.entry("mp3", "audio/mp3"), Map.entry("wav", "audio/wav"),
+        Map.entry("m4a", "audio/mp4"), Map.entry("ogg", "audio/ogg"),
+        Map.entry("aac", "audio/aac"), Map.entry("flac", "audio/flac"),
+        Map.entry("mp4", "video/mp4"), Map.entry("webm", "video/webm"),
+        Map.entry("mov", "video/quicktime"), Map.entry("mkv", "video/x-matroska"));
 
     private final ToolWorkspace workspace;
+    private final MediaFileService mediaFiles;
 
     public ReadTool(ToolWorkspace workspace) {
+        this(workspace, null);
+    }
+
+    public ReadTool(ToolWorkspace workspace, MediaFileService mediaFiles) {
         this.workspace = Objects.requireNonNull(workspace, "workspace 不能为空");
+        this.mediaFiles = mediaFiles;
+    }
+
+    public String read(String path, Integer offset, Integer limit) {
+        return read(path, null, offset, limit);
     }
 
     @Tool(name = "read",
-        description = "读取本地文件内容并按 cat -n 风格返回行号。filePath 建议使用绝对路径，相对路径基于工作区根目录；默认从开头读取 2000 行，可用 0-based offset 与 limit 分段读取；单行超过 2000 字符会截断；二进制文件不可读取。",
+        description = "读取文件内容、目录列表或多模态文件（图片/PDF/音频）。path 传文件或目录路径（绝对路径或相对工作区根目录）；文本按行号返回，单页最多 2000 行与 50 KiB，单行超 2000 字符截断；目录返回非递归列表；PNG/JPEG/WebP/GIF/BMP 图片、PDF 和 MP3/WAV 音频会作为媒体内容提供给模型。",
         requiresConfirmation = false,
         resultConverter = PlainTextToolResultConverter.class)
     public String read(
-        @ToolParam(description = "要读取的文件路径，建议绝对路径，相对路径基于工作区根目录") String filePath,
+        @ToolParam(description = "要读取的文件或目录路径，建议绝对路径，相对路径基于工作区根目录", required = false) String path,
+        @ToolParam(description = "兼容参数：文件路径别名，优先使用 path", required = false) String filePath,
         @ToolParam(description = "起始行号（从 0 开始），默认 0", required = false) Integer offset,
         @ToolParam(description = "最多读取行数，默认 2000", required = false) Integer limit) {
-        Path file = workspace.resolve(filePath);
+        String target = StringUtils.hasText(path) ? path.trim() : filePath;
+        if (!StringUtils.hasText(target)) {
+            throw new IllegalArgumentException("path 不能为空");
+        }
+        Path file = workspace.resolve(target);
         if (isBlockedEnv(file)) {
             throw new IllegalArgumentException("禁止读取敏感环境文件: " + file);
         }
         if (!Files.exists(file)) {
             throw new IllegalArgumentException(notFoundMessage(file));
         }
+        if (Files.isDirectory(file)) {
+            return readDirectory(file);
+        }
         if (!Files.isRegularFile(file)) {
             throw new IllegalArgumentException("不是普通文件: " + file);
         }
         long size = fileSize(file);
-        if (size > MAX_FILE_BYTES) {
-            throw new IllegalArgumentException("文件过大（最大 10MB），请使用 shell 工具分段读取: " + file);
+        String fileName = file.getFileName() == null ? file.toString() : file.getFileName().toString();
+        String mediaType = MEDIA_EXTENSIONS.get(extensionOf(fileName));
+        if (mediaType != null) {
+            if (size > MAX_MEDIA_FILE_BYTES) {
+                throw new IllegalArgumentException("媒体文件过大（最大 20MB）: " + file);
+            }
+            byte[] bytes = readBytes(file);
+            if (mediaType.startsWith("image/") && !hasImageMagic(bytes)) {
+                mediaType = null;
+            } else {
+                return readMedia(file, fileName, mediaType, bytes);
+            }
+        }
+        if (size > MAX_MEDIA_FILE_BYTES) {
+            throw new IllegalArgumentException("文件过大（最大 20MB），请使用 shell 工具分段读取: " + file);
         }
         if (isBinaryFile(file, size)) {
             throw new IllegalArgumentException("无法读取二进制文件: " + file);
@@ -70,19 +118,33 @@ public class ReadTool {
         }
         String text = readText(file);
         String[] lines = text.split("\n", -1);
-        int end = (int) Math.min((long) start + count, lines.length);
+        int maxEnd = (int) Math.min((long) start + count, lines.length);
         List<String> content = new ArrayList<>();
-        for (int index = start; index < end; index++) {
-            String line = lines[index];
+        int usedBytes = 0;
+        int index = start;
+        for (; index < maxEnd; index++) {
+            String line = lines[index].replace("\r", "");
             if (line.length() > MAX_LINE_LENGTH) {
                 line = line.substring(0, MAX_LINE_LENGTH) + "...";
             }
-            content.add(String.format("%05d| %s", index + 1, line));
+            String numbered = String.format("%05d| %s", index + 1, line);
+            int lineBytes = numbered.getBytes(StandardCharsets.UTF_8).length + 1;
+            if (content.isEmpty() && lineBytes > MAX_PAGE_BYTES) {
+                content.add(String.format("%05d| %s", index + 1,
+                    line.substring(0, Math.min(line.length(), 1000))) + "...");
+                index += 1;
+                break;
+            }
+            if (usedBytes + lineBytes > MAX_PAGE_BYTES) {
+                break;
+            }
+            content.add(numbered);
+            usedBytes += lineBytes;
         }
         StringBuilder output = new StringBuilder("<file>\n");
         output.append(String.join("\n", content));
         int lastReadLine = start + content.size();
-        if (lines.length > lastReadLine) {
+        if (index < lines.length) {
             output.append("\n\n(File has more lines. Use 'offset' parameter to read beyond line ")
                 .append(lastReadLine).append(')');
         } else {
@@ -90,6 +152,106 @@ public class ReadTool {
         }
         output.append("\n</file>");
         return output.toString();
+    }
+
+    private String readDirectory(Path dir) {
+        List<String> entries = new ArrayList<>();
+        try (Stream<Path> stream = Files.list(dir)) {
+            List<Path> sorted = stream
+                .sorted((a, b) -> {
+                    boolean aDir = Files.isDirectory(a);
+                    boolean bDir = Files.isDirectory(b);
+                    if (aDir != bDir) {
+                        return aDir ? -1 : 1;
+                    }
+                    return a.getFileName().toString()
+                        .compareToIgnoreCase(b.getFileName().toString());
+                })
+                .limit(MAX_DIR_ENTRIES + 1L)
+                .toList();
+            for (Path item : sorted) {
+                String name = item.getFileName().toString();
+                entries.add(name + (Files.isDirectory(item) ? "/" : ""));
+            }
+        } catch (IOException error) {
+            throw new IllegalArgumentException("读取目录失败: " + error.getMessage());
+        }
+        boolean truncated = entries.size() > MAX_DIR_ENTRIES;
+        if (truncated) {
+            entries = entries.subList(0, MAX_DIR_ENTRIES);
+        }
+        StringBuilder output = new StringBuilder("<dir>\n");
+        output.append(String.join("\n", entries));
+        output.append("\n\n(").append(entries.size()).append(" entries");
+        if (truncated) {
+            output.append(", 已截断");
+        }
+        output.append(")\n</dir>");
+        return output.toString();
+    }
+
+    private String readMedia(Path file, String fileName, String contentType, byte[] bytes) {
+        if (mediaFiles == null) {
+            throw new IllegalArgumentException("当前未配置媒体存储，无法读取媒体文件: " + file);
+        }
+        MediaFileService.FileInfo info = mediaFiles.store(fileName, contentType, bytes);
+        String url = "/v1/ai/files/" + info.id();
+        String tag = "<media file_id=\"" + xmlAttr(info.id()) + "\" name=\"" + xmlAttr(fileName)
+            + "\" content_type=\"" + xmlAttr(contentType) + "\" url=\"" + xmlAttr(url) + "\"/>";
+        String message;
+        if (contentType.startsWith("image/")) {
+            String dims = imageDimensions(bytes);
+            message = "已读取图片 " + fileName + (dims.isEmpty() ? "" : "（" + dims + "）")
+                + "，图像内容将随工具结果提供给模型。";
+        } else if ("application/pdf".equals(contentType)) {
+            message = "已读取 PDF " + fileName + "（" + info.size() + " 字节），文档内容将提供给支持 PDF 输入的模型。";
+        } else if ("audio/mp3".equals(contentType) || "audio/wav".equals(contentType)) {
+            message = "已读取音频 " + fileName + "（" + contentType + "），音频内容将提供给支持音频输入的模型。";
+        } else {
+            message = "已保存媒体文件 " + fileName + "（" + contentType + "，预览地址 " + url
+                + "）。若模型不支持该媒体格式或音/视频直传，可转换为 MP3/WAV 或画面帧图片后再读取。";
+        }
+        return tag + "\n" + message;
+    }
+
+    private static String imageDimensions(byte[] bytes) {
+        try {
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
+            if (image != null) {
+                return image.getWidth() + "×" + image.getHeight();
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    private static boolean hasImageMagic(byte[] bytes) {
+        if (bytes.length < 4) {
+            return false;
+        }
+        if ((bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
+            return true;
+        }
+        if ((bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8) {
+            return true;
+        }
+        if (bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F') {
+            return true;
+        }
+        if (bytes[0] == 'B' && bytes[1] == 'M') {
+            return true;
+        }
+        return bytes.length >= 12 && bytes[0] == 'R' && bytes[1] == 'I'
+            && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+    }
+
+    private static String extensionOf(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    private static String xmlAttr(String raw) {
+        return raw.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;");
     }
 
     private static boolean isBlockedEnv(Path file) {
@@ -137,6 +299,14 @@ public class ReadTool {
             return Files.size(file);
         } catch (IOException error) {
             throw new IllegalArgumentException("读取文件信息失败: " + error.getMessage());
+        }
+    }
+
+    private static byte[] readBytes(Path file) {
+        try {
+            return Files.readAllBytes(file);
+        } catch (IOException error) {
+            throw new IllegalArgumentException("读取文件失败: " + error.getMessage());
         }
     }
 

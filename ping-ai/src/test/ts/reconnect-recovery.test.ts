@@ -949,8 +949,8 @@ test("过程时间线工具行提取、命令计数与标题文案", async () =>
         "Shell cd /app && grep -n resume",
     );
     assert.equal(
-        toolLineOf("read", JSON.stringify({file_path: "src/sdk/session-manager.ts"})).line,
-        "Read src/sdk/session-manager.ts",
+        toolLineOf("read", JSON.stringify({path: "src/sdk/session-manager.ts", offset: 20, limit: 40})).line,
+        "读取 session-manager.ts offset=20 limit=40",
     );
     assert.equal(
         toolLineOf("shell", JSON.stringify({command: "ls\n-la"})).line,
@@ -992,4 +992,54 @@ test("工具之间的叙述文本归入轨迹组，最终回答留在轨迹外",
     const plainText = [{type: "text", text: "普通回答"}];
     const plainGroupBy = createTraceGroupBy(plainText as never);
     assert.deepEqual((plainText as never[]).map(p => plainGroupBy(p))[0], []);
+});
+
+test("媒体预览类型识别、内部文件 URL 与下载地址生成不直接跳转链接", async () => {
+    const {mediaKindOf, isPreviewableMediaUrl, fileIdFromUrl, downloadUrlOf} =
+        await import("../../main/js/src/app/media/mediaTypes");
+    assert.equal(mediaKindOf("video/mp4"), "video");
+    assert.equal(mediaKindOf("audio/ogg"), "audio");
+    assert.equal(mediaKindOf(null, "https://a.example.com/pic.PNG?x=1"), "image");
+    assert.equal(mediaKindOf(null, "report.pdf#p=1"), "pdf");
+    assert.equal(mediaKindOf(null, "a.mp3"), "audio");
+    assert.equal(isPreviewableMediaUrl("/v1/ai/files/2fdaa819-a389-4ac8-bded-814bbda0b025"), true);
+    assert.equal(isPreviewableMediaUrl("https://example.com/article"), false);
+    assert.equal(isPreviewableMediaUrl("#anchor"), false);
+    assert.equal(fileIdFromUrl("http://localhost/v1/ai/files/f-123?download=true"), "f-123");
+    assert.equal(downloadUrlOf("/v1/ai/files/f-123"), "/v1/ai/files/f-123?download=true");
+});
+
+test("工具媒体标签解析提取 file_id 与预览地址并清理原文", async () => {
+    const {extractToolMedia} = await import("../../main/js/src/app/toolViews/mediaResult");
+    const raw = '<media file_id="id-1" name="a&amp;b.png" content_type="image/png" url="/v1/ai/files/id-1"/>\n已读取图片';
+    const parsed = extractToolMedia(raw);
+    assert.equal(parsed.media.length, 1);
+    assert.equal(parsed.media[0].fileId, "id-1");
+    assert.equal(parsed.media[0].name, "a&b.png");
+    assert.equal(parsed.media[0].contentType, "image/png");
+    assert.equal(parsed.cleanText, "已读取图片");
+});
+
+test("音频 WAV 编码与非原生音频/视频识别为模型预处理提供纯函数保障", async () => {
+    const {encodeMonoWavPcm16, resampleToMono, needsAudioTranscode, isNativeModelAudio, isVideoMedia} =
+        await import("../../main/js/src/sdk/media-prepare");
+    const avg = resampleToMono([new Float32Array([1, 3]), new Float32Array([3, 1])], 16000, 16000);
+    assert.deepEqual(Array.from(avg), [2, 2]);
+    const mono = resampleToMono([new Float32Array([0, 2, 4, 6])], 4, 2);
+    assert.deepEqual(Array.from(mono), [0, 4]);
+
+    const wav = encodeMonoWavPcm16(new Float32Array([0, 1, -1]), 16000);
+    assert.equal(wav.byteLength, 44 + 6);
+    const view = new DataView(wav);
+    assert.equal(String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3)), "RIFF");
+    assert.equal(view.getUint16(22, true), 1);
+    assert.equal(view.getUint32(24, true), 16000);
+    assert.equal(view.getUint16(34, true), 16);
+
+    assert.equal(needsAudioTranscode("audio/ogg"), true);
+    assert.equal(needsAudioTranscode("audio/mp4"), true);
+    assert.equal(needsAudioTranscode("audio/x-wav"), false);
+    assert.equal(isNativeModelAudio("audio/mpeg"), true);
+    assert.equal(isVideoMedia("video/mp4"), true);
+    assert.equal(isVideoMedia("audio/mp4"), false);
 });
