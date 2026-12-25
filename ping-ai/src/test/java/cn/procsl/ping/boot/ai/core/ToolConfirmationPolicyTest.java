@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ToolConfirmationPolicyTest {
 
     private static final AssistantMessage.ToolCall CALL = new AssistantMessage.ToolCall(
-        "call-1", "function", "getCurrentTime", "{}");
+        "call-1", "function", "sampleTool", "{}");
 
     @Test
     @DisplayName("会话与全局配置覆盖工具默认确认标记")
@@ -29,11 +29,11 @@ class ToolConfirmationPolicyTest {
         assertFalse(fallback.requiresConfirmation(CALL, noConfirmByDefault));
 
         ToolCallConfirmationPolicy disabled =
-            ChatClientFactory.confirmationPolicy(Map.of("getCurrentTime", false));
+            ChatClientFactory.confirmationPolicy(Map.of("sampleTool", false));
         assertFalse(disabled.requiresConfirmation(CALL, confirmByDefault));
 
         ToolCallConfirmationPolicy enabled =
-            ChatClientFactory.confirmationPolicy(Map.of("getCurrentTime", true));
+            ChatClientFactory.confirmationPolicy(Map.of("sampleTool", true));
         assertTrue(enabled.requiresConfirmation(CALL, noConfirmByDefault));
     }
 }

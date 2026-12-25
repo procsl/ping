@@ -24,6 +24,7 @@ import {copyText} from "./clipboard";
 import {useSmoothAutoScroll} from "./useSmoothAutoScroll";
 import type { AgentConfigView, SessionManager } from "../sdk";
 import AgentAvatar from "./AgentAvatar";
+import {parseToolArgs, resolveToolView, resultTextOf} from "./toolViews/registry";
 import {
     AlertIcon,
     ArrowDownIcon,
@@ -36,7 +37,6 @@ import {
     CopyIcon,
     ListIcon,
     SparkIcon,
-    ToolIcon,
     UndoIcon,
 } from "./icons";
 
@@ -644,11 +644,26 @@ function ToolPart(props: {
     isError?: boolean;
 }) {
     const hasResult = props.result !== undefined && props.result !== null;
-    const statusLabel = props.isError ? "执行失败" : hasResult ? "已返回" : "等待结果";
-    const statusClass = props.isError
+    const isError = props.isError === true;
+    const toolName = props.toolName ?? "unknown";
+    const args = useMemo(() => parseToolArgs(props.argsText), [props.argsText]);
+    const resultText = useMemo(() => resultTextOf(props.result), [props.result]);
+    const view = useMemo(() => resolveToolView({
+        toolName,
+        args,
+        rawArgs: props.argsText ?? "",
+        result: props.result,
+        resultText,
+        isError,
+        hasResult,
+        running: !hasResult && !isError,
+        mode: "chat",
+    }), [args, hasResult, isError, props.argsText, props.result, resultText, toolName]);
+    const statusLabel = isError ? "执行失败" : hasResult ? "已返回" : "等待结果";
+    const statusClass = isError
         ? "bg-red-50 text-red-600 ring-red-200/70"
         : "bg-[var(--fill-soft)] text-[var(--fg-muted)] ring-[var(--border)]";
-    const statusIcon = props.isError
+    const statusIcon = isError
         ? <CloseIcon className="h-3 w-3"/>
         : hasResult
             ? <CheckIcon className="h-3 w-3"/>
@@ -660,10 +675,19 @@ function ToolPart(props: {
             summary={(
                 <>
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--fg-muted)] sm:h-5 sm:w-5 sm:rounded-[5px]">
-                        <ToolIcon className="h-3.5 w-3.5 sm:h-3 sm:w-3"/>
+                        {view.icon}
                     </span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-[var(--fg)] sm:text-[12px]">
-                        {props.toolName ?? "unknown"}
+                    <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium leading-5 text-[var(--fg)] sm:text-[12px]">
+                            {view.title}
+                        </span>
+                        {view.subtitle && (
+                            <span className={`block truncate text-[10px] leading-4 text-[var(--fg-muted)] ${
+                                view.subtitleMono ? "font-mono" : ""
+                            }`}>
+                                {view.subtitle}
+                            </span>
+                        )}
                     </span>
                     <span className={`inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium ring-1 ${statusClass}`}>
                         {statusIcon}
@@ -673,51 +697,11 @@ function ToolPart(props: {
                 </>
             )}
         >
-            <div className="space-y-3 border-t border-[var(--border)] bg-[var(--bg-surface)] px-3.5 py-3.5 sm:space-y-2.5 sm:px-3 sm:py-3">
-                <div>
-                    <div className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--fg-muted)] sm:mb-1">
-                        参数
-                    </div>
-                    <pre className="scrollbar-thin max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] px-3 py-2.5 font-mono text-[12px] leading-[20px] text-[var(--fg-muted)] sm:rounded-[6px] sm:px-2.5 sm:py-2 sm:text-[11px] sm:leading-5">
-                        {prettyJson(props.argsText ?? "{}")}
-                    </pre>
+            {view.body && (
+                <div className="border-t border-[var(--border)] bg-[var(--bg-surface)] px-3.5 py-3.5 sm:px-3 sm:py-3">
+                    {view.body}
                 </div>
-                {hasResult && (
-                    <div>
-                        <div className={`mb-1.5 text-[10px] font-medium uppercase tracking-[0.08em] sm:mb-1 ${
-                            props.isError ? "text-red-500" : "text-[var(--fg-muted)]"
-                        }`}>
-                            {props.isError ? "错误" : "结果"}
-                        </div>
-                        <pre className={`scrollbar-thin max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[8px] border px-3 py-2.5 font-mono text-[12px] leading-[20px] sm:rounded-[6px] sm:px-2.5 sm:py-2 sm:text-[11px] sm:leading-5 ${
-                            props.isError
-                                ? "border-red-200/70 bg-red-50/70 text-red-700"
-                                : "border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)]"
-                        }`}>
-                            {formatResult(props.result)}
-                        </pre>
-                    </div>
-                )}
-            </div>
+            )}
         </SmoothDetails>
     );
-}
-
-function prettyJson(text: string): string {
-    try {
-        return JSON.stringify(JSON.parse(text), null, 2);
-    } catch {
-        return text;
-    }
-}
-
-function formatResult(value: unknown): string {
-    if (typeof value === "string") {
-        return value;
-    }
-    try {
-        return JSON.stringify(value, null, 2);
-    } catch {
-        return String(value);
-    }
 }

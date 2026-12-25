@@ -71,7 +71,7 @@ class JpaIntegrationTest {
             .id("100")
             .metadata(Map.of("agent", "true"))
             .build());
-        model.then(toolCall("call-1", "getCurrentTime", "{}"));
+        model.then(toolCall("call-1", "shell", "{\"command\":\"true\",\"description\":\"test\"}"));
         model.then(text("时间已获取"));
 
         List<StreamEvent> paused = agent.chat("100", "现在几点")

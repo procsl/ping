@@ -13,7 +13,6 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.compaction.TurnCountTrigger;
 import org.springframework.ai.session.compaction.WindowCompactionStrategy;
-import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -154,7 +153,6 @@ public class ChatClientFactory {
                 callbacks.addAll(List.of(provider.getToolCallbacks()));
             }
         }
-        callbacks.addAll(List.of(ToolCallbacks.from(new TimeTool())));
         return List.copyOf(callbacks);
     }
 

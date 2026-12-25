@@ -530,6 +530,99 @@ a {
   color: var(--fg);
 }
 
+.shiki-block {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-deep);
+}
+
+.shiki-block-bare {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.shiki-block .shiki-html {
+  max-width: 100%;
+}
+
+.shiki-block pre,
+.shiki-block .shiki-fallback pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0.55rem 0 1.1rem;
+  overflow: visible;
+  background: transparent !important;
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.shiki-block .shiki-fallback pre {
+  padding: 0.55rem 0.75rem 1.1rem;
+}
+
+.shiki-block .shiki-fallback code {
+  white-space: inherit;
+}
+
+.shiki-block .line {
+  position: relative;
+  display: block;
+  min-height: 1.65em;
+  padding: 0 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.shiki-block.with-line-numbers code {
+  counter-reset: shiki-line var(--shiki-start, 0);
+}
+
+.shiki-block.with-line-numbers .line {
+  padding-left: 3.5rem;
+}
+
+.shiki-block.with-line-numbers .line::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 2.75rem;
+  padding-right: 0.75rem;
+  color: var(--fg-faint);
+  content: counter(shiki-line);
+  counter-increment: shiki-line;
+  text-align: right;
+  user-select: none;
+}
+
+.code-block .shiki-block {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.code-block .shiki-block pre {
+  padding: 0.8em 0.9em;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.json-viewer-wrap .json-viewer {
+  background: transparent !important;
+  color: var(--fg-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 .markdown-body pre code {
   background: transparent;
   padding: 0;

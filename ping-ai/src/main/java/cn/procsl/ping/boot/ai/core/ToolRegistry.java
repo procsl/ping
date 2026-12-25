@@ -16,14 +16,19 @@ public class ToolRegistry {
 
     private final List<ToolCallback> callbacks;
 
-    public ToolRegistry(List<ToolCallbackProvider> providers) {
+    public ToolRegistry(List<ToolCallbackProvider> providers, ToolWorkspace workspace,
+                        Ripgrep ripgrep) {
         List<ToolCallback> registered = new ArrayList<>();
         if (providers != null) {
             for (ToolCallbackProvider provider : providers) {
                 registered.addAll(List.of(provider.getToolCallbacks()));
             }
         }
-        registered.addAll(List.of(ToolCallbacks.from(new TimeTool())));
+        registered.addAll(List.of(ToolCallbacks.from(
+            new ReadTool(workspace),
+            new WriteTool(workspace),
+            new ShellTool(workspace),
+            new FileSearchTool(workspace, ripgrep))));
         this.callbacks = List.copyOf(registered);
     }
 

@@ -140,7 +140,7 @@ class SessionManagerTest {
     @DisplayName("工具审批暂停后通过 decisions 恢复并执行工具")
     void runsApprovedTool() {
         ScriptedChatModel model = new ScriptedChatModel();
-        model.then(toolCall("call-1", "getCurrentTime", "{}"));
+        model.then(toolCall("call-1", "sampleTool", "{}"));
         model.then(text("时间已获取"));
         SessionManager agent = agent(model);
 
@@ -182,7 +182,7 @@ class SessionManagerTest {
     @DisplayName("工具审批拒绝时把原因写回模型")
     void deniesTool() {
         ScriptedChatModel model = new ScriptedChatModel();
-        model.then(toolCall("call-1", "getCurrentTime", "{}"));
+        model.then(toolCall("call-1", "sampleTool", "{}"));
         model.then(text("已取消"));
         SessionManager agent = agent(model);
 
@@ -361,7 +361,7 @@ class SessionManagerTest {
     @DisplayName("等待审批时取消返回审批未决错误")
     void rejectsCancelWhileWaitingApproval() {
         ScriptedChatModel model = new ScriptedChatModel();
-        model.then(toolCall("call-1", "getCurrentTime", "{}"));
+        model.then(toolCall("call-1", "sampleTool", "{}"));
         SessionManager agent = agent(model);
 
         List<StreamEvent> paused = agent.chat("1", "现在几点")
@@ -471,7 +471,7 @@ class SessionManagerTest {
     }
 
     private SessionManager agent(ChatModel model) {
-        return agent(model, List.of());
+        return agent(model, List.of(TestToolProvider.provider()));
     }
 
     private SessionManager agent(ChatModel model, List<ToolCallbackProvider> providers) {

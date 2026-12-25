@@ -214,6 +214,49 @@ export function ListIcon({className}: IconProps) {
     );
 }
 
+export function FileTextIcon({className}: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M7 3.5h7l4 4V20a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 016 20V5a1.5 1.5 0 011-1.5z"/>
+            <path d="M14 3.5V8h4M9 12h6M9 15.5h6"/>
+        </svg>
+    );
+}
+
+export function WriteFileIcon({className}: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 20.5H6.5A1.5 1.5 0 015 19V5a1.5 1.5 0 011.5-1.5h7L18 8v3"/>
+            <path d="M13.5 3.5V8H18"/>
+            <path d="M14.5 19.5l4.8-4.8a1.4 1.4 0 012 2l-4.8 4.8-3 .8.8-3z"/>
+        </svg>
+    );
+}
+
+export function TerminalIcon({className}: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3.5" y="4.5" width="17" height="15" rx="2"/>
+            <path d="M7.5 9l3 3-3 3M12.5 15h4"/>
+        </svg>
+    );
+}
+
+export function FolderSearchIcon({className}: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3.5 7.5A1.5 1.5 0 015 6h4l2 2h6.5A1.5 1.5 0 0119 9.5v2"/>
+            <path d="M3.5 7.5v10A1.5 1.5 0 005 19h7"/>
+            <circle cx="16.5" cy="16.5" r="3"/>
+            <path d="M18.8 18.8L21 21"/>
+        </svg>
+    );
+}
+
 export function SettingsIcon({className}: IconProps) {
     return (
         <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"

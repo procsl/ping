@@ -32,10 +32,10 @@ class ToolEventManagerTest {
         ChatResponse response = new ChatResponse(List.of(new Generation(
             AssistantMessage.builder()
                 .toolCalls(List.of(new AssistantMessage.ToolCall(
-                    "call-1", "function", "getCurrentTime", "{}")))
+                    "call-1", "function", "sampleTool", "{}")))
                 .build())));
         ToolResultPart part = ToolResultPart.of(
-            new ToolResponseMessage.ToolResponse("call-1", "getCurrentTime", "2026-12-25"));
+            new ToolResponseMessage.ToolResponse("call-1", "sampleTool", "2026-12-25"));
         ToolResponseMessage toolResponse = ToolResponseMessage.builder()
             .result(part)
             .build();
@@ -68,7 +68,7 @@ class ToolEventManagerTest {
         assertEquals(2, emitted.size());
         assertEquals("llm.tool_call", emitted.get(0).type());
         assertEquals("call-1", emitted.get(0).payload().get("id"));
-        assertEquals("getCurrentTime", emitted.get(0).payload().get("name"));
+        assertEquals("sampleTool", emitted.get(0).payload().get("name"));
         assertEquals("llm.tool_result", emitted.get(1).type());
         assertEquals("call-1", emitted.get(1).payload().get("id"));
         assertEquals("2026-12-25", emitted.get(1).payload().get("result"));

@@ -4,8 +4,8 @@ import {
     CheckIcon,
     CloseIcon,
     ShieldIcon,
-    ToolIcon,
 } from "./icons";
+import {parseToolArgs, resolveToolView} from "./toolViews/registry";
 
 type Props = {
     sdk: SessionManager;
@@ -106,6 +106,17 @@ function ToolApprovalRow({
     onAllow: () => void;
     onDeny: () => void;
 }) {
+    const args = parseToolArgs(argumentsText);
+    const view = resolveToolView({
+        toolName: name,
+        args,
+        rawArgs: argumentsText,
+        resultText: "",
+        isError: false,
+        hasResult: false,
+        running: false,
+        mode: "approval",
+    });
     return (
         <div className={`rounded-[8px] border p-3 transition-colors duration-150 ${
             !awaitingDecision || allowed
@@ -114,14 +125,21 @@ function ToolApprovalRow({
         }`}>
             <div className="flex flex-wrap items-center gap-2.5">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--fg-muted)]">
-                    <ToolIcon className="h-3.5 w-3.5"/>
+                    {view.icon}
                 </span>
                 <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono text-[12px] font-medium text-[var(--fg)]">
-                        {name}
+                    <div className="truncate text-[12px] font-medium text-[var(--fg)]">
+                        {view.title}
                     </div>
+                    {view.subtitle && (
+                        <div className={`truncate text-[10px] text-[var(--fg-muted)] ${
+                            view.subtitleMono ? "font-mono" : ""
+                        }`}>
+                            {view.subtitle}
+                        </div>
+                    )}
                     <div className="text-[10px] text-[var(--fg-muted)]">
-                        {awaitingDecision
+                        {name} · {awaitingDecision
                             ? (allowed ? "等待你的许可" : "已拒绝执行")
                             : "自动允许"}
                     </div>
@@ -155,19 +173,11 @@ function ToolApprovalRow({
                     </div>
                 )}
             </div>
-            {argumentsText && argumentsText !== "{}" && (
-                <pre className="scrollbar-thin mt-2.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2 font-mono text-[11px] leading-5 text-[var(--fg-muted)]">
-                    {formatArguments(argumentsText)}
-                </pre>
+            {view.body && (
+                <div className="mt-2.5">
+                    {view.body}
+                </div>
             )}
         </div>
     );
-}
-
-function formatArguments(text: string): string {
-    try {
-        return JSON.stringify(JSON.parse(text), null, 2);
-    } catch {
-        return text;
-    }
 }

@@ -50,23 +50,28 @@ class ToolConfigControllerTest {
             .retrieve()
             .body(List.class);
         assertNotNull(initial);
-        Map<String, Object> timeTool = initial.stream()
-            .filter(item -> "getCurrentTime".equals(item.get("name")))
+        List<String> toolNames = initial.stream()
+            .map(item -> String.valueOf(item.get("name")))
+            .toList();
+        assertTrue(toolNames.containsAll(List.of("read", "write", "shell", "glob", "grep")));
+        assertTrue(toolNames.stream().noneMatch("getCurrentTime"::equals));
+        Map<String, Object> writeTool = initial.stream()
+            .filter(item -> "write".equals(item.get("name")))
             .findFirst()
             .orElseThrow();
-        assertEquals(true, timeTool.get("default_requires_confirmation"));
-        assertEquals(true, timeTool.get("requires_confirmation"));
-        assertNotNull(timeTool.get("description"));
+        assertEquals(true, writeTool.get("default_requires_confirmation"));
+        assertEquals(true, writeTool.get("requires_confirmation"));
+        assertNotNull(writeTool.get("description"));
 
         List<Map<String, Object>> updated = rest.put()
             .uri("/v1/ai/tool-configs")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(Map.of("tools", Map.of("getCurrentTime", false)))
+            .body(Map.of("tools", Map.of("write", false)))
             .retrieve()
             .body(List.class);
         assertNotNull(updated);
         assertEquals(false, updated.stream()
-            .filter(item -> "getCurrentTime".equals(item.get("name")))
+            .filter(item -> "write".equals(item.get("name")))
             .findFirst()
             .orElseThrow()
             .get("requires_confirmation"));
@@ -95,18 +100,18 @@ class ToolConfigControllerTest {
         assertNotNull(config);
         Map<String, Object> confirmations =
             (Map<String, Object>) config.get("tool_confirmations");
-        assertEquals(false, confirmations.get("getCurrentTime"));
+        assertEquals(false, confirmations.get("write"));
 
         Map<String, Object> updatedConfig = rest.put()
             .uri("/v1/ai/sessions/{id}/config", sessionId)
             .contentType(MediaType.APPLICATION_JSON)
-            .body(Map.of("tool_confirmations", Map.of("getCurrentTime", true)))
+            .body(Map.of("tool_confirmations", Map.of("write", true)))
             .retrieve()
             .body(Map.class);
         assertNotNull(updatedConfig);
         Map<String, Object> updatedConfirmations =
             (Map<String, Object>) updatedConfig.get("tool_confirmations");
-        assertEquals(true, updatedConfirmations.get("getCurrentTime"));
+        assertEquals(true, updatedConfirmations.get("write"));
 
         Map<String, Object> reread = rest.get()
             .uri("/v1/ai/sessions/{id}/config", sessionId)
@@ -114,8 +119,8 @@ class ToolConfigControllerTest {
             .body(Map.class);
         assertNotNull(reread);
         assertTrue(((Map<String, Object>) reread.get("tool_confirmations"))
-            .get("getCurrentTime") instanceof Boolean);
+            .get("write") instanceof Boolean);
         assertEquals(true, ((Map<String, Object>) reread.get("tool_confirmations"))
-            .get("getCurrentTime"));
+            .get("write"));
     }
 }

@@ -14,6 +14,7 @@ import ReactMarkdown, {type Components} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {copyText} from "./clipboard";
 import {CheckIcon, CopyIcon} from "./icons";
+import ShikiCode from "./code/ShikiCode";
 
 const REMARK_PLUGINS = [remarkGfm];
 
@@ -78,7 +79,15 @@ function CodeBlock({children}: ComponentPropsWithoutRef<"pre">) {
                     <span className="hidden sm:inline">{copied ? "已复制" : "复制"}</span>
                 </button>
             </div>
-            <pre>{children}</pre>
+            <ShikiCode
+                code={code}
+                language={language}
+                showLineNumbers={false}
+                copyable={false}
+                resizable={false}
+                frame={false}
+                className="shiki-markdown"
+            />
         </div>
     );
 }

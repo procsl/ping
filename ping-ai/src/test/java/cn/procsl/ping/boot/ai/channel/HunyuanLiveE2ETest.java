@@ -54,7 +54,7 @@ class HunyuanLiveE2ETest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Duration LIVE_TIMEOUT = Duration.ofMinutes(5);
     private static final String TOOL_PROMPT =
-        "请必须且只调用一次 getCurrentTime 工具获取当前时间，再根据工具结果用一句中文回答当前时间，不要再次调用工具。";
+        "请必须且只调用一次 shell 工具执行 pwd 命令，再根据工具结果用一句中文回答当前目录，不要再次调用工具。";
     private static final String CHAT_PROMPT =
         "这是一次纯文本对话，请不要调用任何工具，只回复：OK。";
     private static final String LONG_PROMPT =

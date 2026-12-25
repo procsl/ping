@@ -6,6 +6,7 @@ import cn.procsl.ping.boot.ai.channel.Requester;
 import cn.procsl.ping.boot.ai.channel.RequesterProxy;
 import cn.procsl.ping.boot.ai.core.StreamEvent;
 import cn.procsl.ping.boot.ai.core.SessionManager;
+import cn.procsl.ping.boot.ai.core.TestToolProvider;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springaicommunity.session.turn.StopReason;
@@ -58,9 +59,9 @@ class AgentChannelTest {
             .sessionRepository(repository).build();
         TurnService turns = new TurnService(sessions);
         ScriptedChatModel model = new ScriptedChatModel();
-        model.then(toolCall("call-1", "getCurrentTime", "{}"));
+        model.then(toolCall("call-1", "sampleTool", "{}"));
         model.then(text("时间已获取"));
-        SessionManager agent = new SessionManager(model, sessions, turns, manager(), List.of());
+        SessionManager agent = new SessionManager(model, sessions, turns, manager(), List.of(TestToolProvider.provider()));
 
         List<Map<String, Object>> pausedFrames = new CopyOnWriteArrayList<>();
         Dispatcher dispatcher = dispatcher(new AgentChannel(agent));
@@ -114,7 +115,7 @@ class AgentChannelTest {
         TurnService turns = new TurnService(sessions);
         ScriptedChatModel model = new ScriptedChatModel();
         model.then(Flux.never());
-        SessionManager agent = new SessionManager(model, sessions, turns, manager(), List.of());
+        SessionManager agent = new SessionManager(model, sessions, turns, manager(), List.of(TestToolProvider.provider()));
         Dispatcher dispatcher = dispatcher(new AgentChannel(agent));
         List<Map<String, Object>> frames = new CopyOnWriteArrayList<>();
         List<Map<String, Object>> cancelFrames = new CopyOnWriteArrayList<>();
