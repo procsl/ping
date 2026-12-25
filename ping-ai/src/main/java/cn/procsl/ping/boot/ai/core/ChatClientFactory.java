@@ -10,6 +10,7 @@ import org.springframework.ai.model.tool.ToolCallConfirmationPolicy;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.util.StringUtils;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.compaction.TurnCountTrigger;
 import org.springframework.ai.session.compaction.WindowCompactionStrategy;
@@ -40,6 +41,7 @@ public class ChatClientFactory {
     private final ToolCallingManager fixedManager;
     private final List<ToolCallback> toolCallbacks;
     private final Map<ModelKey, ChatModel> modelCache = new ConcurrentHashMap<>();
+    private final Map<String, ChatModel> defaultReasoningCache = new ConcurrentHashMap<>();
 
     @Autowired
     public ChatClientFactory(ChatModel defaultModel, ModelConfigService models,
@@ -75,8 +77,15 @@ public class ChatClientFactory {
 
     public ChatClient create(AgentConfig agent, Map<String, Boolean> toolConfirmations,
                              Queue<StreamEvent> toolEvents) {
+        return create(agent, null, null, toolConfirmations, toolEvents);
+    }
+
+    public ChatClient create(AgentConfig agent, Long modelIdOverride,
+                             String reasoningEffort,
+                             Map<String, Boolean> toolConfirmations,
+                             Queue<StreamEvent> toolEvents) {
         ToolCallingManager manager = toolCallingManager(toolConfirmations, toolEvents);
-        return ChatClient.builder(resolveModel(agent))
+        return ChatClient.builder(resolveModel(agent, modelIdOverride, reasoningEffort))
             .defaultSystem(systemPrompt(agent))
             .defaultTools(toolCallbacks.toArray())
             .defaultAdvisors(TurnAdvisors.builder(sessions)
@@ -119,26 +128,48 @@ public class ChatClientFactory {
         return agent.getSystemPrompt();
     }
 
-    private ChatModel resolveModel(AgentConfig agent) {
-        Long modelId = agent == null ? null : agent.getModelId();
+    public boolean hasModel(Long modelId) {
+        return modelId != null && models != null && models.findOrNull(modelId) != null;
+    }
+
+    private ChatModel resolveModel(AgentConfig agent, Long modelIdOverride, String reasoningEffort) {
+        Long modelId = modelIdOverride != null
+            ? modelIdOverride : (agent == null ? null : agent.getModelId());
         ModelConfig config = models == null || modelId == null
             ? null : models.findOrNull(modelId);
         if (config == null) {
-            return defaultModel;
+            return defaultModelWithReasoning(reasoningEffort);
         }
         ModelKey key = new ModelKey(config.getId(), config.getUpdatedAt(),
-            config.getBaseUrl(), config.getApiKey(), config.getModel(), config.getTemperature());
+            config.getBaseUrl(), config.getApiKey(), config.getModel(), config.getTemperature(),
+            reasoningEffort);
         modelCache.keySet().removeIf(existing -> Objects.equals(existing.id(), key.id())
             && !existing.equals(key));
-        return modelCache.computeIfAbsent(key, ignored -> buildModel(config));
+        return modelCache.computeIfAbsent(key, ignored -> buildModel(config, reasoningEffort));
     }
 
-    private ChatModel buildModel(ModelConfig config) {
+    private ChatModel defaultModelWithReasoning(String reasoningEffort) {
+        if (!StringUtils.hasText(reasoningEffort)
+            || !(defaultModel instanceof OpenAiChatModel openAiModel)
+            || !(openAiModel.getOptions() instanceof OpenAiChatOptions options)) {
+            return defaultModel;
+        }
+        return defaultReasoningCache.computeIfAbsent(reasoningEffort, effort ->
+            OpenAiChatModel.builder()
+                .options((OpenAiChatOptions) options.mutate()
+                    .reasoningEffort(effort).build())
+                .build());
+    }
+
+    private ChatModel buildModel(ModelConfig config, String reasoningEffort) {
         OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder();
         builder.baseUrl(config.getBaseUrl());
         builder.apiKey(config.getApiKey() == null ? "" : config.getApiKey());
         builder.model(config.getModel());
         builder.temperature(config.getTemperature());
+        if (StringUtils.hasText(reasoningEffort)) {
+            builder.reasoningEffort(reasoningEffort);
+        }
         OpenAiChatOptions options = builder.build();
         return OpenAiChatModel.builder()
             .options(options)
@@ -157,6 +188,7 @@ public class ChatClientFactory {
     }
 
     private record ModelKey(Long id, Instant updatedAt, String baseUrl,
-                            String apiKey, String model, Double temperature) {
+                            String apiKey, String model, Double temperature,
+                            String reasoningEffort) {
     }
 }

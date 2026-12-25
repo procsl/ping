@@ -72,7 +72,9 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
                     method: "PUT",
                     body: JSON.stringify({
                         agent_id: input.agentId,
-                        tool_confirmations: input.toolConfirmations,
+                        model_id: input.modelId,
+                        tool_confirmations: input.toolConfirmations ?? null,
+                        reasoning_effort: input.reasoningEffort,
                     }),
                 });
             return toSessionConfigView(wire);
@@ -126,6 +128,8 @@ type WireSessionPage = {
 
 type WireSessionConfig = {
     agent_id?: number | null;
+    model_id?: number | null;
+    reasoning_effort?: string | null;
     tool_confirmations?: Record<string, boolean>;
 };
 
@@ -159,6 +163,12 @@ type WireMessageView = {
         name?: string | null;
         arguments?: string | null;
     }>;
+    attachments?: Array<{
+        id: string;
+        name: string;
+        content_type: string;
+        size: number;
+    }>;
     created_at?: string;
     usage?: {
         prompt_tokens?: number;
@@ -184,6 +194,8 @@ function toSessionView(wire: WireSession): SessionView {
 function toSessionConfigView(wire: WireSessionConfig): SessionConfigView {
     return {
         agentId: wire.agent_id ?? null,
+        modelId: wire.model_id ?? null,
+        reasoningEffort: wire.reasoning_effort ?? "default",
         toolConfirmations: wire.tool_confirmations ?? {},
     };
 }
@@ -215,6 +227,12 @@ function toMessageView(wire: WireMessageView): MessageView {
             isError: result.is_error === true,
         })),
         parts: wire.parts?.map(toMessagePart).filter((part): part is MessagePartView => part !== null),
+        attachments: wire.attachments?.map(item => ({
+            id: item.id,
+            name: item.name,
+            contentType: item.content_type,
+            size: item.size,
+        })),
         createdAt: wire.created_at,
         usage: wire.usage
             ? {

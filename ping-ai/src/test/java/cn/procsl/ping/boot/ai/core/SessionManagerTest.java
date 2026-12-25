@@ -32,13 +32,19 @@ import org.springframework.ai.session.SessionService;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.annotation.Tool;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -401,6 +407,58 @@ class SessionManagerTest {
             message.getMessageType() == MessageType.ASSISTANT
                 && "部分回复".equals(message.getText())).findFirst().orElseThrow();
         assertEquals(true, partial.getMetadata().get(SessionManager.INTERRUPTED_METADATA));
+    }
+
+    @Test
+    @DisplayName("前端订阅取消不中断后端模型请求，重连后可按偏移续传")
+    void survivesSubscriberCancelAndResumesFromOffset() throws Exception {
+        Sinks.Many<ChatResponse> modelSink = Sinks.many().unicast().onBackpressureBuffer();
+        AtomicBoolean sourceCancelled = new AtomicBoolean();
+        Flux<ChatResponse> source = modelSink.asFlux()
+            .doOnCancel(() -> sourceCancelled.set(true));
+        ScriptedChatModel model = new ScriptedChatModel();
+        model.then(source);
+        SessionManager agent = agent(model);
+
+        Flux<StreamEvent> turn = agent.chat("1", "开始");
+        List<StreamEvent> firstSubscriber = new CopyOnWriteArrayList<>();
+        Disposable subscription = turn.subscribe(firstEvents -> firstSubscriber.add(firstEvents));
+
+        modelSink.tryEmitNext(text("第一段"));
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (firstSubscriber.isEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertFalse(firstSubscriber.isEmpty());
+
+        subscription.dispose();
+        Thread.sleep(100);
+        assertFalse(sourceCancelled.get(), "前端断开订阅不应取消后端模型流");
+        assertTrue(turns.status("1").isRunning());
+
+        CompletableFuture<List<StreamEvent>> resumedFuture = CompletableFuture.supplyAsync(() ->
+            agent.resume("1", 1).collectList().block(TIMEOUT));
+
+        modelSink.tryEmitNext(text("第二段"));
+        modelSink.tryEmitComplete();
+
+        List<StreamEvent> resumed = resumedFuture.get(10, TimeUnit.SECONDS);
+        assertFalse(sourceCancelled.get(), "正常完成不应触发模型流取消");
+        assertTrue(resumed.stream().noneMatch(event ->
+            "llm.text.delta".equals(event.type())
+                && "第一段".equals(event.payload().get("text"))));
+        assertTrue(resumed.stream().anyMatch(event ->
+            "llm.text.delta".equals(event.type())
+                && "第二段".equals(event.payload().get("text"))));
+        assertEquals("llm.done", resumed.get(resumed.size() - 1).type());
+        assertEquals(StopReason.END_TURN, turns.status("1").stopReason());
+
+        deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (!agent.resume("1", 0).collectList().block(TIMEOUT).isEmpty()
+            && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertTrue(agent.resume("1", 0).collectList().block(TIMEOUT).isEmpty());
     }
 
     @Test

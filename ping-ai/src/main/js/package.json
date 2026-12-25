@@ -9,7 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@assistant-ui/react": "0.10.50",
+    "@assistant-ui/react": "0.16.0",
     "@tanstack/react-virtual": "^3.15.4",
     "anser": "^2.4.0",
     "react": "^19.1.0",

@@ -90,6 +90,7 @@ function userHistoryMessage(item: MessageView,
         reasoning: "",
         tools: [],
         parts: text ? [{type: "text", text}] : [],
+        attachments: item.attachments,
         status: "complete",
         createdAt: messageDate(item.createdAt, now),
     };

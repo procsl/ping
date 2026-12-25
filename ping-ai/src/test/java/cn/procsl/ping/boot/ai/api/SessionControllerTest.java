@@ -50,6 +50,10 @@ class SessionControllerTest {
     @Autowired
     private TurnService turns;
 
+    @Autowired
+    private org.springframework.data.jpa.repository.JpaRepository<
+        cn.procsl.ping.boot.ai.domain.ModelConfig, Long> modelConfigs;
+
     private RestClient rest;
 
     @BeforeEach
@@ -149,5 +153,54 @@ class SessionControllerTest {
                 .retrieve()
                 .body(Map.class));
         assertEquals(404, nonNumeric.getStatusCode().value());
+    }
+
+    @Test
+    @DisplayName("会话级模型覆盖与思考等级配置的读写和校验")
+    void updatesModelAndReasoningConfig() {
+        Map<String, Object> created = rest.post().uri("/v1/ai/sessions")
+            .body(Map.of("title", "模型配置"))
+            .retrieve().body(new org.springframework.core.ParameterizedTypeReference<>() {
+            });
+        assertNotNull(created);
+        String id = String.valueOf(created.get("id"));
+
+        cn.procsl.ping.boot.ai.domain.ModelConfig model = new cn.procsl.ping.boot.ai.domain.ModelConfig();
+        model.setName("测试视觉模型");
+        model.setBaseUrl("http://127.0.0.1:1");
+        model.setModel("vision-test");
+        model.setCreatedAt(java.time.Instant.now());
+        model.setUpdatedAt(model.getCreatedAt());
+        Long modelId = modelConfigs.save(model).getId();
+
+        Map<String, Object> updated = rest.put().uri("/v1/ai/sessions/{id}/config", id)
+            .body(Map.of("agent_id", "", "model_id", modelId, "reasoning_effort", "high"))
+            .retrieve().body(new org.springframework.core.ParameterizedTypeReference<>() {
+            });
+        assertNotNull(updated);
+        assertEquals(modelId.intValue(), ((Number) updated.get("model_id")).intValue());
+        assertEquals("high", updated.get("reasoning_effort"));
+
+        Map<String, Object> cleared = rest.put().uri("/v1/ai/sessions/{id}/config", id)
+            .body(Map.of("model_id", "", "reasoning_effort", "default"))
+            .retrieve().body(new org.springframework.core.ParameterizedTypeReference<>() {
+            });
+        assertNotNull(cleared);
+        assertNull(cleared.get("model_id"));
+        assertNull(cleared.get("reasoning_effort"));
+
+        RestClientResponseException invalidEffort = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.put().uri("/v1/ai/sessions/{id}/config", id)
+                .body(Map.of("reasoning_effort", "ultra"))
+                .retrieve().toBodilessEntity());
+        assertEquals(400, invalidEffort.getStatusCode().value());
+
+        RestClientResponseException missingModel = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.put().uri("/v1/ai/sessions/{id}/config", id)
+                .body(Map.of("model_id", 99999999))
+                .retrieve().toBodilessEntity());
+        assertEquals(404, missingModel.getStatusCode().value());
     }
 }

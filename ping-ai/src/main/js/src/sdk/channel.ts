@@ -5,6 +5,25 @@ export type ChannelResponse = {
     body: unknown;
 };
 
+export type ChannelConnectionState =
+    | "connecting"
+    | "connected"
+    | "reconnecting"
+    | "offline"
+    | "closed";
+
+export class ChannelResponseError extends Error {
+    readonly statusCode: number;
+    readonly code?: string;
+
+    constructor(statusCode: number, message: string, code?: string) {
+        super(message);
+        this.name = "ChannelResponseError";
+        this.statusCode = statusCode;
+        this.code = code;
+    }
+}
+
 export interface Channel {
     open(): Promise<void>;
 
@@ -21,6 +40,10 @@ export interface Channel {
         body?: unknown,
         headers?: Record<string, string>,
     ): AsyncIterable<ChannelResponse>;
+
+    onConnectionChange?(
+        listener: (state: ChannelConnectionState, attempt: number) => void,
+    ): () => void;
 
     close(): void;
 }

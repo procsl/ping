@@ -22,6 +22,24 @@ export function MenuIcon({className}: IconProps) {
     );
 }
 
+export function PaperclipIcon({className}: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
+        </svg>
+    );
+}
+
+export function DownloadIcon({className}: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>
+        </svg>
+    );
+}
+
 export function PlusIcon({className}: IconProps) {
     return (
         <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -152,6 +170,15 @@ export function ChevronDownIcon({className}: IconProps) {
         <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
              strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M6 9l6 6 6-6"/>
+        </svg>
+    );
+}
+
+export function ArrowUpIcon({className}: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 19V5M6 11l6-6 6 6"/>
         </svg>
     );
 }

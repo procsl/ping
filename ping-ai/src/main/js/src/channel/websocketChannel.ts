@@ -1,12 +1,13 @@
-import {ChannelWebSocketHandler} from "../../../ts/channel-client";
-import type {Channel, ChannelResponse} from "../sdk";
+import {ChannelWebSocketHandler, type ChannelWebSocketOptions} from "../../../ts/channel-client";
+import type {Channel, ChannelConnectionState, ChannelResponse} from "../sdk";
 
 export class WebSocketChannel implements Channel {
 
     private readonly handler: ChannelWebSocketHandler;
 
-    constructor(url: string, protocols?: string | string[]) {
-        this.handler = new ChannelWebSocketHandler(url, protocols);
+    constructor(url: string, protocols?: string | string[],
+                options?: ChannelWebSocketOptions) {
+        this.handler = new ChannelWebSocketHandler(url, protocols, options);
     }
 
     open(): Promise<void> {
@@ -33,6 +34,12 @@ export class WebSocketChannel implements Channel {
                 body: frame.body,
             };
         }
+    }
+
+    onConnectionChange(
+        listener: (state: ChannelConnectionState, attempt: number) => void,
+    ): () => void {
+        return this.handler.onConnectionStateChange(listener);
     }
 
     close(): void {

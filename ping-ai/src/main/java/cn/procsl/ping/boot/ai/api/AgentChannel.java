@@ -23,7 +23,8 @@ public class AgentChannel {
     @Mapping(value = "/v1/ai/sessions/{session_id}/messages", method = "POST")
     public Flux<StreamEvent> send(@PathVariable("session_id") String sessionId,
                                   ChatRequest request) {
-        return sessions.chat(sessionId, requireText(request));
+        return sessions.chat(sessionId, request == null ? null : request.text(),
+            request == null ? null : request.fileIds());
     }
 
     @Mapping(value = "/v1/ai/sessions/{session_id}/decisions", method = "POST")
@@ -36,18 +37,14 @@ public class AgentChannel {
         return sessions.decide(sessionId, questionId, requireDecisions(request.decisions()));
     }
 
-    private static String requireText(ChatRequest request) {
-        if (request == null) {
-            throw invalidArgument("text 不能为空");
+    @Mapping(value = "/v1/ai/sessions/{session_id}/resume", method = "POST")
+    public Flux<StreamEvent> resume(@PathVariable("session_id") String sessionId,
+                                    ResumeRequest request) {
+        Long requested = request == null ? null : request.offset();
+        if (requested != null && requested < 0) {
+            throw invalidArgument("offset 不能小于 0");
         }
-        return requireText(request.text());
-    }
-
-    private static String requireText(String text) {
-        if (text == null || text.isBlank()) {
-            throw invalidArgument("text 不能为空");
-        }
-        return text;
+        return sessions.resume(sessionId, requested == null ? 0L : requested);
     }
 
     private static String requireQuestionId(String questionId) {
@@ -74,10 +71,13 @@ public class AgentChannel {
         sessions.cancel(sessionId);
     }
 
-    public record ChatRequest(String text) {
+    public record ChatRequest(String text, List<String> fileIds) {
     }
 
     public record DecisionRequest(String questionId,
                                   List<SessionManager.ToolDecision> decisions) {
+    }
+
+    public record ResumeRequest(Long offset) {
     }
 }

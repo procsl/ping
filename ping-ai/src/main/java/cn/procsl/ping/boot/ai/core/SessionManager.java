@@ -34,6 +34,7 @@ import org.springframework.ai.session.advisor.SessionAdvisors;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
@@ -41,6 +42,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.time.Instant;
@@ -68,6 +70,9 @@ public class SessionManager {
     private static final String AGENT_METADATA = "agent";
     private static final String AGENT_METADATA_VALUE = "true";
     public static final String AGENT_ID_METADATA = "agent_id";
+    public static final String MODEL_ID_METADATA = "model_id";
+    public static final String REASONING_EFFORT_METADATA = "reasoning_effort";
+    private static final Set<String> REASONING_EFFORTS = Set.of("low", "medium", "high");
     private static final String TITLE_METADATA = "title";
     private static final List<CauseMapping> TURN_ERRORS = List.of(
         new CauseMapping(TurnInProgressException.class, "AGENT_BUSY", "会话正在运行中"),
@@ -82,25 +87,35 @@ public class SessionManager {
     private final AgentConfigService agentConfigs;
     private final ToolSettingService toolSettings;
     private final SessionRepository sessionRepository;
+    private final MediaFileService mediaFiles;
     private final Map<String, Sinks.Empty<Void>> cancellations = new ConcurrentHashMap<>();
+    private final Map<String, ActiveTurn> activeTurns = new ConcurrentHashMap<>();
 
     public SessionManager(ChatModel chatModel, SessionService sessions, TurnService turns,
                           ToolCallingManager tools, List<ToolCallbackProvider> providers) {
         this(sessions, turns,
             new ChatClientFactory(chatModel, null, sessions, tools, providers),
-            null, null, null);
+            null, null, null, null);
+    }
+
+    public SessionManager(SessionService sessions, TurnService turns,
+                          ChatClientFactory chatClients, AgentConfigService agentConfigs,
+                          ToolSettingService toolSettings, SessionRepository sessionRepository) {
+        this(sessions, turns, chatClients, agentConfigs, toolSettings, sessionRepository, null);
     }
 
     @Autowired
     public SessionManager(SessionService sessions, TurnService turns,
                           ChatClientFactory chatClients, AgentConfigService agentConfigs,
-                          ToolSettingService toolSettings, SessionRepository sessionRepository) {
+                          ToolSettingService toolSettings, SessionRepository sessionRepository,
+                          MediaFileService mediaFiles) {
         this.sessions = Objects.requireNonNull(sessions, "sessionService 不能为空");
         this.turns = Objects.requireNonNull(turns, "turnService 不能为空");
         this.chatClients = Objects.requireNonNull(chatClients, "chatClientFactory 不能为空");
         this.agentConfigs = agentConfigs;
         this.toolSettings = toolSettings;
         this.sessionRepository = sessionRepository;
+        this.mediaFiles = mediaFiles;
     }
 
     public Session createSession(String title) {
@@ -182,22 +197,46 @@ public class SessionManager {
         Session session = requireSession(sessionId);
         Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
             : toolSettings.effectiveSessionConfirmations(session.metadata());
-        return new SessionConfig(agentId(session), confirmations);
+        return new SessionConfig(agentId(session), modelIdOf(session), confirmations,
+            reasoningEffortOf(session));
     }
 
     public SessionConfig updateSessionConfig(String sessionId, Long agentId,
                                              Map<String, Boolean> toolConfirmations) {
+        SessionConfig current = sessionConfig(sessionId);
+        return updateSessionConfig(sessionId, agentId, current.modelId(),
+            toolConfirmations, current.reasoningEffort());
+    }
+
+    public SessionConfig updateSessionConfig(String sessionId, Long agentId,
+                                             Long modelId,
+                                             Map<String, Boolean> toolConfirmations,
+                                             String reasoningEffort) {
         Session session = requireSession(sessionId);
         requireSessionIdle(sessionId);
         if (agentId != null && (agentConfigs == null || agentConfigs.findOrNull(agentId) == null)) {
             throw new ServiceException(404, "AGENT_NOT_FOUND", "Agent 配置不存在: " + agentId);
         }
+        if (modelId != null && !chatClients.hasModel(modelId)) {
+            throw new ServiceException(404, "MODEL_NOT_FOUND", "模型配置不存在: " + modelId);
+        }
+        String effort = normalizeReasoningEffort(reasoningEffort);
         Map<String, Object> metadata = session.metadata() == null
             ? new LinkedHashMap<>() : new LinkedHashMap<>(session.metadata());
         if (agentId == null) {
             metadata.remove(AGENT_ID_METADATA);
         } else {
             metadata.put(AGENT_ID_METADATA, String.valueOf(agentId));
+        }
+        if (modelId == null) {
+            metadata.remove(MODEL_ID_METADATA);
+        } else {
+            metadata.put(MODEL_ID_METADATA, String.valueOf(modelId));
+        }
+        if (effort == null) {
+            metadata.remove(REASONING_EFFORT_METADATA);
+        } else {
+            metadata.put(REASONING_EFFORT_METADATA, effort);
         }
         if (toolConfirmations != null && toolSettings != null) {
             Map<String, Boolean> normalized =
@@ -219,6 +258,43 @@ public class SessionManager {
             .build();
         sessionRepository.save(updated);
         return sessionConfig(sessionId);
+    }
+
+    private static String normalizeReasoningEffort(String value) {
+        if (value == null || value.isBlank() || "default".equalsIgnoreCase(value.trim())) {
+            return null;
+        }
+        String effort = value.trim().toLowerCase(Locale.ROOT);
+        if (!REASONING_EFFORTS.contains(effort)) {
+            throw new ServiceException(400, "INVALID_REASONING_EFFORT",
+                "思考等级只支持 default/low/medium/high");
+        }
+        return effort;
+    }
+
+    private static Long modelIdOf(Session session) {
+        if (session.metadata() == null) {
+            return null;
+        }
+        Object value = session.metadata().get(MODEL_ID_METADATA);
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.valueOf(value.toString());
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
+    private static String reasoningEffortOf(Session session) {
+        if (session.metadata() == null || session.metadata().get(REASONING_EFFORT_METADATA) == null) {
+            return null;
+        }
+        return session.metadata().get(REASONING_EFFORT_METADATA).toString();
     }
 
     public Page findAgentSessions(int offset, int limit) {
@@ -382,18 +458,22 @@ public class SessionManager {
     }
 
     public Flux<StreamEvent> chat(String sessionId, String text) {
+        return chat(sessionId, text, null);
+    }
+
+    public Flux<StreamEvent> chat(String sessionId, String text, List<String> fileIds) {
         requireSession(sessionId);
-        requireChatText(text);
+        if (mediaFiles == null && fileIds != null && !fileIds.isEmpty()) {
+            throw new IllegalStateException("mediaFileService 未配置");
+        }
+        List<String> attachments = mediaFiles == null ? List.of() : mediaFiles.validateForModel(fileIds);
+        if (!StringUtils.hasText(text) && attachments.isEmpty()) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "text 和 file_ids 不能同时为空");
+        }
         if (turns.status(sessionId).isRunning()) {
             throw new ServiceException(409, "AGENT_BUSY", "会话正在运行中: " + sessionId);
         }
-        return execute(sessionId, text, null, List.of(), true);
-    }
-
-    private static void requireChatText(String text) {
-        if (text == null || text.isBlank()) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "text 不能为空");
-        }
+        return execute(sessionId, text, null, List.of(), true, attachments);
     }
 
     public Flux<StreamEvent> decide(String sessionId, String questionId, List<ToolDecision> decisions) {
@@ -407,7 +487,7 @@ public class SessionManager {
         ToolConfirmationQuestion question = ToolConfirmationQuestion.from(pending);
         ToolCallDecisions decisionSet = toDecisions(question, decisions);
         List<AssistantMessage.ToolCall> pendingCalls = pendingCalls(sessionId);
-        return execute(sessionId, null, decisionSet, pendingCalls, false);
+        return execute(sessionId, null, decisionSet, pendingCalls, false, List.of());
     }
 
     private static void requireQuestionId(String questionId) {
@@ -480,13 +560,38 @@ public class SessionManager {
 
     private Flux<StreamEvent> execute(String sessionId, String text,
                                       ToolCallDecisions resumeDecisions,
-                                      List<AssistantMessage.ToolCall> pendingCalls, boolean newTurn) {
+                                      List<AssistantMessage.ToolCall> pendingCalls, boolean newTurn,
+                                      List<String> fileIds) {
         Sinks.Empty<Void> cancellation = registerCancellation(sessionId);
+        AtomicReference<ActiveTurn> activeRef = new AtomicReference<>();
         Flux<StreamEvent> events = Flux.defer(() ->
-                stream(sessionId, text, resumeDecisions, pendingCalls, newTurn))
+                stream(sessionId, text, resumeDecisions, pendingCalls, newTurn, fileIds))
             .onErrorResume(error -> mapError(error, sessionId))
-            .takeUntilOther(cancellation.asMono());
-        return events.doFinally(signal -> cancellations.remove(sessionId, cancellation));
+            .takeUntilOther(cancellation.asMono())
+            .doFinally(signal -> {
+                cancellations.remove(sessionId, cancellation);
+                ActiveTurn active = activeRef.get();
+                if (active != null) {
+                    activeTurns.remove(sessionId, active);
+                }
+            })
+            .cache();
+        ActiveTurn active = new ActiveTurn(events);
+        activeRef.set(active);
+        if (activeTurns.putIfAbsent(sessionId, active) != null) {
+            cancellations.remove(sessionId, cancellation);
+            throw new ServiceException(409, "AGENT_BUSY", "会话正在运行中: " + sessionId);
+        }
+        return events;
+    }
+
+    public Flux<StreamEvent> resume(String sessionId, long offset) {
+        requireSession(sessionId);
+        ActiveTurn active = activeTurns.get(sessionId);
+        if (active == null) {
+            return Flux.empty();
+        }
+        return active.events().skip(Math.max(0L, offset));
     }
 
     private Sinks.Empty<Void> registerCancellation(String sessionId) {
@@ -541,11 +646,11 @@ public class SessionManager {
     private Flux<StreamEvent> stream(String sessionId, String text,
                                      ToolCallDecisions resumeDecisions,
                                      List<AssistantMessage.ToolCall> pendingCalls,
-                                     boolean newTurn) {
+                                     boolean newTurn, List<String> fileIds) {
         Queue<StreamEvent> toolEvents = new ConcurrentLinkedQueue<>();
         StreamState state = new StreamState();
         ChatClient.ChatClientRequestSpec spec = buildRequest(
-            sessionId, text, resumeDecisions, pendingCalls, newTurn, toolEvents);
+            sessionId, text, resumeDecisions, pendingCalls, newTurn, toolEvents, fileIds);
         return spec.stream().chatClientResponse()
             .concatMapIterable(response -> mapChunk(response, toolEvents, state))
             .doOnNext(event -> recordUsage(sessionId, event))
@@ -556,7 +661,7 @@ public class SessionManager {
     private ChatClient.ChatClientRequestSpec buildRequest(
         String sessionId, String text, ToolCallDecisions resumeDecisions,
         List<AssistantMessage.ToolCall> pendingCalls, boolean newTurn,
-        Queue<StreamEvent> toolEvents) {
+        Queue<StreamEvent> toolEvents, List<String> fileIds) {
         ChatClient chatClient;
         if (sessionRepository == null) {
             chatClient = chatClients.create(null, Map.of(), toolEvents);
@@ -564,11 +669,18 @@ public class SessionManager {
             Session session = requireSession(sessionId);
             Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
                 : toolSettings.effectiveSessionConfirmations(session.metadata());
-            chatClient = chatClients.create(resolveAgent(session), confirmations, toolEvents);
+            chatClient = chatClients.create(resolveAgent(session), modelIdOf(session),
+                reasoningEffortOf(session), confirmations, toolEvents);
         }
         ChatClient.ChatClientRequestSpec spec = chatClient.prompt();
         if (newTurn) {
-            spec.user(text);
+            Map<String, Object> metadata = fileIds == null || fileIds.isEmpty()
+                ? Map.of() : Map.of(MediaFileService.FILE_IDS_METADATA, fileIds);
+            UserMessage userMessage = UserMessage.builder()
+                .text(text == null ? "" : text)
+                .metadata(metadata)
+                .build();
+            spec.messages(List.of(userMessage));
             spec.advisors(SessionAdvisors.session(sessionId));
         } else {
             spec.advisors(TurnStatusAdvisor.decisions(sessionId, resumeDecisions));
@@ -578,6 +690,9 @@ public class SessionManager {
             ? null : new ToolResultEventAdvisor(pendingCalls, toolEvents);
         spec.advisors(advisors -> {
             advisors.advisors(partialReply);
+            if (mediaFiles != null) {
+                advisors.advisors(new MediaHydrationAdvisor(mediaFiles::toModelMedia));
+            }
             if (toolResultAdvisor != null) {
                 advisors.advisors(toolResultAdvisor);
             }
@@ -802,6 +917,9 @@ public class SessionManager {
         private final AtomicReference<String> finishReason = new AtomicReference<>();
     }
 
+    private record ActiveTurn(Flux<StreamEvent> events) {
+    }
+
     private record CauseMapping(Class<? extends Throwable> type, String code,
                                 String messagePrefix) {
     }
@@ -825,7 +943,9 @@ public class SessionManager {
                                PendingApproval pendingApproval) {
     }
 
-    public record SessionConfig(Long agentId, Map<String, Boolean> toolConfirmations) {
+    public record SessionConfig(Long agentId, Long modelId,
+                                Map<String, Boolean> toolConfirmations,
+                                String reasoningEffort) {
     }
 
     public record Usage(Integer promptTokens, Integer completionTokens, Integer totalTokens) {

@@ -162,16 +162,20 @@ export class ChannelRequester {
             throw error;
         }
 
-        while (true) {
-            if (pending.queue && pending.queue.length > 0) {
-                yield pending.queue.shift()!;
-                continue;
+        try {
+            while (true) {
+                if (pending.queue && pending.queue.length > 0) {
+                    yield pending.queue.shift()!;
+                    continue;
+                }
+                if (pending.done) {
+                    if (pending.error) throw pending.error;
+                    return;
+                }
+                await new Promise<void>(resolve => pending.waiters!.push(resolve));
             }
-            if (pending.done) {
-                if (pending.error) throw pending.error;
-                return;
-            }
-            await new Promise<void>(resolve => pending.waiters!.push(resolve));
+        } finally {
+            this.pending.delete(id);
         }
     }
 
@@ -227,44 +231,121 @@ export class ChannelRequester {
     }
 }
 
+export type ChannelConnectionState =
+    | "connecting"
+    | "connected"
+    | "reconnecting"
+    | "offline"
+    | "closed";
+
+export type ChannelWebSocketOptions = {
+    autoReconnect?: boolean;
+    reconnectDelayMs?: number;
+    maxReconnectDelayMs?: number;
+    reconnectJitter?: number;
+    reconnectStableMs?: number;
+    heartbeatIntervalMs?: number;
+    heartbeatTimeoutMs?: number;
+    webSocketFactory?: (url: string, protocols?: string | string[]) => WebSocket;
+    random?: () => number;
+};
+
+const WS_CONNECTING = 0;
+const WS_OPEN = 1;
+
+const NON_RETRYABLE_CLOSE_CODES = new Set([1002, 1003, 1007, 1008, 4400, 4401, 4403]);
+
+type SocketAttempt = {
+    socket: WebSocket;
+    opened: Promise<void>;
+    resolve: () => void;
+    reject: (error: Error) => void;
+    settled: boolean;
+    queue: Record<string, unknown>[];
+    lastRxAt: number;
+    pingSentAt: number | null;
+};
+
+type ConnectionListener = (state: ChannelConnectionState, attempt: number) => void;
+
 /**
  * 唯一的 WebSocket 适配器：
- *   - 连接 /v1/channel/ai；
+ *   - 连接 /v1/channel/ai，支持应用层 ping/pong 心跳检测半开连接；
  *   - 收到的 request 帧解析成 ChannelExchange，交给 ChannelDispatcher；
- *   - 收到的 response 帧交给绑定的 ChannelRequester；
- *   - 提供 requester() 获取绑定当前连接的主动请求器（单例）。
+ *   - 收到的 response 帧交给跨重连复用的 ChannelRequester；
+ *   - 意外断开后按带抖动的指数退避自动重连；主动 close() 不重连，后续 open() 可重新连接。
  */
 export class ChannelWebSocketHandler {
 
-    private readonly socket: WebSocket;
     private readonly dispatcher = new ChannelDispatcher();
     private readonly requesterInstance: ChannelRequester;
-    private readonly opened: Promise<void>;
-    private readonly pendingFrames: Record<string, unknown>[] = [];
+    private readonly autoReconnect: boolean;
+    private readonly reconnectDelayMs: number;
+    private readonly maxReconnectDelayMs: number;
+    private readonly reconnectJitter: number;
+    private readonly reconnectStableMs: number;
+    private readonly heartbeatIntervalMs: number;
+    private readonly heartbeatTimeoutMs: number;
+    private readonly webSocketFactory: (url: string, protocols?: string | string[]) => WebSocket;
+    private readonly random: () => number;
+    private readonly url: string;
+    private readonly protocols?: string | string[];
+    private attempt: SocketAttempt | null = null;
+    private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    private stableTimer: ReturnType<typeof setTimeout> | null = null;
+    private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    private reconnectAttempts = 0;
+    private manualClosed = false;
+    private nonRetryableClose = false;
+    private networkOffline = false;
+    private connectionState: ChannelConnectionState = "connecting";
+    private lifecycleBound = false;
+    private readonly listeners = new Set<ConnectionListener>();
 
-    constructor(url: string, protocols?: string | string[]) {
-        this.socket = new WebSocket(url, protocols);
+    constructor(url: string,
+                protocols?: string | string[],
+                options: ChannelWebSocketOptions = {}) {
+        this.url = url;
+        this.protocols = protocols;
+        this.autoReconnect = options.autoReconnect ?? true;
+        this.reconnectDelayMs = Math.max(0, options.reconnectDelayMs ?? 500);
+        this.maxReconnectDelayMs = Math.max(
+            this.reconnectDelayMs, options.maxReconnectDelayMs ?? 10000);
+        this.reconnectJitter = Math.min(1, Math.max(0, options.reconnectJitter ?? 0.3));
+        this.reconnectStableMs = Math.max(0, options.reconnectStableMs ?? 5000);
+        this.heartbeatIntervalMs = Math.max(0, options.heartbeatIntervalMs ?? 20000);
+        this.heartbeatTimeoutMs = Math.max(100, options.heartbeatTimeoutMs ?? 10000);
+        this.webSocketFactory = options.webSocketFactory
+            ?? ((target, subprotocols) => subprotocols === undefined
+                ? new WebSocket(target)
+                : new WebSocket(target, subprotocols));
+        this.random = options.random ?? Math.random;
         this.requesterInstance = new ChannelRequester(frame => this.send(frame));
-        this.opened = new Promise<void>((resolve, reject) => {
-            this.socket.addEventListener("open", () => {
-                this.flush();
-                resolve();
-            }, {once: true});
-            this.socket.addEventListener("error", () => {
-                this.requesterInstance.close("WebSocket 连接失败");
-                reject(new Error("WebSocket 连接失败"));
-            }, {once: true});
-        });
-        // 允许调用方不 await open()，避免产生 unhandled rejection。
-        void this.opened.catch(() => undefined);
-        this.socket.addEventListener("message", event => this.onMessage(event));
-        this.socket.addEventListener("close",
-            () => this.requesterInstance.close("WebSocket 已关闭"));
+        this.bindLifecycleEvents();
+        void this.connect().catch(() => undefined);
     }
 
-    /** 等待连接建立；不 await 也可以，发送会先入队。 */
+    /** 等待当前连接建立；断开后调用会立即发起新连接。 */
     open(): Promise<void> {
-        return this.opened;
+        this.manualClosed = false;
+        this.nonRetryableClose = false;
+        this.bindLifecycleEvents();
+        if (this.attempt && this.attempt.socket.readyState === WS_OPEN) {
+            this.setConnectionState("connected");
+            return Promise.resolve();
+        }
+        if (this.attempt && this.attempt.socket.readyState === WS_CONNECTING) {
+            return this.attempt.opened;
+        }
+        if (this.attempt) {
+            const stale = this.attempt;
+            this.attempt = null;
+            this.clearConnectionTimers();
+            this.requesterInstance.close("WebSocket 已关闭");
+            this.closeQuietly(stale.socket);
+        }
+        this.clearReconnectTimer();
+        return this.connect();
     }
 
     /** 注册服务端请求的本地处理器。 */
@@ -273,13 +354,325 @@ export class ChannelWebSocketHandler {
         return this;
     }
 
-    /** 获取绑定当前连接的主动请求器；同一个连接始终返回同一实例。 */
+    /** 获取绑定当前连接的主动请求器；跨重连返回同一实例。 */
     requester(): ChannelRequester {
         return this.requesterInstance;
     }
 
+    /** 订阅连接状态变化；订阅时立即回调一次当前状态。 */
+    onConnectionStateChange(listener: ConnectionListener): () => void {
+        this.listeners.add(listener);
+        listener(this.connectionState, this.reconnectAttempts);
+        return () => this.listeners.delete(listener);
+    }
+
+    /** 主动关闭并停止自动重连与心跳；之后可再次调用 open()。 */
     close(): void {
-        this.socket.close();
+        this.manualClosed = true;
+        this.clearReconnectTimer();
+        this.clearConnectionTimers();
+        this.unbindLifecycleEvents();
+        const current = this.attempt;
+        this.attempt = null;
+        if (current) {
+            current.queue.length = 0;
+            if (!current.settled) {
+                current.settled = true;
+                current.reject(new Error("WebSocket 已关闭"));
+            }
+            this.closeQuietly(current.socket);
+        }
+        this.requesterInstance.close("WebSocket 已关闭");
+        this.setConnectionState("closed");
+    }
+
+    private connect(): Promise<void> {
+        this.clearReconnectTimer();
+
+        let socket: WebSocket;
+        try {
+            socket = this.webSocketFactory(this.url, this.protocols);
+        } catch (error) {
+            const failure = error instanceof Error ? error : new Error(String(error));
+            this.reconnectAttempts++;
+            this.scheduleReconnect();
+            return Promise.reject(failure);
+        }
+
+        let resolveOpened!: () => void;
+        let rejectOpened!: (error: Error) => void;
+        const opened = new Promise<void>((resolve, reject) => {
+            resolveOpened = resolve;
+            rejectOpened = reject;
+        });
+        void opened.catch(() => undefined);
+        const now = Date.now();
+        const attempt: SocketAttempt = {
+            socket,
+            opened,
+            resolve: resolveOpened,
+            reject: rejectOpened,
+            settled: false,
+            queue: [],
+            lastRxAt: now,
+            pingSentAt: null,
+        };
+        this.attempt = attempt;
+        this.setConnectionState(this.reconnectAttempts > 0 ? "reconnecting" : "connecting");
+
+        socket.addEventListener("open", () => {
+            if (this.attempt !== attempt) {
+                this.closeQuietly(socket);
+                return;
+            }
+            attempt.lastRxAt = Date.now();
+            try {
+                this.flush(attempt);
+            } catch (error) {
+                this.failAttempt(attempt, error instanceof Error ? error.message : "WebSocket 发送失败");
+                return;
+            }
+            if (!attempt.settled) {
+                attempt.settled = true;
+                attempt.resolve();
+            }
+            this.setConnectionState("connected");
+            this.scheduleStableReset(attempt);
+            this.startHeartbeat(attempt);
+        });
+
+        socket.addEventListener("message", event => {
+            if (this.attempt !== attempt) return;
+            attempt.lastRxAt = Date.now();
+            attempt.pingSentAt = null;
+            this.onMessage(event);
+        });
+
+        socket.addEventListener("error", () => {
+            if (this.attempt !== attempt || attempt.socket.readyState === WS_OPEN) {
+                return;
+            }
+            this.failAttempt(attempt, "WebSocket 连接失败");
+        });
+
+        socket.addEventListener("close", event => {
+            const code = typeof (event as CloseEvent)?.code === "number"
+                ? (event as CloseEvent).code : undefined;
+            const nonRetryable = code !== undefined && NON_RETRYABLE_CLOSE_CODES.has(code);
+            this.failAttempt(
+                attempt,
+                nonRetryable ? `WebSocket 已拒绝连接 (${code})` : "WebSocket 已关闭",
+                nonRetryable,
+            );
+        });
+
+        return opened;
+    }
+
+    private failAttempt(attempt: SocketAttempt, reason: string, nonRetryable = false): void {
+        if (this.attempt !== attempt) return;
+        this.attempt = null;
+        this.clearConnectionTimers();
+        attempt.queue.length = 0;
+        this.requesterInstance.close(reason);
+        if (!attempt.settled) {
+            attempt.settled = true;
+            attempt.reject(new Error(reason));
+        }
+        this.closeQuietly(attempt.socket);
+
+        if (this.manualClosed) {
+            this.setConnectionState("closed");
+            return;
+        }
+        if (nonRetryable) {
+            this.nonRetryableClose = true;
+            this.setConnectionState("closed");
+            return;
+        }
+        this.reconnectAttempts++;
+        this.scheduleReconnect();
+    }
+
+    private scheduleReconnect(): void {
+        if (!this.autoReconnect || this.manualClosed || this.nonRetryableClose
+            || this.reconnectTimer !== null || this.attempt) {
+            return;
+        }
+        if (this.networkOffline) {
+            this.setConnectionState("offline");
+            return;
+        }
+        const windowMs = Math.min(
+            this.maxReconnectDelayMs,
+            this.reconnectDelayMs * (2 ** Math.min(Math.max(this.reconnectAttempts - 1, 0), 10)));
+        const delay = Math.max(
+            0, Math.round(windowMs * (1 - this.reconnectJitter * this.random())));
+        const timer = setTimeout(() => {
+            this.reconnectTimer = null;
+            if (!this.manualClosed && !this.nonRetryableClose && !this.networkOffline && !this.attempt) {
+                void this.connect().catch(() => undefined);
+            }
+        }, delay);
+        this.unrefTimer(timer);
+        this.reconnectTimer = timer;
+        this.setConnectionState("reconnecting");
+    }
+
+    private scheduleStableReset(attempt: SocketAttempt): void {
+        if (this.reconnectStableMs === 0) {
+            this.reconnectAttempts = 0;
+            this.emitConnectionState();
+            return;
+        }
+        const timer = setTimeout(() => {
+            if (this.attempt === attempt && attempt.socket.readyState === WS_OPEN) {
+                this.reconnectAttempts = 0;
+                this.emitConnectionState();
+            }
+        }, this.reconnectStableMs);
+        this.unrefTimer(timer);
+        this.stableTimer = timer;
+    }
+
+    private startHeartbeat(attempt: SocketAttempt): void {
+        if (this.heartbeatIntervalMs <= 0) return;
+        const tickMs = Math.max(10, Math.min(this.heartbeatIntervalMs, this.heartbeatTimeoutMs));
+        const timer = setInterval(() => {
+            if (this.attempt !== attempt || attempt.socket.readyState !== WS_OPEN) {
+                return;
+            }
+            const now = Date.now();
+            if (attempt.pingSentAt !== null) {
+                if (now - attempt.pingSentAt >= this.heartbeatTimeoutMs) {
+                    this.failAttempt(attempt, "WebSocket 心跳超时");
+                }
+                return;
+            }
+            if (now - attempt.lastRxAt >= this.heartbeatIntervalMs) {
+                this.sendPing(attempt, now);
+            }
+        }, tickMs);
+        this.unrefTimer(timer);
+        this.heartbeatTimer = timer;
+    }
+
+    private probeHeartbeat(attempt: SocketAttempt): void {
+        if (attempt.socket.readyState !== WS_OPEN || attempt.pingSentAt !== null) {
+            return;
+        }
+        this.sendPing(attempt, Date.now());
+    }
+
+    private sendPing(attempt: SocketAttempt, now: number): void {
+        try {
+            attempt.socket.send(JSON.stringify({frame_type: "ping", ts: now}));
+            attempt.pingSentAt = now;
+        } catch {
+            this.failAttempt(attempt, "WebSocket 心跳发送失败");
+        }
+    }
+
+    private clearReconnectTimer(): void {
+        if (this.reconnectTimer !== null) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+    }
+
+    private clearConnectionTimers(): void {
+        if (this.stableTimer !== null) {
+            clearTimeout(this.stableTimer);
+            this.stableTimer = null;
+        }
+        if (this.heartbeatTimer !== null) {
+            clearInterval(this.heartbeatTimer);
+            this.heartbeatTimer = null;
+        }
+    }
+
+    private unrefTimer(timer: unknown): void {
+        if (typeof timer === "object" && timer !== null && "unref" in timer) {
+            (timer as { unref: () => void }).unref();
+        }
+    }
+
+    private bindLifecycleEvents(): void {
+        if (this.lifecycleBound || typeof window === "undefined" || typeof document === "undefined") {
+            return;
+        }
+        this.networkOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+        window.addEventListener("offline", this.onNetworkOffline);
+        window.addEventListener("online", this.onNetworkOnline);
+        window.addEventListener("pageshow", this.onPageShow);
+        document.addEventListener("visibilitychange", this.onVisibilityChange);
+        this.lifecycleBound = true;
+    }
+
+    private unbindLifecycleEvents(): void {
+        if (!this.lifecycleBound || typeof window === "undefined" || typeof document === "undefined") {
+            return;
+        }
+        window.removeEventListener("offline", this.onNetworkOffline);
+        window.removeEventListener("online", this.onNetworkOnline);
+        window.removeEventListener("pageshow", this.onPageShow);
+        document.removeEventListener("visibilitychange", this.onVisibilityChange);
+        this.lifecycleBound = false;
+    }
+
+    private readonly onNetworkOffline = (): void => {
+        this.networkOffline = true;
+        this.clearReconnectTimer();
+        if (!this.manualClosed && !this.attempt) {
+            this.setConnectionState("offline");
+        }
+    };
+
+    private readonly onNetworkOnline = (): void => {
+        this.networkOffline = false;
+        this.wakeUp();
+    };
+
+    private readonly onPageShow = (event: PageTransitionEvent): void => {
+        if (event.persisted) {
+            this.networkOffline = false;
+            this.wakeUp();
+        }
+    };
+
+    private readonly onVisibilityChange = (): void => {
+        if (document.visibilityState === "visible") {
+            this.wakeUp();
+        }
+    };
+
+    private wakeUp(): void {
+        if (this.manualClosed || this.nonRetryableClose) return;
+        if (!this.attempt) {
+            this.clearReconnectTimer();
+            void this.connect().catch(() => undefined);
+            return;
+        }
+        this.probeHeartbeat(this.attempt);
+    }
+
+    private setConnectionState(state: ChannelConnectionState): void {
+        this.connectionState = state;
+        this.emitConnectionState();
+    }
+
+    private emitConnectionState(): void {
+        for (const listener of this.listeners) {
+            listener(this.connectionState, this.reconnectAttempts);
+        }
+    }
+
+    private closeQuietly(socket: WebSocket): void {
+        try {
+            socket.close();
+        } catch {
+            // ignore close failure
+        }
     }
 
     private onMessage(event: MessageEvent): void {
@@ -292,6 +685,9 @@ export class ChannelWebSocketHandler {
             return;
         }
 
+        if (frame.frame_type === "pong") {
+            return;
+        }
         if (frame.frame_type === "request") {
             void this.dispatcher.handle(this.exchange(frame));
             return;
@@ -314,22 +710,30 @@ export class ChannelWebSocketHandler {
     }
 
     private send(frame: Record<string, unknown>): void {
-        if (this.socket.readyState === WebSocket.OPEN) {
-            this.socket.send(JSON.stringify(frame));
-            return;
+        const attempt = this.attempt;
+        if (!attempt) {
+            throw new Error("WebSocket 未连接");
         }
-        if (this.socket.readyState === WebSocket.CONNECTING) {
-            // 连接还没建立，先入队，open 后按顺序发出。
-            this.pendingFrames.push(frame);
+        if (attempt.socket.readyState === WS_OPEN) {
+            try {
+                attempt.socket.send(JSON.stringify(frame));
+                return;
+            } catch (error) {
+                this.failAttempt(attempt, "WebSocket 发送失败");
+                throw error;
+            }
+        }
+        if (attempt.socket.readyState === WS_CONNECTING) {
+            attempt.queue.push(frame);
             return;
         }
         throw new Error("WebSocket 未连接");
     }
 
-    private flush(): void {
-        const frames = this.pendingFrames.splice(0);
+    private flush(attempt: SocketAttempt): void {
+        const frames = attempt.queue.splice(0);
         for (const frame of frames) {
-            this.socket.send(JSON.stringify(frame));
+            attempt.socket.send(JSON.stringify(frame));
         }
     }
 }

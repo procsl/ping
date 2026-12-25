@@ -395,6 +395,21 @@ class WebSocketIntegrationTest {
         }
     }
 
+    @Test
+    @DisplayName("应用层 ping 帧由服务端直接应答 pong")
+    void respondsToApplicationPing() throws Exception {
+        CollectingHandler handler = new CollectingHandler();
+        WebSocketSession session = connect(handler);
+        try {
+            session.sendMessage(new TextMessage("{\"frame_type\":\"ping\",\"ts\":123456}"));
+            JsonNode response = awaitFrame(handler);
+            assertEquals("pong", response.path("frame_type").asString());
+            assertEquals(123456L, response.path("ts").asLong());
+        } finally {
+            session.close(CloseStatus.NORMAL);
+        }
+    }
+
     private WebSocketSession connect(TextWebSocketHandler handler) throws Exception {
         return new StandardWebSocketClient()
             .execute(handler, "ws://127.0.0.1:" + port + "/v1/channel/ai")

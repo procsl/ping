@@ -15,7 +15,7 @@ export function toThreadMessage(message: ChatMessage): ThreadMessageLike {
             role: "assistant",
             id: message.id,
             content: [{type: "text", text: message.text}],
-            status: {type: "complete", reason: "stop"},
+            status: {type: "incomplete", reason: "error"},
             createdAt: message.createdAt,
         };
     }

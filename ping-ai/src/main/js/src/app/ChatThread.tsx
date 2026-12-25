@@ -11,18 +11,20 @@ import {
     INTERNAL,
     MessagePrimitive,
     ThreadPrimitive,
-    useComposerRuntime,
-    useMessage,
+    useAui,
+    useAuiState,
 } from "@assistant-ui/react";
 import MarkdownText from "./MarkdownText";
 import ApprovalCard from "./ApprovalCard";
 import ChatComposer from "./ChatComposer";
 import ConfirmDialog from "./ConfirmDialog";
+import ConnectionBanner from "./ConnectionBanner";
+import MessageAttachments from "./MessageAttachments";
 import SmoothDetails from "./SmoothDetails";
 import TurnRail from "./TurnRail";
 import {copyText} from "./clipboard";
 import {useSmoothAutoScroll} from "./useSmoothAutoScroll";
-import type { AgentConfigView, SessionManager } from "../sdk";
+import type {AgentConfigView, ModelConfigView, SessionManager} from "../sdk";
 import AgentAvatar from "./AgentAvatar";
 import {parseToolArgs, resolveToolView, resultTextOf} from "./toolViews/registry";
 import {
@@ -47,6 +49,12 @@ type Props = {
     onDismissError: () => void;
     onBranch: (messageId: string) => void;
     onRewind: (messageId: string) => Promise<void>;
+    models: ModelConfigView[];
+    defaultModelId: number | null;
+    modelId: number | null;
+    onModelChange: (modelId: number | null) => void;
+    reasoningEffort: string;
+    onReasoningChange: (effort: string) => void;
 };
 
 function ChatThread({
@@ -56,6 +64,12 @@ function ChatThread({
     onDismissError,
     onBranch,
     onRewind,
+    models,
+    defaultModelId,
+    modelId,
+    onModelChange,
+    reasoningEffort,
+    onReasoningChange,
 }: Props) {
     const pendingApproval = useSyncExternalStore(
         sdk.subscribe,
@@ -77,6 +91,10 @@ function ChatThread({
         sdk.subscribe,
         () => sdk.getSnapshot().messages,
     );
+    const loading = useSyncExternalStore(
+        sdk.subscribe,
+        () => sdk.getSnapshot().loading,
+    );
     const lastUserMessageId = useMemo(() => {
         for (let index = messages.length - 1; index >= 0; index -= 1) {
             if (messages[index].role === "user") {
@@ -91,8 +109,12 @@ function ChatThread({
         running,
     );
     const turns = useMemo(() => messages
-        .filter(message => message.role === "user" && message.text.trim())
-        .map(message => ({id: message.id, title: summarizeTurnTitle(message.text)})), [messages]);
+        .filter(message => message.role === "user")
+        .map(message => ({
+            id: message.id,
+            title: summarizeTurnTitle(message.text || message.attachments?.[0]?.name || ""),
+        }))
+        .filter(turn => turn.title), [messages]);
     const selectTurn = useCallback((messageId: string) => {
         const viewport = viewportRef.current;
         if (!viewport) {
@@ -105,10 +127,10 @@ function ChatThread({
             scrollToElement(target, 20);
         }
     }, [scrollToElement, viewportRef]);
-    const composerRuntime = useComposerRuntime();
+    const aui = useAui();
     const displayError = error || snapshotError || "";
     const rewindToInput = useCallback(async (messageId: string, text: string) => {
-        composerRuntime.setText(text);
+        aui.composer.setText(text);
         await onRewind(messageId);
         window.requestAnimationFrame(() => {
             const input = document.querySelector<HTMLTextAreaElement>(
@@ -116,22 +138,8 @@ function ChatThread({
             input?.focus();
             input?.setSelectionRange(input.value.length, input.value.length);
         });
-    }, [composerRuntime, onRewind]);
-    const userMessageComponent = useCallback(() => (
-        <UserMessage
-            sdk={sdk}
-            onBranch={onBranch}
-            onRewind={(messageId, text) => void rewindToInput(messageId, text)}
-        />
-    ), [onBranch, rewindToInput, sdk]);
-    const assistantMessageComponent = useCallback(
-        () => <AssistantMessage sdk={sdk} agent={agent}/>,
-        [agent, sdk],
-    );
-    const messageComponents = useMemo(() => ({
-        UserMessage: userMessageComponent,
-        AssistantMessage: assistantMessageComponent,
-    }), [assistantMessageComponent, userMessageComponent]);
+    }, [aui, onRewind]);
+
 
     return (
         <ThreadPrimitive.Root className="thread-backdrop relative flex min-h-0 flex-1 flex-col">
@@ -142,11 +150,31 @@ function ChatThread({
                     className="viewport-smooth scrollbar-thin relative min-h-0 w-full flex-1 overflow-y-auto"
                 >
                     <div className="mx-auto flex min-h-full w-full max-w-[720px] flex-col px-4 py-5 sm:px-6 sm:py-6">
-                        <ThreadPrimitive.Empty>
-                            <EmptyState agent={agent}/>
-                        </ThreadPrimitive.Empty>
+                        {loading ? (
+                            <ThreadLoadingSkeleton/>
+                        ) : (
+                            <ThreadPrimitive.Empty>
+                                <EmptyState agent={agent}/>
+                            </ThreadPrimitive.Empty>
+                        )}
 
-                        <ThreadPrimitive.Messages components={messageComponents}/>
+                        <ThreadPrimitive.Messages>
+                            {({message}) => {
+                                if (message.role === "user") {
+                                    return (
+                                        <UserMessage
+                                            sdk={sdk}
+                                            onBranch={onBranch}
+                                            onRewind={(messageId, text) => void rewindToInput(messageId, text)}
+                                        />
+                                    );
+                                }
+                                if (message.role === "assistant") {
+                                    return <AssistantMessage sdk={sdk} agent={agent}/>;
+                                }
+                                return null;
+                            }}
+                        </ThreadPrimitive.Messages>
 
                         {pendingApproval && (
                             <ApprovalCard
@@ -163,6 +191,8 @@ function ChatThread({
                     onSelectTurn={selectTurn}
                 />
             </div>
+
+            <ConnectionBanner sdk={sdk}/>
 
             {displayError && (
                 <div className="shrink-0 px-4 pb-1.5 sm:px-6 sm:pb-1">
@@ -191,7 +221,16 @@ function ChatThread({
                         回到底部
                     </button>
                 )}
-                <ChatComposer sdk={sdk} agentName={agent?.name ?? "Ping Agent"}/>
+                <ChatComposer
+                    sdk={sdk}
+                    agentName={agent?.name ?? "Ping Agent"}
+                    models={models}
+                    defaultModelId={defaultModelId}
+                    modelId={modelId}
+                    onModelChange={onModelChange}
+                    reasoningEffort={reasoningEffort}
+                    onReasoningChange={onReasoningChange}
+                />
             </div>
         </ThreadPrimitive.Root>
     );
@@ -312,15 +351,23 @@ function SuggestionCard({
     );
 }
 
-const USER_PART_COMPONENTS = {
-    Text: PlainText,
-};
-
-const ASSISTANT_PART_COMPONENTS = {
-    Text: AssistantText,
-    Reasoning: ReasoningPart,
-    tools: {Fallback: ToolPart},
-};
+function ThreadLoadingSkeleton() {
+    return (
+        <div className="animate-pulse space-y-6 py-4" aria-label="正在加载会话消息">
+            <div className="flex justify-end">
+                <div className="h-10 w-48 rounded-[12px] bg-[var(--fill-soft)]"/>
+            </div>
+            <div className="flex items-start gap-3">
+                <div className="h-6 w-6 rounded-[6px] bg-[var(--fill-soft)]"/>
+                <div className="flex-1 space-y-2.5 py-1">
+                    <div className="h-3 w-24 rounded bg-[var(--fill-soft)]"/>
+                    <div className="h-3 w-4/5 rounded bg-[var(--fill-soft)]"/>
+                    <div className="h-3 w-3/5 rounded bg-[var(--fill-soft)]"/>
+                </div>
+            </div>
+        </div>
+    );
+}
 
 function UserMessage({
     sdk,
@@ -331,10 +378,10 @@ function UserMessage({
     onBranch: (messageId: string) => void;
     onRewind: (messageId: string, text: string) => void;
 }) {
-    const message = useMessage();
+    const messageId = useAuiState(s => s.message.id);
     const meta = useSyncExternalStore(
         sdk.subscribe,
-        () => sdk.getSnapshot().messages.find(item => item.id === message.id),
+        () => sdk.getSnapshot().messages.find(item => item.id === messageId),
     );
     const busy = useSyncExternalStore(
         sdk.subscribe,
@@ -365,9 +412,16 @@ function UserMessage({
     return (
         <MessagePrimitive.Root data-turn-id={meta.id} className="animate-message-in group flex justify-end py-2 sm:py-2">
             <div className="flex max-w-[90%] flex-col items-end gap-1.5 sm:max-w-[86%] sm:gap-1.5 md:max-w-[76%]">
-                <div className="rounded-[12px] rounded-br-[4px] border border-[var(--border)] bg-[var(--bg-deep)] px-3.5 py-2.5 text-[14px] leading-[22px] text-[var(--fg)] sm:rounded-[10px] sm:px-3 sm:py-2 sm:text-[13px] sm:leading-[20px]">
-                    <MessagePrimitive.Content components={USER_PART_COMPONENTS}/>
-                </div>
+                {meta.text.trim() && (
+                    <div className="rounded-[12px] rounded-br-[4px] border border-[var(--border)] bg-[var(--bg-deep)] px-3.5 py-2.5 text-[14px] leading-[22px] text-[var(--fg)] sm:rounded-[10px] sm:px-3 sm:py-2 sm:text-[13px] sm:leading-[20px]">
+                        <MessagePrimitive.Parts>
+                            {({part}) => part.type === "text" && part.text
+                                ? <PlainText text={part.text}/>
+                                : <></>}
+                        </MessagePrimitive.Parts>
+                    </div>
+                )}
+                <MessageAttachments items={meta.attachments}/>
                 <div className="flex items-center gap-1 pr-0.5 text-[var(--fg-muted)] transition-opacity duration-150 sm:gap-0.5 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                     <MessageActionButton
                         label={copied ? "已复制" : "复制消息"}
@@ -458,10 +512,10 @@ function AssistantMessage({sdk, agent}: {
     sdk: SessionManager;
     agent: AgentConfigView | null;
 }) {
-    const message = useMessage();
+    const messageId = useAuiState(s => s.message.id);
     const meta = useSyncExternalStore(
         sdk.subscribe,
-        () => sdk.getSnapshot().messages.find(item => item.id === message.id),
+        () => sdk.getSnapshot().messages.find(item => item.id === messageId),
     );
     const empty = !meta?.text && !meta?.reasoning && (meta?.tools.length ?? 0) === 0;
     const streaming = meta?.status === "running";
@@ -492,7 +546,35 @@ function AssistantMessage({sdk, agent}: {
                 </div>
 
                 <div className="space-y-2 sm:space-y-1.5">
-                    <MessagePrimitive.Content components={ASSISTANT_PART_COMPONENTS}/>
+                    <MessagePrimitive.Parts>
+                        {({part}) => {
+                            if (part.type === "text") {
+                                return part.text ? (
+                                    <AssistantText
+                                        text={part.text}
+                                        status={part.status ?? {type: "complete"}}
+                                    />
+                                ) : <></>;
+                            }
+                            if (part.type === "reasoning") {
+                                return part.text ? (
+                                    <ReasoningPart text={part.text} status={part.status}/>
+                                ) : <></>;
+                            }
+                            if (part.type === "tool-call") {
+                                return (
+                                    <ToolPart
+                                        toolCallId={part.toolCallId}
+                                        toolName={part.toolName}
+                                        argsText={part.argsText}
+                                        result={part.result}
+                                        isError={part.isError}
+                                    />
+                                );
+                            }
+                            return null;
+                        }}
+                    </MessagePrimitive.Parts>
 
                     {streaming && empty && <TypingIndicator/>}
 

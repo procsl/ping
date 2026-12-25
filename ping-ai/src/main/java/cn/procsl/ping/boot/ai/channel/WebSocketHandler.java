@@ -79,6 +79,13 @@ public class WebSocketHandler extends TextWebSocketHandler implements WebSocketC
         }
 
         String frameType = text(frame, "frame_type");
+        if ("ping".equals(frameType)) {
+            Map<String, Object> pong = new LinkedHashMap<>();
+            pong.put("frame_type", "pong");
+            pong.put("ts", frame.path("ts").isNumber() ? frame.get("ts").asLong() : System.currentTimeMillis());
+            send(session, pong);
+            return;
+        }
         if ("response".equals(frameType)) {
             sessionRequester(session).acceptResponse(frame);
             return;

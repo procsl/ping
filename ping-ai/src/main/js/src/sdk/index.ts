@@ -20,12 +20,16 @@ export {
     type HttpClientOptions,
     type JsonRequester,
 } from "./http";
+export {createFileApi, fileContentUrl, type FileApi, type UploadedFile} from "./file-api";
+export {createMediaAttachmentAdapter, MEDIA_FILE_ACCEPT} from "./attachment-adapter";
 export {toThreadMessage} from "./assistant-ui";
-export type {Channel, ChannelResponse} from "./channel";
+export {ChannelResponseError} from "./channel";
+export type {Channel, ChannelConnectionState, ChannelResponse} from "./channel";
 export type {
     AgentConfigInput,
     AgentConfigView,
     ApprovalToolCall,
+    FileAttachment,
     ChatMessage,
     ChatMessagePart,
     MessagePartView,

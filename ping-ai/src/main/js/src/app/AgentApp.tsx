@@ -6,10 +6,13 @@ import {
 import type { AppendMessage } from "@assistant-ui/react";
 import {
     createConfigApi,
+    createFileApi,
+    createMediaAttachmentAdapter,
     createSessionApi,
     createSessionManager,
     toThreadMessage,
     type AgentConfigView,
+    type FileAttachment,
     type ModelConfigView,
     type SessionView,
 } from "../sdk";
@@ -46,11 +49,20 @@ export default function AgentApp() {
         channel: new WebSocketChannel(wsUrl()),
     }), [sessionApi]);
     const configApi = useMemo(() => createConfigApi(), []);
+    const fileApi = useMemo(() => createFileApi(), []);
+    const attachmentAdapter = useMemo(() => createMediaAttachmentAdapter(fileApi), [fileApi]);
     const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
     const [sessions, setSessions] = useState<SessionView[]>([]);
     const [agents, setAgents] = useState<AgentConfigView[]>([]);
     const [models, setModels] = useState<ModelConfigView[]>([]);
     const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
+    const [selectedModelId, setSelectedModelId] = useState<number | null>(() => {
+        const stored = localStorage.getItem("ping-ai-model");
+        const value = Number(stored ?? "");
+        return stored && Number.isFinite(value) ? value : null;
+    });
+    const [reasoningEffort, setReasoningEffort] = useState(
+        () => localStorage.getItem("ping-ai-reasoning") ?? "default");
     const [draftConfirmations, setDraftConfirmations] =
         useState<Record<string, boolean> | null>(null);
     const [currentId, setCurrentId] = useState<string | null>(null);
@@ -62,7 +74,7 @@ export default function AgentApp() {
     const currentIdRef = useRef<string | null>(null);
     const creatingRef = useRef<Promise<SessionView> | null>(null);
 
-    const remember = useCallback((id: string | null) => {
+    const remember = useCallback((id: string | null, pushUrl = false) => {
         currentIdRef.current = id;
         setCurrentId(id);
         if (id) {
@@ -70,7 +82,36 @@ export default function AgentApp() {
         } else {
             localStorage.removeItem("ping-ai-session");
         }
+        const url = new URL(window.location.href);
+        if (id) {
+            url.searchParams.set("session", id);
+        } else {
+            url.searchParams.delete("session");
+        }
+        if (url.href !== window.location.href) {
+            if (pushUrl) {
+                window.history.pushState(window.history.state, "", url);
+            } else {
+                window.history.replaceState(window.history.state, "", url);
+            }
+        }
     }, []);
+
+    const loadSessionModelSettings = useCallback(async (sessionId: string): Promise<void> => {
+        try {
+            const config = await sdk.sessionConfig(sessionId);
+            if (currentIdRef.current !== sessionId) {
+                return;
+            }
+            setSelectedModelId(config.modelId ?? null);
+            setReasoningEffort(config.reasoningEffort ?? "default");
+            if (config.agentId !== null) {
+                setSelectedAgentId(config.agentId);
+            }
+        } catch {
+            // 配置读取失败时保留当前默认值
+        }
+    }, [sdk]);
 
     const loadSessions = useCallback(async (): Promise<SessionView[]> => {
         const page = await sdk.findSessions(1, 50);
@@ -104,8 +145,11 @@ export default function AgentApp() {
     useEffect(() => {
         void loadSessions()
             .then(items => {
+                const fromUrl = new URLSearchParams(window.location.search).get("session");
                 const stored = localStorage.getItem("ping-ai-session");
-                const selected = items.find(item => item.id === stored) ?? items[0];
+                const selected = items.find(item => item.id === fromUrl)
+                    ?? items.find(item => item.id === stored)
+                    ?? items[0];
                 if (!selected) {
                     return;
                 }
@@ -114,18 +158,27 @@ export default function AgentApp() {
                     setSelectedAgentId(selected.agentId);
                     localStorage.setItem("ping-ai-agent", String(selected.agentId));
                 }
+                void loadSessionModelSettings(selected.id);
                 void sdk.loadSession(selected.id).catch(e => setError(String(e)));
             })
             .catch(e => setError(String(e)));
         return () => sdk.close();
-    }, [loadSessions, remember, sdk]);
+    }, [loadSessions, loadSessionModelSettings, remember, sdk]);
 
     const createSession = useCallback(async (): Promise<SessionView> => {
         if (creatingRef.current) {
             return creatingRef.current;
         }
         const creating = sdk.createSession("新会话", selectedAgentId, draftConfirmations)
-            .then(created => {
+            .then(async created => {
+                if (selectedModelId !== null || reasoningEffort !== "default") {
+                    await sdk.updateSessionConfig(created.id, {
+                        agentId: created.agentId ?? selectedAgentId,
+                        modelId: selectedModelId,
+                        reasoningEffort,
+                        toolConfirmations: draftConfirmations,
+                    });
+                }
                 setSessions(previous => [created, ...previous]);
                 remember(created.id);
                 if (created.agentId !== null) {
@@ -141,10 +194,10 @@ export default function AgentApp() {
             });
         creatingRef.current = creating;
         return creating;
-    }, [draftConfirmations, remember, sdk, selectedAgentId]);
+    }, [draftConfirmations, reasoningEffort, remember, sdk, selectedAgentId, selectedModelId]);
 
-    const selectSession = useCallback(async (id: string) => {
-        remember(id);
+    const selectSession = useCallback(async (id: string, pushUrl = true) => {
+        remember(id, pushUrl);
         const session = sessions.find(item => item.id === id);
         if (session?.agentId !== undefined && session.agentId !== null) {
             setSelectedAgentId(session.agentId);
@@ -153,11 +206,22 @@ export default function AgentApp() {
         setSidebarOpen(false);
         setError("");
         try {
-            await sdk.loadSession(id);
+            await Promise.all([sdk.loadSession(id), loadSessionModelSettings(id)]);
         } catch (e) {
             setError(String(e));
         }
-    }, [remember, sessions, sdk]);
+    }, [loadSessionModelSettings, remember, sessions, sdk]);
+
+    useEffect(() => {
+        const onPopState = () => {
+            const id = new URLSearchParams(window.location.search).get("session");
+            if (id && id !== currentIdRef.current) {
+                void selectSession(id, false);
+            }
+        };
+        window.addEventListener("popstate", onPopState);
+        return () => window.removeEventListener("popstate", onPopState);
+    }, [selectSession]);
 
     const selectAgent = useCallback((id: number) => {
         setSelectedAgentId(id);
@@ -239,7 +303,18 @@ export default function AgentApp() {
                 const created = await createSession();
                 sessionId = created.id;
             }
-            await sdk.chat(sessionId, extractText(message.content));
+            const attachments: FileAttachment[] = (message.attachments ?? []).map(item => ({
+                id: item.id,
+                name: item.name,
+                contentType: item.contentType ?? "application/octet-stream",
+                size: (item as {size?: number}).size ?? 0,
+            }));
+            await sdk.chat(
+                sessionId,
+                extractText(message.content),
+                attachments.map(item => item.id),
+                attachments,
+            );
         } catch (e) {
             setError(String(e));
         }
@@ -249,13 +324,24 @@ export default function AgentApp() {
     const runtime = useExternalStoreRuntime({
         messages: snapshot.messages,
         isRunning: snapshot.running,
+        isLoading: snapshot.loading,
+        isSendDisabled: snapshot.loading,
+        adapters: {attachments: attachmentAdapter},
+        canResume: snapshot.canResume,
+        activeRunId: snapshot.activeRunId ?? undefined,
         convertMessage: toThreadMessage,
         onNew: sendMessage,
         onCancel: cancelRun,
+        onResume: () => sdk.resumeRun(),
     });
 
     const currentTitle = sessions.find(session => session.id === currentId)?.title
         ?? "新会话";
+    const statusLabel = snapshot.reconnecting
+        ? "恢复消息中"
+        : snapshot.channelState !== "connected"
+            ? (snapshot.channelState === "offline" ? "网络已断开" : "连接已断开")
+            : snapshot.running ? "运行中" : null;
     const currentSession = sessions.find(session => session.id === currentId) ?? null;
     const activeAgentId = currentSession?.agentId ?? selectedAgentId;
     const currentAgent = agents.find(agent => agent.id === activeAgentId)
@@ -263,8 +349,60 @@ export default function AgentApp() {
         ?? agents[0]
         ?? null;
     const currentModel = models.find(model => model.id === currentAgent?.modelId) ?? null;
+    const handleModelChange = useCallback((nextModelId: number | null) => {
+        setSelectedModelId(nextModelId);
+        if (nextModelId === null) {
+            localStorage.removeItem("ping-ai-model");
+        } else {
+            localStorage.setItem("ping-ai-model", String(nextModelId));
+        }
+        const sessionId = currentIdRef.current;
+        if (!sessionId) {
+            return;
+        }
+        void (async () => {
+            try {
+                const current = await sdk.sessionConfig(sessionId);
+                await sdk.updateSessionConfig(sessionId, {
+                    agentId: current.agentId,
+                    modelId: nextModelId,
+                    reasoningEffort,
+                    toolConfirmations: current.toolConfirmations,
+                });
+            } catch (e) {
+                setError(String(e));
+            }
+        })();
+    }, [reasoningEffort, sdk]);
+
+    const handleReasoningChange = useCallback((nextEffort: string) => {
+        setReasoningEffort(nextEffort);
+        localStorage.setItem("ping-ai-reasoning", nextEffort);
+        const sessionId = currentIdRef.current;
+        if (!sessionId) {
+            return;
+        }
+        void (async () => {
+            try {
+                const current = await sdk.sessionConfig(sessionId);
+                await sdk.updateSessionConfig(sessionId, {
+                    agentId: current.agentId,
+                    modelId: selectedModelId,
+                    reasoningEffort: nextEffort,
+                    toolConfirmations: current.toolConfirmations,
+                });
+            } catch (e) {
+                setError(String(e));
+            }
+        })();
+    }, [sdk, selectedModelId]);
+
     const handleSessionConfigSaved = (agentId: number | null,
-                                     toolConfirmations: Record<string, boolean>) => {
+                                     toolConfirmations: Record<string, boolean>,
+                                     modelId: number | null,
+                                     effort: string) => {
+        setSelectedModelId(modelId);
+        setReasoningEffort(effort);
         if (currentId) {
             setSessions(previous => previous.map(session =>
                 session.id === currentId ? {...session, agentId} : session));
@@ -315,10 +453,10 @@ export default function AgentApp() {
                                     <h1 className="truncate text-[15px] font-medium tracking-tight text-[var(--fg)] md:text-[13px]">
                                         {currentTitle}
                                     </h1>
-                                    {snapshot.running && (
+                                    {statusLabel && (
                                         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-deep)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
-                                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--fg)]"/>
-                                            运行中
+                                            <span className={`h-1.5 w-1.5 rounded-full ${snapshot.running || snapshot.reconnecting ? "animate-pulse bg-[var(--fg)]" : "bg-amber-500"}`}/>
+                                            {statusLabel}
                                         </span>
                                     )}
                                 </div>
@@ -357,6 +495,12 @@ export default function AgentApp() {
                         onDismissError={dismissError}
                         onBranch={handleBranch}
                         onRewind={rewindToMessage}
+                        models={models}
+                        defaultModelId={currentAgent?.modelId ?? null}
+                        modelId={selectedModelId}
+                        onModelChange={handleModelChange}
+                        reasoningEffort={reasoningEffort}
+                        onReasoningChange={handleReasoningChange}
                     />
                 </main>
             </div>

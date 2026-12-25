@@ -1,0 +1,783 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {ChannelWebSocketHandler} from "../../main/ts/channel-client";
+import type {Channel, ChannelResponse} from "../../main/js/src/sdk/channel";
+import type {SessionApi} from "../../main/js/src/sdk/session-api";
+import {SessionManager} from "../../main/js/src/sdk/session-manager";
+import type {MessageView} from "../../main/js/src/sdk/types";
+
+type SocketListener = (event: {data?: unknown}) => void;
+
+class FakeWebSocket {
+    readyState = 0;
+    readonly sent: string[] = [];
+    private readonly listeners = new Map<string, SocketListener[]>();
+
+    constructor(readonly url: string) {
+    }
+
+    addEventListener(type: string, listener: SocketListener): void {
+        const list = this.listeners.get(type) ?? [];
+        list.push(listener);
+        this.listeners.set(type, list);
+    }
+
+    send(data: string): void {
+        this.sent.push(data);
+    }
+
+    close(): void {
+        if (this.readyState === 3) return;
+        this.readyState = 3;
+        this.emit("close", {});
+    }
+
+    open(): void {
+        this.readyState = 1;
+        this.emit("open", {});
+    }
+
+    serverClose(): void {
+        this.readyState = 3;
+        this.emit("close", {code: 1006});
+    }
+
+    serverCloseWithCode(code: number): void {
+        this.readyState = 3;
+        this.emit("close", {code});
+    }
+
+    serverMessage(frame: unknown): void {
+        this.emit("message", {data: JSON.stringify(frame)});
+    }
+
+    private emit(type: string, event: {data?: unknown}): void {
+        for (const listener of this.listeners.get(type) ?? []) {
+            listener(event);
+        }
+    }
+}
+
+async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (!condition()) {
+        if (Date.now() > deadline) {
+            throw new Error("等待条件超时");
+        }
+        await new Promise(resolve => setTimeout(resolve, 5));
+    }
+}
+
+function frame(requestId: string, body: unknown, finalFrame = false, status = 200) {
+    return {
+        frame_type: "response",
+        response_id: requestId,
+        path: "/test",
+        headers: {status_code: status, is_final: finalFrame},
+        body,
+    };
+}
+
+test("WebSocket 意外断开后唤醒挂起流并自动重连新连接", async () => {
+    const sockets: FakeWebSocket[] = [];
+    const handler = new ChannelWebSocketHandler("ws://test/v1/channel/ai", undefined, {
+        reconnectDelayMs: 10,
+        maxReconnectDelayMs: 30,
+        webSocketFactory: url => {
+            const socket = new FakeWebSocket(url);
+            sockets.push(socket);
+            return socket as unknown as WebSocket;
+        },
+    });
+
+    try {
+        sockets[0].open();
+        await handler.open();
+
+        const received: unknown[] = [];
+        const outcomePromise = (async () => {
+            try {
+                for await (const item of handler.requester().stream("POST", "/test/stream")) {
+                    received.push(item.body);
+                }
+                return {bodies: received, error: null as string | null};
+            } catch (error) {
+                return {bodies: received, error: (error as Error).message};
+            }
+        })();
+
+        await waitFor(() => sockets[0].sent.length === 1);
+        const requestId = JSON.parse(sockets[0].sent[0]).request_id as string;
+        sockets[0].serverMessage(frame(requestId, "chunk-1"));
+        await waitFor(() => received.length === 1);
+        sockets[0].serverClose();
+
+        const outcome = await outcomePromise;
+        assert.deepEqual(outcome.bodies, ["chunk-1"]);
+        assert.match(outcome.error ?? "", /WebSocket/);
+
+        await waitFor(() => sockets.length >= 2);
+        sockets[1].open();
+        await handler.open();
+        assert.notEqual(sockets[1], sockets[0]);
+
+        const requestPromise = handler.requester().request("POST", "/test/echo", {value: 1});
+        await waitFor(() => sockets[1].sent.length > 0);
+        const secondId = JSON.parse(sockets[1].sent.at(-1)!).request_id as string;
+        sockets[1].serverMessage(frame(secondId, {ok: true}, true));
+        assert.deepEqual(await requestPromise, {ok: true});
+    } finally {
+        handler.close();
+    }
+});
+
+test("主动 close 停止自动重连，之后 open 仍可重新建立连接", async () => {
+    const sockets: FakeWebSocket[] = [];
+    const handler = new ChannelWebSocketHandler("ws://test/v1/channel/ai", undefined, {
+        reconnectDelayMs: 5,
+        maxReconnectDelayMs: 10,
+        webSocketFactory: url => {
+            const socket = new FakeWebSocket(url);
+            sockets.push(socket);
+            return socket as unknown as WebSocket;
+        },
+    });
+
+    sockets[0].open();
+    await handler.open();
+    handler.close();
+
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(sockets.length, 1);
+
+    const reopened = handler.open();
+    assert.equal(sockets.length, 2);
+    sockets[1].open();
+    await reopened;
+    handler.close();
+});
+
+test("未建立成功的旧连接队列帧不会在重连后幽灵发送", async () => {
+    const sockets: FakeWebSocket[] = [];
+    const handler = new ChannelWebSocketHandler("ws://test/v1/channel/ai", undefined, {
+        reconnectDelayMs: 5,
+        maxReconnectDelayMs: 20,
+        webSocketFactory: url => {
+            const socket = new FakeWebSocket(url);
+            sockets.push(socket);
+            return socket as unknown as WebSocket;
+        },
+    });
+
+    try {
+        const pending = handler.requester().request("POST", "/v1/ai/sessions/s1/messages", {text: "hi"});
+        const rejected = assert.rejects(pending, /WebSocket/);
+        await waitFor(() => sockets.length === 1);
+        sockets[0].serverClose();
+        await rejected;
+
+        await waitFor(() => sockets.length >= 2);
+        sockets[1].open();
+        await handler.open();
+        await new Promise(resolve => setTimeout(resolve, 10));
+        assert.equal(sockets[1].sent.length, 0);
+    } finally {
+        handler.close();
+    }
+});
+
+type StreamScript = (path: string, body: unknown) => AsyncGenerator<ChannelResponse>;
+
+function channelOf(script: StreamScript, openImpl?: () => Promise<void>): Channel & {requests: string[]} {
+    const requests: string[] = [];
+    return {
+        requests,
+        open: openImpl ?? (async () => undefined),
+        request: async (_method, path) => {
+            requests.push(path);
+            return {};
+        },
+        stream: (method, path, body) => script(path, body),
+        close: () => undefined,
+    };
+}
+
+function streamFrames(events: unknown[], error?: unknown): AsyncGenerator<ChannelResponse> {
+    return (async function* () {
+        for (const event of events) {
+            yield {
+                responseId: "r1",
+                path: "/test",
+                headers: {status_code: 206, is_final: false},
+                body: event,
+            };
+        }
+        if (error !== undefined) {
+            throw error;
+        }
+        yield {
+            responseId: "r1",
+            path: "/test",
+            headers: {status_code: 200, is_final: true},
+            body: null,
+        };
+    })();
+}
+
+function textEvent(text: string) {
+    return {type: "llm.text.delta", payload: {text}};
+}
+
+function createApi(overrides: Partial<SessionApi>): SessionApi {
+    return {
+        findSessions: async () => ({total: 0, items: []}),
+        createSession: async () => ({id: "s1", title: "新会话", agentId: null, createdAt: "", expiresAt: null}),
+        findSessionConfig: async () => ({agentId: null, toolConfirmations: {}}),
+        updateSessionConfig: async () => ({agentId: null, toolConfirmations: {}}),
+        findSession: async () => ({id: "s1", title: "新会话", agentId: null, createdAt: "", expiresAt: null}),
+        deleteSession: async () => undefined,
+        branchSession: async () => ({id: "b1", title: "分支", agentId: null, createdAt: "", expiresAt: null}),
+        rewindSession: async () => undefined,
+        state: async () => ({status: "IDLE"}),
+        findMessages: async () => [],
+        ...overrides,
+    };
+}
+
+test("会话流中断后通过 /resume 按 offset 续传，不重复拼接也不重发消息", async () => {
+    const paths: string[] = [];
+    let resumeOffset: unknown;
+    const channel = channelOf((path, body) => {
+        paths.push(path);
+        if (path.endsWith("/resume")) {
+            resumeOffset = (body as {offset: number}).offset;
+            return streamFrames([
+                textEvent("世界"),
+                {type: "llm.done", payload: {reason: "stop"}},
+            ]);
+        }
+        return streamFrames([textEvent("你好")], new Error("WebSocket 已关闭"));
+    });
+    const api = createApi({
+        state: async () => ({status: "IDLE", stopReason: "END_TURN"}),
+        findMessages: async () => [
+            {type: "user", text: "测试"},
+            {type: "assistant", text: "你好世界", parts: [{type: "text", text: "你好世界"}]},
+        ] as MessageView[],
+    });
+    const manager = new SessionManager({api, channel, reconnectIntervalMs: 5});
+
+    try {
+        await manager.chat("s1", "测试");
+        assert.deepEqual(paths, [
+            "/v1/ai/sessions/s1/messages",
+            "/v1/ai/sessions/s1/resume",
+        ]);
+        assert.equal(resumeOffset, 1);
+        const snapshot = manager.getSnapshot();
+        assert.equal(snapshot.reconnecting, false);
+        assert.equal(snapshot.running, false);
+        assert.equal(snapshot.error, null);
+        assert.deepEqual(snapshot.messages.map(m => [m.role, m.text]), [
+            ["user", "测试"],
+            ["assistant", "你好世界"],
+        ]);
+        assert.equal(snapshot.messages[1].status, "complete");
+    } finally {
+        manager.close();
+    }
+});
+
+test("通道重连持续失败时可通过 HTTP 历史与状态恢复完成消息", async () => {
+    let openCalls = 0;
+    const channel = channelOf(
+        () => streamFrames([textEvent("部分")], new Error("WebSocket 已关闭")),
+        async () => {
+            openCalls++;
+            if (openCalls > 1) {
+                throw new Error("通道仍离线");
+            }
+        },
+    );
+    const api = createApi({
+        state: async () => ({status: "IDLE", stopReason: "END_TURN"}),
+        findMessages: async () => [
+            {type: "user", text: "问题"},
+            {type: "assistant", text: "完整答案", parts: [{type: "text", text: "完整答案"}]},
+        ] as MessageView[],
+    });
+    const manager = new SessionManager({api, channel, reconnectIntervalMs: 5});
+
+    try {
+        await manager.chat("s1", "问题");
+        const snapshot = manager.getSnapshot();
+        assert.equal(snapshot.running, false);
+        assert.equal(snapshot.reconnecting, false);
+        assert.deepEqual(snapshot.messages.map(m => [m.role, m.text]), [
+            ["user", "问题"],
+            ["assistant", "完整答案"],
+        ]);
+    } finally {
+        manager.close();
+    }
+});
+
+test("恢复时服务端在等待审批则还原审批卡片且不标记完成", async () => {
+    const channel = channelOf(path => path.endsWith("/resume")
+        ? streamFrames([])
+        : streamFrames([textEvent("待确认")], new Error("连接断开")));
+    const api = createApi({
+        state: async () => ({
+            status: "IDLE",
+            stopReason: "REQUIRES_ACTION",
+            pendingApproval: {
+                questionId: "q-1",
+                toolCalls: [{key: "c1", name: "shell", arguments: "{}", awaitingDecision: true}],
+            },
+        }),
+        findMessages: async () => [
+            {type: "user", text: "执行命令"},
+            {type: "assistant", text: "待确认"},
+        ] as MessageView[],
+    });
+    const manager = new SessionManager({api, channel, reconnectIntervalMs: 5});
+
+    try {
+        await manager.chat("s1", "执行命令");
+        const snapshot = manager.getSnapshot();
+        assert.equal(snapshot.pendingApproval?.questionId, "q-1");
+        assert.equal(snapshot.running, false);
+        assert.equal(snapshot.reconnecting, false);
+        assert.equal(snapshot.messages.at(-1)?.status, "running");
+    } finally {
+        manager.close();
+    }
+});
+
+test("后端返回业务错误帧时不进入重连死循环", async () => {
+    const paths: string[] = [];
+    const channel = channelOf(path => {
+        paths.push(path);
+        return (async function* () {
+            yield {
+                responseId: "r1",
+                path,
+                headers: {status_code: 409, is_final: true},
+                body: {error_code: "AGENT_BUSY", error_message: "会话正在运行中"},
+            };
+        })();
+    });
+    const manager = new SessionManager({
+        api: createApi({}),
+        channel,
+        reconnectIntervalMs: 5,
+    });
+
+    try {
+        await manager.chat("s1", "并发");
+        assert.deepEqual(paths, ["/v1/ai/sessions/s1/messages"]);
+        assert.ok(manager.getSnapshot().messages.some(m =>
+            m.role === "error" && m.text === "会话正在运行中"));
+        assert.equal(manager.getSnapshot().running, false);
+    } finally {
+        manager.close();
+    }
+});
+
+test("本地切换会话中断消费时不向后端发送取消请求", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    let firstDelivered = false;
+    const channel = channelOf(path => (async function* () {
+        if (path.endsWith("/messages")) {
+            yield {
+                responseId: "r1",
+                path,
+                headers: {status_code: 206, is_final: false},
+                body: textEvent("第一段"),
+            };
+            firstDelivered = true;
+            await gate;
+            yield {
+                responseId: "r1",
+                path,
+                headers: {status_code: 200, is_final: true},
+                body: null,
+            };
+        }
+    })());
+    const api = createApi({
+        findMessages: async (id: string) => id === "s2"
+            ? [{type: "user", text: "另一个会话"}] as MessageView[]
+            : [],
+    });
+    const manager = new SessionManager({api, channel, reconnectIntervalMs: 5});
+
+    try {
+        const running = manager.chat("s1", "不要取消我");
+        await waitFor(() => firstDelivered);
+        await manager.loadSession("s2");
+        release();
+        await running;
+
+        assert.equal(channel.requests.some(p => p.endsWith("/cancel")), false);
+        assert.equal(manager.getSnapshot().sessionId, "s2");
+        assert.deepEqual(manager.getSnapshot().messages.map(m => m.text), ["另一个会话"]);
+    } finally {
+        release();
+        manager.close();
+    }
+});
+
+test("应用层心跳保活，收不到 pong 时判定半开连接死亡并重连", async () => {
+    const sockets: FakeWebSocket[] = [];
+    const states: string[] = [];
+    const handler = new ChannelWebSocketHandler("ws://test", undefined, {
+        reconnectDelayMs: 10,
+        reconnectJitter: 0,
+        heartbeatIntervalMs: 30,
+        heartbeatTimeoutMs: 40,
+        webSocketFactory: url => {
+            const socket = new FakeWebSocket(url);
+            sockets.push(socket);
+            return socket as unknown as WebSocket;
+        },
+    });
+    handler.onConnectionStateChange(state => {
+        states.push(state);
+    });
+
+    try {
+        sockets[0].open();
+        await handler.open();
+        await waitFor(() => sockets[0].sent.some(s => JSON.parse(s).frame_type === "ping"));
+        const firstPing = sockets[0].sent
+            .map(s => JSON.parse(s))
+            .find(f => f.frame_type === "ping");
+        sockets[0].serverMessage({frame_type: "pong", ts: firstPing.ts});
+        await new Promise(resolve => setTimeout(resolve, 20));
+        assert.equal(sockets[0].readyState, 1, "收到 pong 后连接不应被误杀");
+
+        await waitFor(() => sockets.length >= 2, 2000);
+        assert.ok(states.includes("reconnecting") || states.includes("connecting"));
+    } finally {
+        handler.close();
+    }
+});
+
+test("鉴权/协议类不可重试关闭码停止自动重连，显式 open 可恢复", async () => {
+    const sockets: FakeWebSocket[] = [];
+    let latestState = "";
+    const handler = new ChannelWebSocketHandler("ws://test", undefined, {
+        reconnectDelayMs: 10,
+        reconnectJitter: 0,
+        heartbeatIntervalMs: 0,
+        webSocketFactory: url => {
+            const socket = new FakeWebSocket(url);
+            sockets.push(socket);
+            return socket as unknown as WebSocket;
+        },
+    });
+    handler.onConnectionStateChange(state => {
+        latestState = state;
+    });
+
+    try {
+        sockets[0].open();
+        await handler.open();
+        sockets[0].serverCloseWithCode(1008);
+        await new Promise(resolve => setTimeout(resolve, 60));
+        assert.equal(sockets.length, 1, "1008 关闭码不应触发自动重连");
+        assert.equal(latestState, "closed");
+
+        const reopen = handler.open();
+        sockets[1].open();
+        await reopen;
+        assert.equal(latestState, "connected");
+    } finally {
+        handler.close();
+    }
+});
+
+test("连接未稳定前不清零退避计数，稳定后才清零", async () => {
+    const sockets: FakeWebSocket[] = [];
+    const attempts: number[] = [];
+    const handler = new ChannelWebSocketHandler("ws://test", undefined, {
+        reconnectDelayMs: 15,
+        reconnectJitter: 0,
+        reconnectStableMs: 80,
+        heartbeatIntervalMs: 0,
+        webSocketFactory: url => {
+            const socket = new FakeWebSocket(url);
+            sockets.push(socket);
+            return socket as unknown as WebSocket;
+        },
+    });
+    handler.onConnectionStateChange((_state, attempt) => {
+        attempts.push(attempt);
+    });
+
+    try {
+        sockets[0].open();
+        await handler.open();
+        sockets[0].serverClose();
+        await waitFor(() => sockets.length >= 2);
+        sockets[1].open();
+        await handler.open();
+        sockets[1].serverClose();
+        await waitFor(() => sockets.length >= 3);
+        assert.ok(attempts.includes(2), `秒接秒断不应重置退避次数: ${attempts.join(",")}`);
+
+        sockets[2].open();
+        await handler.open();
+        await new Promise(resolve => setTimeout(resolve, 120));
+        assert.equal(attempts.at(-1), 0, "连接稳定后应清零退避次数");
+    } finally {
+        handler.close();
+    }
+});
+
+test("自动恢复超时后暴露 canResume，手动 resumeRun 从断点回放恢复", async () => {
+    let serverAvailable = false;
+    const channel = channelOf(path => {
+        if (!serverAvailable) {
+            return streamFrames([textEvent("前段")], new Error("网络中断"));
+        }
+        if (path.endsWith("/resume")) {
+            return streamFrames([
+                textEvent("前段"),
+                textEvent("后段"),
+                {type: "llm.done", payload: {reason: "stop"}},
+            ]);
+        }
+        return streamFrames([]);
+    });
+    const api = createApi({
+        state: async () => serverAvailable
+            ? {status: "IDLE", stopReason: "END_TURN"}
+            : {status: "RUNNING"},
+        findMessages: async () => serverAvailable
+            ? [
+                {type: "user", text: "长任务"},
+                {type: "assistant", text: "前段后段"},
+            ] as MessageView[]
+            : [{type: "user", text: "长任务"}] as MessageView[],
+    });
+    const manager = new SessionManager({
+        api,
+        channel,
+        reconnectIntervalMs: 10,
+        recoveryTimeoutMs: 50,
+    });
+
+    try {
+        await manager.chat("s1", "长任务");
+        assert.equal(manager.getSnapshot().canResume, true, "恢复超时应提供手动恢复检查点");
+        assert.equal(manager.getSnapshot().running, false);
+        assert.equal(manager.getSnapshot().reconnecting, false);
+
+        serverAvailable = true;
+        await manager.resumeRun();
+        const snapshot = manager.getSnapshot();
+        assert.equal(snapshot.canResume, false);
+        assert.equal(snapshot.running, false);
+        const assistantTexts = snapshot.messages
+            .filter(m => m.role === "assistant")
+            .map(m => m.text);
+        assert.deepEqual(assistantTexts, ["前段后段"], "手动恢复后文本不应重复");
+    } finally {
+        manager.close();
+    }
+});
+
+test("assistant-ui 0.16 新 API 在运行时上下文正常渲染与取 composer", async () => {
+    const {createElement: h} = await import("react");
+    const {renderToStaticMarkup} = await import("react-dom/server");
+    const {
+        AssistantRuntimeProvider,
+        MessagePrimitive,
+        ThreadPrimitive,
+        useAui,
+        useAuiState,
+        useExternalStoreRuntime,
+    } = await import("@assistant-ui/react");
+
+    const PartList = () => h(
+        MessagePrimitive.Root,
+        null,
+        h(MessagePrimitive.Parts, null, ({part}: {part: {type: string; text?: string}}) =>
+            part.type === "text" && part.text ? h("span", {key: part.text}, part.text) : null),
+    );
+
+    const RowProbe = () => {
+        const id = useAuiState((s: {message: {id: string}}) => s.message.id);
+        return h("div", {"data-id": id}, h(PartList, null));
+    };
+
+    const ComposerProbe = () => {
+        const aui = useAui();
+        if (typeof aui.composer.setText !== "function") {
+            throw new Error("aui.composer.setText 不可用");
+        }
+        return null;
+    };
+
+    const Harness = () => {
+        const runtime = useExternalStoreRuntime({
+            messages: [
+                {id: "m1", role: "user", text: "user-msg"},
+                {id: "m2", role: "assistant", text: "assistant-msg"},
+            ],
+            convertMessage: (m: {id: string; role: string; text: string}) => ({
+                id: m.id,
+                role: m.role,
+                content: [{type: "text", text: m.text}],
+                ...(m.role === "assistant"
+                    ? {status: {type: "complete", reason: "stop"}}
+                    : {}),
+            }),
+            onNew: async () => undefined,
+            isRunning: false,
+        });
+        return h(
+            AssistantRuntimeProvider,
+            {runtime},
+            h(
+                ThreadPrimitive.Root,
+                null,
+                h(ComposerProbe, null),
+                h(
+                    ThreadPrimitive.Viewport,
+                    null,
+                    h(
+                        ThreadPrimitive.Messages,
+                        null,
+                        ({message}: {message: {id: string}}) => h(RowProbe, {key: message.id}),
+                    ),
+                ),
+            ),
+        );
+    };
+
+    const html = renderToStaticMarkup(h(Harness));
+    assert.ok(html.includes("user-msg"), html);
+    assert.ok(html.includes("assistant-msg"), html);
+    assert.ok(html.includes('data-id="m1"'), html);
+});
+
+test("媒体附件适配器上传状态一致，send 返回文件表 ID，remove 清理未发送文件", async () => {
+    const {createMediaAttachmentAdapter} = await import("../../main/js/src/sdk/attachment-adapter");
+    const removed: string[] = [];
+    let failUpload = false;
+    const uploaded = {
+        id: "server-file-1",
+        name: "cat.png",
+        contentType: "image/png",
+        size: 128,
+        sha256: "abc",
+        createdAt: "2026-01-01T00:00:00Z",
+    };
+    const fileApi = {
+        upload: async (file: File) => {
+            if (failUpload) throw new Error("网络错误");
+            return uploaded;
+        },
+        metadata: async () => uploaded,
+        remove: async (id: string) => {
+            removed.push(id);
+            throw new Error("模拟后端删除失败也不阻塞草稿移除");
+        },
+        url: (id: string) => `/v1/ai/files/${id}`,
+    };
+    const adapter = createMediaAttachmentAdapter(fileApi as never);
+    const file = new File(["png"], "cat.png", {type: "image/png"});
+
+    const states: any[] = [];
+    for await (const item of adapter.add({file}) as AsyncIterable<any>) {
+        states.push(item);
+    }
+    assert.equal(states.length, 2);
+    assert.equal(states[0].id, states[1].id, "add 每次产出的附件 ID 必须一致");
+    assert.equal(states[0].status.type, "running");
+    assert.notEqual(states[1].status.type, "running");
+
+    const sent = await adapter.send(states[1]);
+    assert.equal(sent.id, "server-file-1");
+    assert.equal(sent.status.type, "complete");
+
+    const draftStates: any[] = [];
+    for await (const item of adapter.add({file}) as AsyncIterable<any>) {
+        draftStates.push(item);
+    }
+    await adapter.remove(draftStates[1]);
+    assert.deepEqual(removed, ["server-file-1"]);
+
+    failUpload = true;
+    const failedStates: any[] = [];
+    for await (const item of adapter.add({file}) as AsyncIterable<any>) {
+        failedStates.push(item);
+    }
+    assert.equal(failedStates.at(-1).status.type, "incomplete");
+});
+
+test("SessionManager.chat 发送 file_ids 并保留乐观附件展示", async () => {
+    const bodies: unknown[] = [];
+    const channel = channelOf((_path, body) => {
+        bodies.push(body);
+        return streamFrames([
+            textEvent("看到了"),
+            {type: "llm.done", payload: {reason: "stop"}},
+        ]);
+    });
+    const manager = new SessionManager({
+        api: createApi({}),
+        channel,
+        reconnectIntervalMs: 5,
+    });
+    try {
+        await manager.chat("s1", "", ["file-1"], [
+            {id: "file-1", name: "a.png", contentType: "image/png", size: 100},
+        ]);
+        assert.deepEqual(bodies, [{text: "", file_ids: ["file-1"]}]);
+        const user = manager.getSnapshot().messages.find(m => m.role === "user");
+        assert.equal(user?.attachments?.[0]?.id, "file-1");
+    } finally {
+        manager.close();
+    }
+});
+
+test("session-api 会话模型与思考等级配置按 snake_case 传输与解析", async () => {
+    const {createSessionApi} = await import("../../main/js/src/sdk/session-api");
+    const bodies: unknown[] = [];
+    const fakeFetch = (async (_input: unknown, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+            bodies.push(JSON.parse(String(init.body)));
+        }
+        return new Response(JSON.stringify({
+            agent_id: 3,
+            model_id: 8,
+            reasoning_effort: "medium",
+            tool_confirmations: {shell: true},
+        }), {status: 200, headers: {"Content-Type": "application/json"}});
+    }) as unknown as typeof fetch;
+
+    const api = createSessionApi({fetch: fakeFetch});
+    const loaded = await api.findSessionConfig("s1");
+    assert.equal(loaded.modelId, 8);
+    assert.equal(loaded.reasoningEffort, "medium");
+
+    await api.updateSessionConfig("s1", {
+        agentId: 3,
+        modelId: 8,
+        reasoningEffort: "high",
+        toolConfirmations: null,
+    });
+    assert.deepEqual(bodies, [{
+        agent_id: 3,
+        model_id: 8,
+        tool_confirmations: null,
+        reasoning_effort: "high",
+    }]);
+});

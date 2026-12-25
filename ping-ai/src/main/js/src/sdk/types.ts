@@ -24,6 +24,13 @@ export type ChatMessagePart =
     | { type: "reasoning"; text: string }
     | { type: "tool"; toolId: string };
 
+export type FileAttachment = {
+    id: string;
+    name: string;
+    contentType: string;
+    size: number;
+};
+
 export type ChatMessage = {
     id: string;
     role: "user" | "assistant" | "error";
@@ -31,6 +38,7 @@ export type ChatMessage = {
     reasoning: string;
     tools: ToolCall[];
     parts: ChatMessagePart[];
+    attachments?: FileAttachment[];
     usage?: Usage;
     status: "running" | "complete" | "incomplete";
     createdAt: Date;
@@ -51,7 +59,13 @@ export type PendingApproval = {
 export type SessionSnapshot = {
     sessionId: string | null;
     messages: ChatMessage[];
+    loading: boolean;
     running: boolean;
+    reconnecting: boolean;
+    canResume: boolean;
+    activeRunId: string | null;
+    channelState: "connecting" | "connected" | "reconnecting" | "offline" | "closed";
+    reconnectAttempt: number;
     error: string | null;
     pendingApproval: PendingApproval | null;
 };
@@ -123,10 +137,17 @@ export type ToolConfigView = {
 
 export type SessionConfigView = {
     agentId: number | null;
+    modelId?: number | null;
+    reasoningEffort?: string;
     toolConfirmations: Record<string, boolean>;
 };
 
-export type SessionConfigInput = SessionConfigView;
+export type SessionConfigInput = {
+    agentId: number | null;
+    modelId: number | null;
+    reasoningEffort: string;
+    toolConfirmations?: Record<string, boolean> | null;
+};
 
 export type SessionPage = {
     total: number;
@@ -166,6 +187,7 @@ export type MessageView = {
     toolCalls?: ToolCallView[];
     toolResults?: ToolResultView[];
     parts?: MessagePartView[];
+    attachments?: FileAttachment[];
     createdAt?: string;
     usage?: Usage;
 };

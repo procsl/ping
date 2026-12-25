@@ -22,7 +22,10 @@ type Props = {
     initialAgentId: number | null;
     initialToolConfirmations: Record<string, boolean> | null;
     onClose: () => void;
-    onSaved: (agentId: number | null, toolConfirmations: Record<string, boolean>) => void;
+    onSaved: (agentId: number | null,
+              toolConfirmations: Record<string, boolean>,
+              modelId: number | null,
+              reasoningEffort: string) => void;
 };
 
 export default function SessionConfigDialog({
@@ -43,6 +46,8 @@ export default function SessionConfigDialog({
     const [tools, setTools] = useState<ToolConfigView[]>([]);
     const [confirmations, setConfirmations] = useState<Record<string, boolean>>({});
     const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
+    const [modelId, setModelId] = useState<number | null>(null);
+    const [reasoningEffort, setReasoningEffort] = useState("default");
 
     const sessionId = session?.id ?? null;
 
@@ -71,6 +76,8 @@ export default function SessionConfigDialog({
                 : initialAgentId;
             const fallbackAgent = agents.find(agent => agent.defaultAgent) ?? agents[0] ?? null;
             setSelectedAgentId(preferredAgentId ?? fallbackAgent?.id ?? null);
+            setModelId(sessionConfig?.modelId ?? null);
+            setReasoningEffort(sessionConfig?.reasoningEffort ?? "default");
             const next: Record<string, boolean> = {};
             for (const tool of toolList) {
                 const fromSession = sessionConfig?.toolConfirmations?.[tool.name];
@@ -137,11 +144,14 @@ export default function SessionConfigDialog({
             if (sessionId && session) {
                 const saved = await sessionApi.updateSessionConfig(sessionId, {
                     agentId: selectedAgentId,
+                    modelId,
+                    reasoningEffort,
                     toolConfirmations: normalized,
                 });
-                onSaved(saved.agentId, saved.toolConfirmations);
+                onSaved(saved.agentId, saved.toolConfirmations,
+                    saved.modelId ?? modelId, saved.reasoningEffort ?? reasoningEffort);
             } else {
-                onSaved(selectedAgentId, normalized);
+                onSaved(selectedAgentId, normalized, modelId, reasoningEffort);
             }
             onClose();
         } catch (cause) {

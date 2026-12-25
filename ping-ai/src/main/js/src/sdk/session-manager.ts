@@ -1,4 +1,4 @@
-import type {Channel} from "./channel";
+import {ChannelResponseError, type Channel} from "./channel";
 import {mergeHistory} from "./history";
 import {
     addToolCall,
@@ -11,9 +11,12 @@ import {
 } from "./messages";
 import {parseStreamEvent} from "./protocol";
 import type {SessionApi} from "./session-api";
+import type {SessionConfigInput, SessionConfigView} from "./types";
 import type {
     ApprovalToolCall,
     ChatMessage,
+    FileAttachment,
+    MessageView,
     PendingApproval,
     SessionPage,
     SessionSnapshot,
@@ -26,25 +29,47 @@ export interface SessionManagerOptions {
     api: SessionApi;
     channel: Channel;
     pollIntervalMs?: number;
+    reconnectIntervalMs?: number;
+    recoveryTimeoutMs?: number;
     idGenerator?: () => string;
     now?: () => Date;
 }
+
+type StreamProgress = {
+    offset: number;
+};
+
+type RetryWait = {
+    timer: ReturnType<typeof setTimeout>;
+    done: () => void;
+};
 
 export class SessionManager {
 
     private readonly api: SessionApi;
     private readonly channel: Channel;
     private readonly pollIntervalMs: number;
+    private readonly reconnectIntervalMs: number;
+    private readonly recoveryTimeoutMs: number;
     private readonly idGenerator: () => string;
     private readonly now: () => Date;
     private messages: ChatMessage[] = [];
+    private loading = false;
     private running = false;
+    private reconnecting = false;
+    private canResume = false;
+    private activeRunId: string | null = null;
+    private channelState: SessionSnapshot["channelState"] = "connecting";
+    private reconnectAttempt = 0;
+    private unsubscribeConnection: (() => void) | null = null;
     private error: string | null = null;
     private generation = 0;
+    private closed = false;
     private currentSessionId: string | null = null;
     private pendingApproval: PendingApproval | null = null;
     private pendingAssistantId: string | null = null;
     private pollTimer: ReturnType<typeof setTimeout> | null = null;
+    private retryWait: RetryWait | null = null;
     private snapshot: SessionSnapshot;
     private readonly listeners = new Set<() => void>();
 
@@ -52,9 +77,17 @@ export class SessionManager {
         this.api = options.api;
         this.channel = options.channel;
         this.pollIntervalMs = options.pollIntervalMs ?? 2000;
+        this.reconnectIntervalMs = options.reconnectIntervalMs ?? 1000;
+        this.recoveryTimeoutMs = options.recoveryTimeoutMs ?? 60000;
         this.idGenerator = options.idGenerator ?? defaultId;
         this.now = options.now ?? (() => new Date());
         this.snapshot = this.build();
+        this.unsubscribeConnection = this.channel.onConnectionChange?.((state, attempt) => {
+            if (this.closed) return;
+            this.channelState = state;
+            this.reconnectAttempt = attempt;
+            this.emit();
+        }) ?? null;
     }
 
     subscribe = (listener: () => void): (() => void) => {
@@ -75,6 +108,14 @@ export class SessionManager {
 
     findSession(sessionId: string): Promise<SessionView> {
         return this.api.findSession(sessionId);
+    }
+
+    sessionConfig(sessionId: string): Promise<SessionConfigView> {
+        return this.api.findSessionConfig(sessionId);
+    }
+
+    updateSessionConfig(sessionId: string, input: SessionConfigInput): Promise<SessionConfigView> {
+        return this.api.updateSessionConfig(sessionId, input);
     }
 
     deleteSession(sessionId: string): Promise<void> {
@@ -132,12 +173,26 @@ export class SessionManager {
 
     async loadSession(sessionId: string): Promise<void> {
         const generation = this.reset(sessionId);
+        this.loading = true;
         this.emit();
-        const items = await this.api.findMessages(sessionId);
-        const state = await this.api.state(sessionId);
+        let items: MessageView[];
+        let state: SessionState;
+        try {
+            [items, state] = await Promise.all([
+                this.api.findMessages(sessionId),
+                this.api.state(sessionId),
+            ]);
+        } catch (error) {
+            if (generation === this.generation) {
+                this.loading = false;
+                this.emit();
+            }
+            throw error;
+        }
         if (generation !== this.generation) {
             return;
         }
+        this.loading = false;
         this.messages = mergeHistory(items, this.now);
         this.applyLoadedState(sessionId, state, generation);
         if (state.stopReason === "ERROR" && this.messages.at(-1)?.role !== "error") {
@@ -147,6 +202,9 @@ export class SessionManager {
             ];
         }
         this.emit();
+        if (state.status === "RUNNING" && !this.pendingApproval) {
+            void this.attachToRunningTurn(sessionId, generation);
+        }
     }
 
     clearSession(): void {
@@ -154,9 +212,14 @@ export class SessionManager {
         this.emit();
     }
 
-    async chat(sessionId: string, text: string): Promise<void> {
-        this.stopPolling();
+    async chat(sessionId: string, text: string,
+               fileIds: string[] = [], attachments: FileAttachment[] = []): Promise<void> {
+        if (!text.trim() && fileIds.length === 0) {
+            throw new Error("消息内容和附件不能同时为空");
+        }
+        this.stopTimers();
         const generation = ++this.generation;
+        this.closed = false;
         this.currentSessionId = sessionId;
         this.pendingApproval = null;
         this.pendingAssistantId = null;
@@ -164,16 +227,20 @@ export class SessionManager {
             message.role === "assistant" && message.status === "running"
                 ? {...message, status: "incomplete"} : message);
         const assistant = this.newAssistantMessage();
-        this.messages = [...this.messages, this.newUserMessage(text), assistant];
+        this.messages = [...this.messages, this.newUserMessage(text, attachments), assistant];
         this.pendingAssistantId = assistant.id;
+        this.activeRunId = assistant.id;
         this.running = true;
+        this.reconnecting = false;
+        this.canResume = false;
         this.error = null;
         this.emit();
         await this.streamInto(
             generation,
+            sessionId,
             assistant.id,
             sessionPath(sessionId, "messages"),
-            {text},
+            {text, ...(fileIds.length > 0 ? {file_ids: fileIds} : {})},
         );
     }
 
@@ -184,14 +251,18 @@ export class SessionManager {
         if (!sessionId || !approval || !assistantId) {
             return;
         }
-        this.stopPolling();
+        this.stopTimers();
         const generation = ++this.generation;
         this.pendingApproval = null;
+        this.activeRunId = assistantId;
         this.running = true;
+        this.reconnecting = false;
+        this.canResume = false;
         this.error = null;
         this.emit();
         await this.streamInto(
             generation,
+            sessionId,
             assistantId,
             sessionPath(sessionId, "decisions"),
             toDecisionBody(approval, choices, message),
@@ -200,9 +271,11 @@ export class SessionManager {
 
     async cancel(): Promise<void> {
         const sessionId = this.currentSessionId;
-        this.stopPolling();
+        this.stopTimers();
         this.generation++;
         this.running = false;
+        this.reconnecting = false;
+        this.canResume = false;
         this.pendingApproval = null;
         this.pendingAssistantId = null;
         if (sessionId) {
@@ -212,8 +285,53 @@ export class SessionManager {
         this.emit();
     }
 
+    async retryConnection(): Promise<void> {
+        this.wakeRetry();
+        try {
+            await this.channel.open();
+        } catch (error) {
+            if (!this.closed) {
+                this.error = errorMessage(error);
+                this.emit();
+            }
+        }
+    }
+
+    async resumeRun(): Promise<void> {
+        const sessionId = this.currentSessionId;
+        if (!sessionId || this.closed || this.running) {
+            return;
+        }
+        this.stopTimers();
+        const generation = ++this.generation;
+        this.running = true;
+        this.reconnecting = true;
+        this.canResume = false;
+        this.error = null;
+        this.emit();
+
+        if (await this.reconcileFromHttp(sessionId, generation)) {
+            return;
+        }
+        const assistantId = this.prepareReplayAssistant();
+        this.pendingAssistantId = assistantId;
+        this.emit();
+        await this.recoverAfterDisconnect(
+            generation,
+            sessionId,
+            assistantId,
+            {offset: 0},
+            new Error("正在恢复会话回复"),
+            true,
+        );
+    }
+
     close(): void {
-        this.stopPolling();
+        this.closed = true;
+        this.generation++;
+        this.stopTimers();
+        this.unsubscribeConnection?.();
+        this.unsubscribeConnection = null;
         this.channel.close();
     }
 
@@ -226,11 +344,15 @@ export class SessionManager {
     }
 
     private reset(sessionId: string | null): number {
-        this.stopPolling();
+        this.stopTimers();
         this.generation++;
         this.currentSessionId = sessionId;
         this.messages = [];
+        this.loading = false;
         this.running = false;
+        this.reconnecting = false;
+        this.canResume = false;
+        this.activeRunId = null;
         this.error = null;
         this.pendingApproval = null;
         this.pendingAssistantId = null;
@@ -279,14 +401,15 @@ export class SessionManager {
         }
     }
 
-    private newUserMessage(text: string): ChatMessage {
+    private newUserMessage(text: string, attachments: FileAttachment[] = []): ChatMessage {
         return {
             id: this.idGenerator(),
             role: "user",
             text,
             reasoning: "",
             tools: [],
-            parts: [{type: "text", text}],
+            parts: text ? [{type: "text", text}] : [],
+            attachments: attachments.length > 0 ? [...attachments] : undefined,
             status: "complete",
             createdAt: this.now(),
         };
@@ -318,11 +441,42 @@ export class SessionManager {
         };
     }
 
+    private stopTimers(): void {
+        this.stopPolling();
+        if (this.retryWait) {
+            clearTimeout(this.retryWait.timer);
+            const done = this.retryWait.done;
+            this.retryWait = null;
+            done();
+        }
+    }
+
+    private wakeRetry(): void {
+        if (this.retryWait) {
+            clearTimeout(this.retryWait.timer);
+            const done = this.retryWait.done;
+            this.retryWait = null;
+            done();
+        }
+    }
+
     private stopPolling(): void {
         if (this.pollTimer !== null) {
             clearTimeout(this.pollTimer);
             this.pollTimer = null;
         }
+    }
+
+    private waitRetry(): Promise<void> {
+        return new Promise<void>(resolve => {
+            const timer = setTimeout(() => {
+                if (this.retryWait?.timer === timer) {
+                    this.retryWait = null;
+                }
+                resolve();
+            }, this.reconnectIntervalMs);
+            this.retryWait = {timer, done: resolve};
+        });
     }
 
     private schedulePoll(sessionId: string, generation: number): void {
@@ -358,7 +512,9 @@ export class SessionManager {
     }
 
     private isCurrent(sessionId: string, generation: number): boolean {
-        return generation === this.generation && this.currentSessionId === sessionId;
+        return !this.closed
+            && generation === this.generation
+            && this.currentSessionId === sessionId;
     }
 
     private async requestCancel(sessionId: string): Promise<void> {
@@ -375,42 +531,234 @@ export class SessionManager {
     }
 
     private async streamInto(generation: number,
+                             sessionId: string,
                              assistantId: string,
                              path: string,
                              body: unknown): Promise<void> {
+        const progress: StreamProgress = {offset: 0};
         try {
             await this.channel.open();
-            if (!await this.consumeStream(generation, assistantId, path, body)) {
-                return;
-            }
+        } catch (error) {
+            await this.recoverAfterDisconnect(
+                generation, sessionId, assistantId, progress, error);
+            return;
+        }
+        if (generation !== this.generation) {
+            return;
+        }
+        try {
+            await this.consumeStream(generation, assistantId, path, body, progress);
             if (generation !== this.generation) {
                 return;
             }
             this.finishStream(assistantId);
             this.running = false;
+            this.reconnecting = false;
+            this.canResume = false;
             this.emit();
         } catch (error) {
-            this.failStream(generation, assistantId, error);
+            if (generation !== this.generation) {
+                return;
+            }
+            if (error instanceof ChannelResponseError) {
+                this.failStream(generation, assistantId, error);
+                return;
+            }
+            await this.recoverAfterDisconnect(
+                generation, sessionId, assistantId, progress, error);
         }
+    }
+
+    private async recoverAfterDisconnect(generation: number,
+                                         sessionId: string,
+                                         assistantId: string,
+                                         progress: StreamProgress,
+                                         cause: unknown,
+                                         replayFromStart = false): Promise<void> {
+        const deadline = Date.now() + this.recoveryTimeoutMs;
+        this.reconnecting = true;
+        this.running = true;
+        this.error = null;
+        this.markLastAssistantRunning();
+        this.emit();
+
+        while (this.isCurrent(sessionId, generation)) {
+            try {
+                await this.channel.open();
+                if (!this.isCurrent(sessionId, generation)) {
+                    return;
+                }
+                await this.consumeStream(
+                    generation,
+                    assistantId,
+                    sessionPath(sessionId, "resume"),
+                    {offset: progress.offset},
+                    progress,
+                    replayFromStart && progress.offset === 0,
+                );
+            } catch (error) {
+                if (!this.isCurrent(sessionId, generation)) {
+                    return;
+                }
+                cause = error;
+            }
+            if (await this.reconcileFromHttp(sessionId, generation)) {
+                return;
+            }
+            if (Date.now() >= deadline) {
+                this.failStream(generation, assistantId,
+                    cause instanceof Error ? cause : new Error("会话恢复超时"), true);
+                return;
+            }
+            await this.waitRetry();
+        }
+    }
+
+    private async reconcileFromHttp(sessionId: string, generation: number): Promise<boolean> {
+        let items: MessageView[];
+        let state: SessionState;
+        try {
+            [items, state] = await Promise.all([
+                this.api.findMessages(sessionId),
+                this.api.state(sessionId),
+            ]);
+        } catch {
+            return false;
+        }
+        if (!this.isCurrent(sessionId, generation) || state.status === "RUNNING") {
+            return false;
+        }
+        const localUsers = this.messages.filter(message => message.role === "user").length;
+        const historyUsers = items.filter(item => item.type === "user").length;
+        if (historyUsers < localUsers) {
+            return false;
+        }
+        this.stopPolling();
+        this.messages = mergeHistory(items, this.now);
+        this.pendingApproval = state.pendingApproval ?? null;
+        this.reconnecting = false;
+        this.running = false;
+        this.canResume = false;
+        this.error = null;
+        if (this.pendingApproval) {
+            this.preparePendingApproval();
+        } else {
+            this.pendingAssistantId = null;
+            if (state.stopReason === "ERROR" && this.messages.at(-1)?.role !== "error") {
+                this.messages = [
+                    ...this.messages,
+                    this.newErrorMessage("上一轮回复失败，未收到模型响应。"),
+                ];
+            }
+        }
+        this.emit();
+        return true;
+    }
+
+    private async attachToRunningTurn(sessionId: string, generation: number): Promise<void> {
+        const assistantId = this.prepareReplayAssistant();
+        this.pendingAssistantId = assistantId;
+        this.running = true;
+        this.emit();
+        const progress: StreamProgress = {offset: 0};
+        try {
+            await this.channel.open();
+            if (!this.isCurrent(sessionId, generation)) {
+                return;
+            }
+            await this.consumeStream(
+                generation,
+                assistantId,
+                sessionPath(sessionId, "resume"),
+                {offset: 0},
+                progress,
+                true,
+            );
+            if (!this.isCurrent(sessionId, generation)) {
+                return;
+            }
+            if (!await this.reconcileFromHttp(sessionId, generation)) {
+                this.schedulePoll(sessionId, generation);
+            }
+        } catch (error) {
+            if (!this.isCurrent(sessionId, generation)) {
+                return;
+            }
+            if (error instanceof ChannelResponseError) {
+                this.schedulePoll(sessionId, generation);
+                return;
+            }
+            await this.recoverAfterDisconnect(
+                generation, sessionId, assistantId, progress, error);
+        }
+    }
+
+    private prepareReplayAssistant(): string {
+        let lastUserIndex = -1;
+        for (let index = this.messages.length - 1; index >= 0; index--) {
+            if (this.messages[index].role === "user") {
+                lastUserIndex = index;
+                break;
+            }
+        }
+        const last = this.messages.at(-1);
+        if (last?.role === "assistant" && this.messages.length - 1 > lastUserIndex) {
+            const reused: ChatMessage = {
+                ...last,
+                status: "running",
+            };
+            this.messages = [...this.messages.slice(0, -1), reused];
+            return reused.id;
+        }
+        const created = this.newAssistantMessage();
+        this.messages = [...this.messages, created];
+        return created.id;
+    }
+
+    private resetAssistantContent(assistantId: string): void {
+        this.messages = updateMessage(this.messages, assistantId, message => ({
+            ...message,
+            text: "",
+            reasoning: "",
+            tools: [],
+            parts: [],
+            usage: undefined,
+            status: "running",
+        }));
     }
 
     private async consumeStream(generation: number,
                                 assistantId: string,
                                 path: string,
-                                body: unknown): Promise<boolean> {
+                                body: unknown,
+                                progress: StreamProgress,
+                                resetOnFirstEvent = false): Promise<void> {
+        let shouldReset = resetOnFirstEvent;
         for await (const frame of this.channel.stream("POST", path, body)) {
             if (generation !== this.generation) {
-                return false;
+                return;
             }
             if (frame.headers?.is_final === true) {
-                return true;
+                const status = Number(frame.headers?.status_code ?? 200);
+                if (status >= 400) {
+                    throw new ChannelResponseError(
+                        status,
+                        frameErrorMessage(frame.body, status),
+                        frameErrorCode(frame.body),
+                    );
+                }
+                return;
             }
             const event = parseStreamEvent(frame.body);
             if (event) {
+                if (shouldReset) {
+                    this.resetAssistantContent(assistantId);
+                    shouldReset = false;
+                }
                 this.accept(assistantId, event);
             }
+            progress.offset++;
         }
-        return true;
     }
 
     private finishStream(assistantId: string): void {
@@ -422,7 +770,10 @@ export class SessionManager {
         this.pendingAssistantId = null;
     }
 
-    private failStream(generation: number, assistantId: string, error: unknown): void {
+    private failStream(generation: number,
+                       assistantId: string,
+                       error: unknown,
+                       resumable = false): void {
         if (generation !== this.generation) {
             return;
         }
@@ -431,6 +782,8 @@ export class SessionManager {
             this.newErrorMessage(errorMessage(error)),
         ];
         this.running = false;
+        this.reconnecting = false;
+        this.canResume = resumable;
         this.pendingApproval = null;
         this.pendingAssistantId = null;
         this.error = null;
@@ -488,7 +841,13 @@ export class SessionManager {
         return {
             sessionId: this.currentSessionId,
             messages: this.messages,
+            loading: this.loading,
             running: this.running,
+            reconnecting: this.reconnecting,
+            canResume: this.canResume,
+            activeRunId: this.activeRunId,
+            channelState: this.channelState,
+            reconnectAttempt: this.reconnectAttempt,
             error: this.error,
             pendingApproval: this.pendingApproval,
         };
@@ -523,6 +882,24 @@ function toDecision(call: ApprovalToolCall,
 
 function sessionPath(sessionId: string, action: string): string {
     return `/v1/ai/sessions/${encodeURIComponent(sessionId)}/${action}`;
+}
+
+function frameErrorMessage(body: unknown, status: number): string {
+    if (body && typeof body === "object" && "error_message" in body) {
+        const message = (body as Record<string, unknown>).error_message;
+        if (typeof message === "string" && message.length > 0) {
+            return message;
+        }
+    }
+    return `通道请求失败 (${status})`;
+}
+
+function frameErrorCode(body: unknown): string | undefined {
+    if (body && typeof body === "object" && "error_code" in body) {
+        const code = (body as Record<string, unknown>).error_code;
+        return typeof code === "string" ? code : undefined;
+    }
+    return undefined;
 }
 
 function defaultId(): string {

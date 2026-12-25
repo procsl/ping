@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.ai.api;
 
+import cn.procsl.ping.boot.ai.core.MediaFileService;
 import cn.procsl.ping.boot.ai.core.ServiceException;
 import cn.procsl.ping.boot.ai.core.SessionManager;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +42,7 @@ import java.util.stream.Collectors;
 public class SessionController {
 
     private final SessionManager sessions;
+    private final MediaFileService files;
 
     @GetMapping
     public SessionPage list(@RequestParam(defaultValue = "1") int offset,
@@ -114,7 +116,9 @@ public class SessionController {
                                                      @RequestBody(required = false) SessionConfigRequest body) {
         return sessions.updateSessionConfig(sessionId,
             body == null ? null : body.agentId(),
-            body == null ? null : body.toolConfirmations());
+            body == null ? null : body.modelId(),
+            body == null ? null : body.toolConfirmations(),
+            body == null ? null : body.reasoningEffort());
     }
 
     @GetMapping("/{sessionId}/messages")
@@ -132,14 +136,14 @@ public class SessionController {
                     ? "模型执行失败" : item.errorCode();
             }
             return new MessageView(item.id(), "error", message, null,
-                List.of(), false, List.of(), List.of(), item.timestamp(), null);
+                List.of(), false, List.of(), List.of(), item.timestamp(), null, List.of());
         }
         if (item.isUsage()) {
             SessionManager.Usage usage = item.usage();
             return new MessageView(item.id(), "usage", "", null,
                 List.of(), false, List.of(), List.of(), item.timestamp(),
                 new UsageView(usage.promptTokens(), usage.completionTokens(),
-                    usage.totalTokens()));
+                    usage.totalTokens()), List.of());
         }
         return viewMessage(item);
     }
@@ -156,7 +160,15 @@ public class SessionController {
             toolResults(message),
             parts(message),
             item.timestamp(),
-            null);
+            null,
+            attachments(message));
+    }
+
+    private List<FileAttachmentView> attachments(Message message) {
+        List<String> fileIds = MediaFileService.fileIdsOf(message.getMetadata());
+        return files.describe(fileIds).stream()
+            .map(info -> new FileAttachmentView(info.id(), info.name(), info.contentType(), info.size()))
+            .toList();
     }
 
     private static boolean interrupted(Message message) {
@@ -257,7 +269,9 @@ public class SessionController {
     }
 
     public record SessionConfigRequest(Long agentId,
-                                       Map<String, Boolean> toolConfirmations) {
+                                       Long modelId,
+                                       Map<String, Boolean> toolConfirmations,
+                                       String reasoningEffort) {
     }
 
     public record MessageOperation(Integer userMessageIndex) {
@@ -274,7 +288,10 @@ public class SessionController {
                               List<ToolCallView> toolCalls, boolean interrupted,
                               List<ToolResultView> toolResults,
                               List<MessagePartView> parts, Instant createdAt,
-                              UsageView usage) {
+                              UsageView usage, List<FileAttachmentView> attachments) {
+    }
+
+    public record FileAttachmentView(String id, String name, String contentType, long size) {
     }
 
     public record MessagePartView(String type, String text, String id,

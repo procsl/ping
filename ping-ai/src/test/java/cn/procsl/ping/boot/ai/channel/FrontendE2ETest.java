@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -81,10 +82,78 @@ class FrontendE2ETest {
         log.info("[CHANNEL-E2E] {}", output);
     }
 
+    @Test
+    @DisplayName("WebSocket 意外断开后自动重连，本地停止消费不影响底层连接")
+    void reconnectsAfterUnexpectedDisconnect() throws Exception {
+        Path module = Path.of("").toAbsolutePath();
+        Path esbuild = module.resolve("src/main/js/node_modules/.bin/esbuild");
+
+        Assumptions.assumeTrue(Files.isExecutable(esbuild), "未安装 esbuild，跳过前端 E2E");
+        Assumptions.assumeTrue(commandAvailable("node"), "未安装 node，跳过前端 E2E");
+
+        Path outDir = module.resolve("target/channel-e2e");
+        Files.createDirectories(outDir);
+        Path clientModule = outDir.resolve("channel-client.mjs");
+        compileChannelClient(module, esbuild, clientModule);
+
+        String output = run(module, List.of(
+            "node",
+            "src/test/js/channel-reconnect-e2e.mjs",
+            clientModule.toString(),
+            String.valueOf(port)
+        ));
+        assertTrue(output.contains("\"ok\":true"), () -> "前端重连 E2E 失败:\n" + output);
+    }
+
+    @Test
+    @DisplayName("通道重连与会话消息恢复单元测试")
+    void reconnectUnitTests() throws Exception {
+        Path module = Path.of("").toAbsolutePath();
+        Path esbuild = module.resolve("src/main/js/node_modules/.bin/esbuild");
+
+        Assumptions.assumeTrue(Files.isExecutable(esbuild), "未安装 esbuild，跳过前端测试");
+        Assumptions.assumeTrue(commandAvailable("node"), "未安装 node，跳过前端测试");
+
+        Path outDir = module.resolve("target/channel-e2e");
+        Files.createDirectories(outDir);
+        Path bundle = outDir.resolve("reconnect-recovery.test.mjs");
+        run(module, List.of(
+            esbuild.toString(),
+            "src/test/ts/reconnect-recovery.test.ts",
+            "--bundle",
+            "--platform=node",
+            "--format=esm",
+            "--banner:js=import {createRequire} from \"node:module\"; const require = createRequire(import.meta.url);",
+            "--target=node20",
+            "--outfile=" + bundle
+        ));
+
+        String output = run(module, List.of("node", "--test", bundle.toString()));
+        assertTrue(output.contains("# fail 0"), () -> "重连恢复单元测试失败:\n" + output);
+    }
+
+    private static void compileChannelClient(Path module, Path esbuild, Path output)
+        throws Exception {
+        run(module, List.of(
+            esbuild.toString(),
+            "src/main/ts/channel-client.ts",
+            "--format=esm",
+            "--platform=node",
+            "--target=node20",
+            "--outfile=" + output
+        ));
+    }
+
     private static String run(Path directory, List<String> command) throws Exception {
         Path log = Files.createTempFile(directory.resolve("target"), "channel-e2e-", ".log");
-        Process process = new ProcessBuilder(command)
-            .directory(directory.toFile())
+        ProcessBuilder builder = new ProcessBuilder(command)
+            .directory(directory.toFile());
+        Path nodeModules = directory.resolve("src/main/js/node_modules").toAbsolutePath();
+        String existingNodePath = builder.environment().get("NODE_PATH");
+        builder.environment().put("NODE_PATH",
+            existingNodePath == null || existingNodePath.isBlank()
+                ? nodeModules.toString() : nodeModules + ":" + existingNodePath);
+        Process process = builder
             .redirectErrorStream(true)
             .redirectOutput(log.toFile())
             .start();
@@ -157,6 +226,13 @@ class FrontendE2ETest {
         @Mapping("/test/stream")
         Flux<String> stream() {
             return Flux.just("chunk-1", "chunk-2", "chunk-3");
+        }
+
+        @Mapping("/test/slow-stream")
+        Flux<String> slowStream() {
+            return Flux.interval(Duration.ofMillis(40))
+                .take(50)
+                .map(index -> "chunk-" + index);
         }
     }
 }

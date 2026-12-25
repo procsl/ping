@@ -149,6 +149,32 @@ class AgentChannelTest {
             Boolean.TRUE.equals(headers(frame).get("is_final"))));
     }
 
+    @Test
+    @DisplayName("resume 通道校验偏移并续传会话流")
+    void resumesSessionStream() {
+        SessionManager sessions = org.mockito.Mockito.mock(SessionManager.class);
+        org.mockito.Mockito.when(sessions.resume("1", 2L)).thenReturn(Flux.empty());
+        AgentChannel channel = new AgentChannel(sessions);
+        Dispatcher dispatcher = dispatcher(channel);
+
+        List<Map<String, Object>> frames = new CopyOnWriteArrayList<>();
+        dispatcher.handle(new Exchange(
+            new Exchange.Parameters("ws-1", "resume-1", "POST",
+                "/v1/ai/sessions/1/resume", Map.of(), JSON.readTree("{\"offset\":2}")),
+            frames::add, null));
+
+        assertEquals(1, frames.size());
+        assertEquals(true, headers(frames.get(0)).get("is_final"));
+        org.mockito.Mockito.verify(sessions).resume("1", 2L);
+
+        frames.clear();
+        dispatcher.handle(new Exchange(
+            new Exchange.Parameters("ws-1", "resume-2", "POST",
+                "/v1/ai/sessions/1/resume", Map.of(), JSON.readTree("{\"offset\":-1}")),
+            frames::add, null));
+        assertEquals(400, headers(frames.get(0)).get("status_code"));
+    }
+
     private static ToolCallingManager manager() {
         return ToolCallingManager.builder()
             .toolCallConfirmationPolicy((toolCall, toolMetadata) -> true)
