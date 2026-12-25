@@ -940,3 +940,31 @@ test("附件内联 mention formatter 与粘贴文件名分配可稳定往返", a
     assert.ok(!isInlineAttachmentLabel("photo.png"));
     assert.equal(displayAttachmentMention("pasted-image-2.png"), "@pasted-image-2.png");
 });
+
+test("过程时间线工具行提取、命令计数与标题文案", async () => {
+    const {toolLineOf, traceHeaderLabel, traceToolStats} =
+        await import("../../main/js/src/app/traceUtils");
+    assert.equal(
+        toolLineOf("shell", JSON.stringify({command: "cd /app && grep -n resume"})).line,
+        "Shell cd /app && grep -n resume",
+    );
+    assert.equal(
+        toolLineOf("read", JSON.stringify({file_path: "src/sdk/session-manager.ts"})).line,
+        "Read src/sdk/session-manager.ts",
+    );
+    assert.equal(
+        toolLineOf("shell", JSON.stringify({command: "ls\n-la"})).line,
+        "Shell ls -la",
+    );
+    assert.equal(traceHeaderLabel(7, true, false), "已运行 7 条命令");
+    assert.equal(traceHeaderLabel(2, false, false), "已运行 2 个操作");
+    assert.equal(traceHeaderLabel(0, false, true), "思考中");
+    const content = [
+        {type: "reasoning"},
+        {type: "tool-call", toolName: "shell"},
+        {type: "tool-call", toolName: "shell"},
+        {type: "text"},
+    ];
+    assert.deepEqual(traceToolStats(content, [0, 1, 2]), {toolCount: 2, shellOnly: true});
+    assert.deepEqual(traceToolStats(content, [1, 2]), {toolCount: 2, shellOnly: true});
+});

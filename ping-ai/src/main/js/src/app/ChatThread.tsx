@@ -20,7 +20,6 @@ import ChatComposer from "./ChatComposer";
 import ConfirmDialog from "./ConfirmDialog";
 import ConnectionBanner from "./ConnectionBanner";
 import MessageAttachments from "./MessageAttachments";
-import SmoothDetails from "./SmoothDetails";
 import TurnRail from "./TurnRail";
 import {copyText} from "./clipboard";
 import {useSmoothAutoScroll} from "./useSmoothAutoScroll";
@@ -29,13 +28,12 @@ import type {AgentConfigView, ModelConfigView,
 import AgentAvatar from "./AgentAvatar";
 import { buildAssistantFooterMeta } from "./assistantMeta";
 import { iconButtonClassName } from "./ui";
-import {parseToolArgs, resolveToolView, resultTextOf} from "./toolViews/registry";
+import {ReasoningTraceLeaf, TraceGroup, TraceToolLeaf, traceGroupBy} from "./TraceBlocks";
 import {
     AlertIcon,
     ArrowDownIcon,
     BranchIcon,
     CheckIcon,
-    ChevronDownIcon,
     ClockIcon,
     CloseIcon,
     CodeIcon,
@@ -440,7 +438,7 @@ function UserMessage({
                 </div>
                 {meta.text.trim() && (
                     <div className="rounded-[12px] rounded-br-[4px] border border-[var(--border)] bg-[var(--bg-deep)] px-3.5 py-2.5 text-[14px] leading-[22px] text-[var(--fg)] sm:rounded-[10px] sm:px-3 sm:py-2 sm:text-[13px] sm:leading-[20px]">
-                        <MessagePrimitive.Parts>
+<MessagePrimitive.Parts>
                             {({part}) => part.type === "text" && part.text
                                 ? <PlainText text={part.text}/>
                                 : <></>}
@@ -572,35 +570,27 @@ function AssistantMessage({sdk, agent, modelLabel}: {
             </div>
 
             <div className="min-w-0 space-y-2 sm:space-y-1.5">
-                <MessagePrimitive.Parts>
-                    {({part}) => {
-                        if (part.type === "text") {
-                            return part.text ? (
-                                <AssistantText
-                                    text={part.text}
-                                    status={part.status ?? {type: "complete"}}
-                                />
-                            ) : <></>;
+<MessagePrimitive.GroupedParts groupBy={traceGroupBy}>
+                    {({part, children}) => {
+                        switch (part.type) {
+                            case "group-trace":
+                                return <TraceGroup indices={part.indices} status={part.status}>{children}</TraceGroup>;
+                            case "reasoning":
+                                return <ReasoningTraceLeaf {...part}/>;
+                            case "tool-call":
+                                return <TraceToolLeaf {...part}/>;
+                            case "text":
+                                return part.text ? (
+                                    <AssistantText
+                                        text={part.text}
+                                        status={part.status ?? {type: "complete"}}
+                                    />
+                                ) : null;
+                            default:
+                                return null;
                         }
-                        if (part.type === "reasoning") {
-                            return part.text ? (
-                                <ReasoningPart text={part.text} status={part.status}/>
-                            ) : <></>;
-                        }
-                        if (part.type === "tool-call") {
-                            return (
-                                <ToolPart
-                                    toolCallId={part.toolCallId}
-                                    toolName={part.toolName}
-                                    argsText={part.argsText}
-                                    result={part.result}
-                                    isError={part.isError}
-                                />
-                            );
-                        }
-                        return null;
                     }}
-                </MessagePrimitive.Parts>
+                </MessagePrimitive.GroupedParts>
 
                 {streaming && empty && <TypingIndicator/>}
 
@@ -720,123 +710,3 @@ function AssistantText({text, status}: {
     );
 }
 
-function ReasoningPart({text, status}: {
-    text: string;
-    status?: {type: string};
-}) {
-    const running = status?.type === "running";
-    const [open, setOpen] = useState(running);
-    const [duration, setDuration] = useState<number | undefined>(undefined);
-    const startRef = useRef<number | null>(null);
-
-    useEffect(() => {
-        if (running) {
-            if (startRef.current === null) {
-                startRef.current = Date.now();
-            }
-            setOpen(true);
-            return;
-        }
-        if (startRef.current !== null) {
-            setDuration(Math.max(1, Math.round((Date.now() - startRef.current) / 1000)));
-            startRef.current = null;
-        }
-        const timer = window.setTimeout(() => setOpen(false), 1000);
-        return () => window.clearTimeout(timer);
-    }, [running]);
-
-    const label = running
-        ? "思考中..."
-        : duration !== undefined
-            ? `已思考 ${duration} 秒`
-            : "思考过程";
-
-    return (
-        <SmoothDetails
-            open={open}
-            onOpenChange={setOpen}
-            className="reasoning-details mb-3 rounded-[10px] border border-[var(--border)] bg-[var(--bg-deep)] sm:mb-2 sm:rounded-[8px]"
-            summaryClassName="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 text-[13px] font-medium text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:bg-[var(--fill)] sm:min-h-0 sm:gap-1.5 sm:px-3 sm:py-2 sm:text-[12px] [&::-webkit-details-marker]:hidden"
-            summary={(
-                <>
-                    <ChevronDownIcon className="reasoning-chevron h-4 w-4 shrink-0 text-[var(--fg-faint)] sm:h-3.5 sm:w-3.5"/>
-                    <span>{label}</span>
-                </>
-            )}
-        >
-            <pre className="scrollbar-thin max-h-64 overflow-y-auto whitespace-pre-wrap break-words border-t border-[var(--border)] bg-transparent px-3.5 py-3 text-[13px] leading-[22px] text-[var(--fg-muted)] sm:max-h-72 sm:px-3 sm:py-2.5 sm:text-[12px] sm:leading-5">
-                {text}
-            </pre>
-        </SmoothDetails>
-    );
-}
-
-function ToolPart(props: {
-    toolCallId?: string;
-    toolName?: string;
-    argsText?: string;
-    result?: unknown;
-    isError?: boolean;
-}) {
-    const hasResult = props.result !== undefined && props.result !== null;
-    const isError = props.isError === true;
-    const toolName = props.toolName ?? "unknown";
-    const args = useMemo(() => parseToolArgs(props.argsText), [props.argsText]);
-    const resultText = useMemo(() => resultTextOf(props.result), [props.result]);
-    const view = useMemo(() => resolveToolView({
-        toolName,
-        args,
-        rawArgs: props.argsText ?? "",
-        result: props.result,
-        resultText,
-        isError,
-        hasResult,
-        running: !hasResult && !isError,
-        mode: "chat",
-    }), [args, hasResult, isError, props.argsText, props.result, resultText, toolName]);
-    const statusLabel = isError ? "执行失败" : hasResult ? "已返回" : "等待结果";
-    const statusClass = isError
-        ? "bg-[var(--danger-bg)] text-[var(--danger-fg)] ring-[var(--danger-border)]"
-        : "bg-[var(--fill-soft)] text-[var(--fg-muted)] ring-[var(--border)]";
-    const statusIcon = isError
-        ? <CloseIcon className="h-3 w-3"/>
-        : hasResult
-            ? <CheckIcon className="h-3 w-3"/>
-            : <ClockIcon className="h-3 w-3"/>;
-    return (
-        <SmoothDetails
-            className="tool-details my-3 overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-deep)] open:bg-[var(--bg-surface)] sm:my-2 sm:rounded-[8px]"
-            summaryClassName="flex min-h-11 cursor-pointer list-none items-center gap-2.5 px-3.5 py-2.5 transition-colors duration-150 hover:bg-[var(--fill-soft)] active:bg-[var(--fill)] sm:min-h-0 sm:gap-2 sm:px-3 sm:py-2 [&::-webkit-details-marker]:hidden"
-            summary={(
-                <>
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--fg-muted)] sm:h-5 sm:w-5 sm:rounded-[5px]">
-                        {view.icon}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium leading-5 text-[var(--fg)] sm:text-[12px]">
-                            {view.title}
-                        </span>
-                        {view.subtitle && (
-                            <span className={`block truncate text-[10px] leading-4 text-[var(--fg-muted)] ${
-                                view.subtitleMono ? "font-mono" : ""
-                            }`}>
-                                {view.subtitle}
-                            </span>
-                        )}
-                    </span>
-                    <span className={`inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium ring-1 ${statusClass}`}>
-                        {statusIcon}
-                        {statusLabel}
-                    </span>
-                    <ChevronDownIcon className="tool-chevron h-4 w-4 shrink-0 text-[var(--fg-faint)] sm:h-3.5 sm:w-3.5"/>
-                </>
-            )}
-        >
-            {view.body && (
-                <div className="border-t border-[var(--border)] bg-[var(--bg-surface)] px-3.5 py-3.5 sm:px-3 sm:py-3">
-                    {view.body}
-                </div>
-            )}
-        </SmoothDetails>
-    );
-}

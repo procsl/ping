@@ -147,11 +147,6 @@ export default function ChatComposer({
                                 reasoningEffort={reasoningEffort}
                                 onReasoningChange={onReasoningChange}
                             />
-                            {!running && (
-                                <ComposerPrimitive.Resume className="ml-0.5 inline-flex h-7 shrink-0 items-center rounded-full border border-[var(--border)] px-2.5 text-[11px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)]">
-                                    恢复回复
-                                </ComposerPrimitive.Resume>
-                            )}
                         </div>
                         <div className="flex shrink-0 items-center">
                             {running ? (

@@ -346,12 +346,10 @@ export default function AgentApp() {
         isLoading: snapshot.loading,
         isSendDisabled: snapshot.loading,
         adapters: {attachments: attachmentAdapter},
-        canResume: snapshot.canResume,
         activeRunId: snapshot.activeRunId ?? undefined,
         convertMessage: toThreadMessage,
         onNew: sendMessage,
         onCancel: cancelRun,
-        onResume: () => sdk.resumeRun(),
     });
 
     const currentTitle = sessions.find(session => session.id === currentId)?.title
