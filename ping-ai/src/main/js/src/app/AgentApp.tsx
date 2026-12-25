@@ -14,7 +14,7 @@ import { WebSocketChannel } from "../channel/websocketChannel";
 import SessionSidebar from "./SessionSidebar";
 import ChatThread from "./ChatThread";
 import ConfirmDialog from "./ConfirmDialog";
-import { MenuIcon, PlusIcon, SparklesIcon, TrashIcon } from "./icons";
+import { MenuIcon, SparklesIcon, TrashIcon } from "./icons";
 
 function wsUrl(): string {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -246,15 +246,6 @@ export default function AgentApp() {
                                 </span>
                                 WorkBuddy · 混元
                             </div>
-
-                            <button
-                                type="button"
-                                onClick={handleCreate}
-                                className="flex h-10 shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--contrast-bg)] px-3 text-[13px] font-medium text-[var(--contrast-fg)] transition-opacity duration-150 hover:opacity-85 active:scale-[0.98] md:hidden"
-                            >
-                                <PlusIcon className="h-3 w-3"/>
-                                新建
-                            </button>
                         </header>
                     </div>
 

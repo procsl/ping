@@ -144,11 +144,11 @@ a {
   transform: translateY(0);
 }
 
-.turn-rail-zone {
+.turn-wheel-zone {
   isolation: isolate;
 }
 
-.turn-rail-zone::before {
+.turn-wheel-zone::before {
   content: "";
   position: absolute;
   inset: -6px 0;
@@ -156,7 +156,7 @@ a {
   background: linear-gradient(
     to left,
     var(--bg-surface) 0%,
-    rgba(252, 252, 252, 0.94) 58%,
+    rgba(252, 252, 252, 0.95) 58%,
     rgba(252, 252, 252, 0) 100%
   );
   opacity: 0;
@@ -164,71 +164,88 @@ a {
   transition: opacity 180ms ease;
 }
 
-.turn-rail-zone[data-active="true"]::before {
+.turn-wheel-zone[data-active="true"]::before {
   opacity: 1;
 }
 
-.turn-rail-spin {
-  transform-origin: right center;
-  will-change: transform;
+.turn-wheel {
+  outline: none;
 }
 
-.turn-rail {
-  --turn-cursor: 0;
+.turn-wheel-row {
+  pointer-events: none;
+  transition: opacity 160ms ease;
+  will-change: transform, opacity;
 }
 
-.turn-rail-item {
-  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
-  will-change: transform;
-  -webkit-appearance: none;
-  appearance: none;
+.turn-wheel-row[data-role="ghost"] {
+  opacity: 0;
 }
 
-.turn-rail-tick {
-  transform-origin: right center;
-  background: #d0d0d0;
-  transition:
-    transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    background-color 180ms ease,
-    box-shadow 180ms ease;
-  will-change: transform;
-}
-
-.turn-rail-item[data-state="visible"] .turn-rail-tick {
-  background: var(--fg);
-  box-shadow: 0 0 3px rgba(23, 23, 23, 0.28);
-}
-
-.turn-rail-item[data-state="focused"] .turn-rail-tick {
-  background: #2f6f68;
-  box-shadow: 0 0 5px rgba(47, 111, 104, 0.45);
-}
-
-.turn-rail-label {
+.turn-wheel-label {
   color: var(--fg-muted);
+  transform: translateX(0);
   transition:
-    opacity 180ms ease,
-    transform 230ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 180ms var(--ease-smooth),
+    transform 220ms var(--ease-spring),
     color 160ms ease;
   will-change: opacity, transform;
 }
 
-.turn-rail-item[data-state="focused"] .turn-rail-label {
+.turn-wheel-zone[data-active="false"] .turn-wheel-label {
+  opacity: 0 !important;
+  transform: translateX(8px);
+}
+
+.turn-wheel-row[data-role="active"] .turn-wheel-label {
   color: #2f655f;
+  font-weight: 500;
 }
 
-.turn-rail-item:focus-visible {
-  outline: none;
+.turn-wheel-row[data-role="prev"] .turn-wheel-label {
+  color: #bdbdbd;
 }
 
-.turn-rail-item:focus-visible .turn-rail-tick {
-  box-shadow: 0 0 0 2px rgba(47, 111, 104, 0.35);
+.turn-wheel-row[data-role="next"] .turn-wheel-label {
+  color: #e1e1e1;
 }
 
-.turn-rail-item:focus-visible .turn-rail-label {
-  opacity: 1 !important;
-  transform: translateX(0) !important;
-  color: #2f655f;
+.turn-wheel-tick {
+  width: 14px;
+  background: #cfcfcf;
+  transition:
+    width 220ms var(--ease-spring),
+    background-color 160ms ease,
+    box-shadow 160ms ease,
+    opacity 160ms ease;
+  will-change: width;
+}
+
+.turn-wheel-row[data-role="active"] .turn-wheel-tick {
+  width: 24px;
+  background: #2f6f68;
+  box-shadow: 0 0 5px rgba(47, 111, 104, 0.45);
+}
+
+.turn-wheel-row[data-role="prev"] .turn-wheel-tick {
+  width: 18px;
+  background: #c6c6c6;
+}
+
+.turn-wheel-row[data-role="next"] .turn-wheel-tick {
+  width: 14px;
+  background: #171717;
+  opacity: 0.8;
+}
+
+.turn-wheel-row[data-role="ghost"] .turn-wheel-tick {
+  opacity: 0;
+}
+
+.turn-wheel:focus-visible .turn-wheel-row[data-role="active"] .turn-wheel-tick {
+  box-shadow:
+    0 0 0 2px rgba(47, 111, 104, 0.35),
+    0 0 5px rgba(47, 111, 104, 0.45);
 }
 
 .typing-dot {
@@ -637,10 +654,10 @@ a {
   .details-collapse-inner,
   .smooth-details .reasoning-chevron,
   .smooth-details .tool-chevron,
-  .turn-rail-zone::before,
-  .turn-rail-item,
-  .turn-rail-tick,
-  .turn-rail-label {
+  .turn-wheel-zone::before,
+  .turn-wheel-row,
+  .turn-wheel-label,
+  .turn-wheel-tick {
     transition: none;
   }
 }
