@@ -119,3 +119,11 @@ export function modelCapabilityFlags(
     }
     return flags;
 }
+
+export function splitModelLabel(name: string): {main: string; suffix: string | null} {
+    const idx = name.lastIndexOf(" · ");
+    if (idx <= 0) {
+        return {main: name, suffix: null};
+    }
+    return {main: name.slice(0, idx), suffix: name.slice(idx + 3)};
+}

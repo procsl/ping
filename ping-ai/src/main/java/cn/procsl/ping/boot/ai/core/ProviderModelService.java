@@ -191,8 +191,8 @@ public class ProviderModelService {
             if (id == null || id.isBlank()) {
                 continue;
             }
-            String name = firstNonBlank(text(item, "display_name"), text(item, "name"),
-                text(item, "magpie_label"), id);
+            String name = firstNonBlank(text(item, "magpie_label"), text(item, "display_name"),
+                text(item, "name"), id);
             List<String> supportedParameters = stringList(item.path("supported_parameters"));
             result.putIfAbsent(id, new ProviderModel(
                 id, name,

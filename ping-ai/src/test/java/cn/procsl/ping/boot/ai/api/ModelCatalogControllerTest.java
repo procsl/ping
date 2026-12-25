@@ -120,6 +120,7 @@ class ModelCatalogControllerTest {
         List<Map<String, Object>> richModels = (List<Map<String, Object>>) rich.get("models");
         assertEquals(2, richModels.size());
         Map<String, Object> vl = richModels.get(0);
+        assertEquals("Nemotron 3.5 Super VL · NVIDIA NIM", vl.get("name"));
         assertEquals(1048576L, ((Number) vl.get("context_window")).longValue());
         assertEquals(List.of("text", "image", "video"), vl.get("input_modalities"));
         assertEquals(List.of("none", "low", "high", "max"), vl.get("reasoning_efforts"));

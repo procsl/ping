@@ -32,6 +32,7 @@ import {
     modelCapabilityFlags,
     modelEffortLevels,
     shortModelLabel,
+    splitModelLabel,
 } from "./modelPickerUtils";
 import { EmptyHint, IconButton, Popover, SearchInput } from "./ui";
 
@@ -457,7 +458,12 @@ export default function ModelPicker({
                         : "text-[var(--fg)] hover:bg-[var(--fill-soft)]"
                 }`}
             >
-                <span className="truncate">{triggerLabel}</span>
+                <span className="truncate">
+                    {splitModelLabel(triggerLabel).main}
+                    {splitModelLabel(triggerLabel).suffix && (
+                        <span className="text-[var(--fg-muted)]"> · {splitModelLabel(triggerLabel).suffix}</span>
+                    )}
+                </span>
                 <ChevronDownIcon
                     className={`h-3 w-3 shrink-0 text-[var(--fg-faint)] transition-transform ${open ? "rotate-180" : ""}`}
                 />
@@ -638,7 +644,12 @@ export default function ModelPicker({
                                     <span
                                         className={`block truncate text-[12px] leading-4 ${isSelected ? "font-medium" : ""}`}
                                     >
-                                        {entry.model.name}
+                                        {splitModelLabel(entry.model.name).main}
+                                        {splitModelLabel(entry.model.name).suffix && (
+                                            <span className="font-normal text-[var(--fg-muted)]">
+                                                {" · "}{splitModelLabel(entry.model.name).suffix}
+                                            </span>
+                                        )}
                                     </span>
                                     {entry.model.name !== entry.model.id && (
                                         <span className="block truncate text-[10px] leading-3.5 text-[var(--fg-faint)]">
@@ -647,7 +658,7 @@ export default function ModelPicker({
                                                 entry.group.providerName
                                                 ? `${entry.model.ownedBy} · `
                                                 : ""}
-                                            {shortModelLabel(entry.model.id)}
+                                            {entry.model.id}
                                         </span>
                                     )}
                                 </span>

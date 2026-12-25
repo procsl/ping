@@ -11,7 +11,7 @@ type Props = {
 
 function labelOf(model: ProviderModelView): string {
     return model.name && model.name !== model.id
-        ? `${model.name} · ${model.id}`
+        ? model.name
         : model.id;
 }
 

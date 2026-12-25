@@ -842,6 +842,7 @@ test("模型目录接口解析能力元数据并按需计算能力行", async ()
     assert.deepEqual(utils.modelCapabilityFlags(plain), []);
     assert.equal(utils.formatContextWindow(1048576), "1,048,576");
     assert.equal(utils.effortShortCn("xhigh"), "极高");
+    assert.deepEqual(utils.splitModelLabel("Kimi K3.2 Flash · WorkBuddy"), {main: "Kimi K3.2 Flash", suffix: "WorkBuddy"});
 });
 
 test("主题预设与 index.html 防闪烁脚本白名单一致，ThemeSwitcher 可正常渲染", async () => {
