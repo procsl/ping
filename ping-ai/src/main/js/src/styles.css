@@ -1002,3 +1002,16 @@ select:focus-visible,
   color: var(--fg-muted);
   user-select: none;
 }
+
+
+.reasoning-md .markdown-body {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--fg-muted);
+  font-style: normal;
+}
+
+.reasoning-md .markdown-body strong,
+.reasoning-md .markdown-body b {
+  color: var(--fg-muted);
+}

@@ -61,13 +61,14 @@ export function createTraceGroupBy(content: readonly PartState[]) {
             lastToolIndex = i;
         }
     }
-    const indexByRef = new Map<PartState, number>(content.map((item, index) => [item, index]));
+    let cursor = 0;
     return (part: PartState): readonly `group-${string}`[] => {
+        const index = cursor < content.length ? cursor : content.indexOf(part);
+        cursor += 1;
         if (part.type === "reasoning" || part.type === "tool-call") {
             return ["group-trace"];
         }
         if (part.type === "text") {
-            const index = indexByRef.get(part) ?? -1;
             if (lastToolIndex >= 0 && index !== -1 && index < lastToolIndex) {
                 return ["group-trace"];
             }
@@ -116,4 +117,36 @@ function pickString(args: Record<string, unknown>, keys: string[]): string {
         }
     }
     return "";
+}
+
+
+export function toolTitleOf(toolName: string): string {
+    const labels: Record<string, string> = {
+        shell: "Shell",
+        read: "Read",
+        write: "Write",
+        edit: "Edit",
+        glob: "Glob",
+        grep: "Grep",
+    };
+    return labels[toolName] ?? (toolName || "Tool");
+}
+
+export function shellDetailText(argsText: string | undefined, resultText: string): {command: string; output: string} {
+    const args = safeParseArgs(argsText);
+    const command = pickString(args, ["command", "cmd"]) || (argsText ?? "").trim();
+    const output = stripAnsi(resultText).replace(/\r\n?/g, "\n").trimEnd();
+    return {command, output};
+}
+
+export function reasoningDurationSeconds(timing?: {startedAt: number; completedAt?: number}): number | undefined {
+    if (!timing || timing.completedAt === undefined || timing.completedAt < timing.startedAt) {
+        return undefined;
+    }
+    return Math.max(1, Math.round((timing.completedAt - timing.startedAt) / 1000));
+}
+
+function stripAnsi(text: string): string {
+    // eslint-disable-next-line no-control-regex
+    return text.replace(/\u001b\[[0-?]*[ -\/]*[@-~]/g, "");
 }

@@ -980,12 +980,16 @@ test("工具之间的叙述文本归入轨迹组，最终回答留在轨迹外",
         {type: "text", text: "这是最终回答"},
     ];
     const groupBy = createTraceGroupBy(items as never);
-    assert.deepEqual(groupBy(items[0] as never), ["group-trace"]);
-    assert.deepEqual(groupBy(items[1] as never), ["group-trace"]);
-    assert.deepEqual(groupBy(items[2] as never), ["group-trace"]);
-    assert.deepEqual(groupBy(items[3] as never), ["group-trace"]);
-    assert.deepEqual(groupBy(items[4] as never), []);
+    const paths = (items as never[]).map(p => groupBy(p));
+    assert.deepEqual(paths, [
+        ["group-trace"],
+        ["group-trace"],
+        ["group-trace"],
+        ["group-trace"],
+        [],
+    ]);
 
     const plainText = [{type: "text", text: "普通回答"}];
-    assert.deepEqual(createTraceGroupBy(plainText as never)(plainText[0] as never), []);
+    const plainGroupBy = createTraceGroupBy(plainText as never);
+    assert.deepEqual((plainText as never[]).map(p => plainGroupBy(p))[0], []);
 });
