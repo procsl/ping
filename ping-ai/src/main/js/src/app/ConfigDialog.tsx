@@ -11,7 +11,7 @@ import type {
 } from "../sdk";
 import ConfirmDialog from "./ConfirmDialog";
 import { PlusIcon, SettingsIcon, TrashIcon } from "./icons";
-import { buttonClassName, Dialog, EmptyHint, iconButtonClassName, inputClassName, labelClassName, Switch } from "./ui";
+import { Badge, buttonClassName, Dialog, EmptyHint, iconButtonClassName, inputClassName, labelClassName, Switch } from "./ui";
 import AgentAvatar from "./AgentAvatar";
 import SearchableModelSelect from "./SearchableModelSelect";
 
@@ -411,7 +411,7 @@ export default function ConfigDialog({
                                                 />
                                             </label>
                                             <label className="sm:col-span-2">
-                                                <span className={LABEL_CLASS}>模型</span>
+                                                <span className={LABEL_CLASS}>默认模型</span>
                                                 <select
                                                     className={INPUT_CLASS}
                                                     value={agentDraft.modelId}
@@ -535,8 +535,8 @@ export default function ConfigDialog({
                         {tab === "models" && (
                             <div className="space-y-4">
                                 <SectionHeader
-                                    title="模型列表"
-                                    actionLabel="新建模型"
+                                    title="模型供应商"
+                                    actionLabel="新建供应商"
                                     onAction={startCreateModel}
                                 />
 
@@ -547,7 +547,7 @@ export default function ConfigDialog({
                                     >
                                         <div className="mb-3 flex items-center justify-between gap-2">
                                             <h3 className="text-[12px] font-medium text-[var(--fg)]">
-                                                {editingModelId === "new" ? "新建模型" : "编辑模型"}
+                                                {editingModelId === "new" ? "新建供应商" : "编辑供应商"}
                                             </h3>
                                             <button
                                                 type="button"
@@ -559,7 +559,7 @@ export default function ConfigDialog({
                                         </div>
                                         <div className="grid gap-3 sm:grid-cols-2">
                                             <label>
-                                                <span className={LABEL_CLASS}>名称</span>
+                                                <span className={LABEL_CLASS}>供应商名称</span>
                                                 <input
                                                     className={INPUT_CLASS}
                                                     value={modelDraft.name}
@@ -567,7 +567,7 @@ export default function ConfigDialog({
                                                         ...modelDraft,
                                                         name: event.target.value,
                                                     })}
-                                                    placeholder="例如：混元"
+                                                    placeholder="例如：Magpie"
                                                     required
                                                 />
                                             </label>
@@ -623,7 +623,7 @@ export default function ConfigDialog({
                                                 )}
                                             </div>
                                             <div className="sm:col-span-2">
-                                                <span className={LABEL_CLASS}>模型</span>
+                                                <span className={LABEL_CLASS}>默认模型</span>
                                                 <SearchableModelSelect
                                                     models={providerModels}
                                                     value={modelDraft.model}
@@ -632,6 +632,9 @@ export default function ConfigDialog({
                                                         model: id,
                                                     })}
                                                 />
+                                                <div className="mt-1.5 text-[11px] leading-4 text-[var(--fg-muted)]">
+                                                    此处设置该供应商的默认模型；聊天页面中可切换供应商或选择其他模型。
+                                                </div>
                                             </div>
                                             <label>
                                                 <span className={LABEL_CLASS}>温度（0-2，可选）</span>
@@ -670,7 +673,7 @@ export default function ConfigDialog({
                                 )}
 
                                 {models.length === 0 ? (
-                                    <EmptyHint text="还没有模型配置，不配置时使用系统默认模型。"/>
+                                    <EmptyHint text="还没有模型供应商配置，不配置时使用系统默认模型。"/>
                                 ) : (
                                     <div className="space-y-2">
                                         {models.map(model => (
@@ -683,9 +686,7 @@ export default function ConfigDialog({
                                                         <span className="truncate text-[12px] font-medium text-[var(--fg)]">
                                                             {model.name}
                                                         </span>
-                                                        <span className="ui-badge">
-                                                            {model.model}
-                                                        </span>
+                                                        <Badge title="默认模型">默认 {model.model}</Badge>
                                                     </div>
                                                     <div className="mt-1 truncate text-[11px] leading-4 text-[var(--fg-muted)]">
                                                         {model.baseUrl}
@@ -765,7 +766,7 @@ export default function ConfigDialog({
             </Dialog>
             <ConfirmDialog
                 open={deleteTarget !== null}
-                title={deleteTarget?.type === "agents" ? "删除 Agent" : "删除模型"}
+                title={deleteTarget?.type === "agents" ? "删除 Agent" : "删除供应商"}
                 description={deleteTarget
                     ? `确定要删除“${deleteTarget.name}”吗？`
                     : ""}

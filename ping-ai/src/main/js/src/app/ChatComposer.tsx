@@ -1,14 +1,14 @@
-import {useEffect, useMemo, useState, useSyncExternalStore} from "react";
+import {useEffect, useState, useSyncExternalStore} from "react";
 import {
     ComposerPrimitive,
     useAui,
     useAuiState,
 } from "@assistant-ui/react";
 import type {Attachment} from "@assistant-ui/react";
-import type {ModelConfigView, SessionManager} from "../sdk";
-import {ArrowUpIcon, CloseIcon, PlusIcon, SparkIcon, StopIcon} from "./icons";
+import type {ModelConfigView, ProviderCatalogGroup, SessionManager} from "../sdk";
+import {ArrowUpIcon, CloseIcon, PlusIcon, StopIcon} from "./icons";
 import {formatFileSize} from "./MessageAttachments";
-import PillSelect from "./PillSelect";
+import ModelPicker from "./ModelPicker";
 
 type Props = {
     sdk: SessionManager;
@@ -16,17 +16,12 @@ type Props = {
     models: ModelConfigView[];
     defaultModelId: number | null;
     modelId: number | null;
-    onModelChange: (modelId: number | null) => void;
+    modelName: string | null;
+    onModelChange: (modelId: number | null, modelName: string | null) => void;
+    fetchCatalog: (refresh?: boolean) => Promise<ProviderCatalogGroup[]>;
     reasoningEffort: string;
     onReasoningChange: (effort: string) => void;
 };
-
-const EFFORT_OPTIONS = [
-    {value: "default", label: "默认", short: "默认"},
-    {value: "low", label: "低", short: "低"},
-    {value: "medium", label: "中", short: "中"},
-    {value: "high", label: "高", short: "高"},
-];
 
 const MOBILE_QUERY = "(max-width: 767px)";
 
@@ -48,7 +43,9 @@ export default function ChatComposer({
     models,
     defaultModelId,
     modelId,
+    modelName,
     onModelChange,
+    fetchCatalog,
     reasoningEffort,
     onReasoningChange,
 }: Props) {
@@ -67,21 +64,6 @@ export default function ChatComposer({
         }
     };
 
-    const modelOptions = useMemo(() => [
-        {value: "", label: "跟随 Agent 默认"},
-        ...models.map(model => ({
-            value: String(model.id),
-            label: model.name,
-            hint: model.model && model.model !== model.name ? model.model : undefined,
-        })),
-    ], [models]);
-
-    const effectiveModelId = modelId ?? defaultModelId;
-    const effectiveModel = models.find(item => item.id === effectiveModelId);
-    const modelButtonLabel = modelId === null && effectiveModelId === null
-        ? "默认模型"
-        : (effectiveModel?.name ?? "默认模型");
-    const effortShort = EFFORT_OPTIONS.find(item => item.value === reasoningEffort)?.short ?? "默认";
 
     return (
         <div className="relative shrink-0 px-4 pb-[calc(env(safe-area-inset-bottom)+14px)] pt-3 sm:px-6 md:pb-5 md:pt-1">
@@ -144,22 +126,15 @@ export default function ChatComposer({
                         placeholder={dragging ? "松开即可添加文件..." : "给 Agent 发消息..."}
                     />
                     <div className="mt-1 flex flex-wrap items-center gap-1 sm:gap-2">
-                        <PillSelect
-                            ariaLabel="选择模型"
-                            title="模型名称"
-                            value={modelId === null ? "" : String(modelId)}
-                            buttonLabel={modelButtonLabel}
-                            options={modelOptions}
-                            onChange={value => onModelChange(value ? Number(value) : null)}
-                        />
-                        <PillSelect
-                            ariaLabel="选择思考等级"
-                            title="思考等级"
-                            value={reasoningEffort}
-                            buttonLabel={`思考 ${effortShort}`}
-                            icon={<SparkIcon className="h-3 w-3 shrink-0 text-[var(--fg-faint)]"/>}
-                            options={EFFORT_OPTIONS.map(item => ({value: item.value, label: item.label}))}
-                            onChange={onReasoningChange}
+                        <ModelPicker
+                            fetchCatalog={fetchCatalog}
+                            models={models}
+                            defaultModelId={defaultModelId}
+                            modelId={modelId}
+                            modelName={modelName}
+                            onModelChange={onModelChange}
+                            reasoningEffort={reasoningEffort}
+                            onReasoningChange={onReasoningChange}
                         />
                     </div>
                 </ComposerPrimitive.Root>

@@ -24,7 +24,8 @@ import SmoothDetails from "./SmoothDetails";
 import TurnRail from "./TurnRail";
 import {copyText} from "./clipboard";
 import {useSmoothAutoScroll} from "./useSmoothAutoScroll";
-import type {AgentConfigView, ModelConfigView, SessionManager} from "../sdk";
+import type {AgentConfigView, ModelConfigView,
+    ProviderCatalogGroup, SessionManager} from "../sdk";
 import AgentAvatar from "./AgentAvatar";
 import {parseToolArgs, resolveToolView, resultTextOf} from "./toolViews/registry";
 import {
@@ -52,7 +53,9 @@ type Props = {
     models: ModelConfigView[];
     defaultModelId: number | null;
     modelId: number | null;
-    onModelChange: (modelId: number | null) => void;
+    modelName: string | null;
+    onModelChange: (modelId: number | null, modelName: string | null) => void;
+    fetchCatalog: (refresh?: boolean) => Promise<ProviderCatalogGroup[]>;
     reasoningEffort: string;
     onReasoningChange: (effort: string) => void;
 };
@@ -67,7 +70,9 @@ function ChatThread({
     models,
     defaultModelId,
     modelId,
+    modelName,
     onModelChange,
+    fetchCatalog,
     reasoningEffort,
     onReasoningChange,
 }: Props) {
@@ -227,7 +232,9 @@ function ChatThread({
                     models={models}
                     defaultModelId={defaultModelId}
                     modelId={modelId}
+                    modelName={modelName}
                     onModelChange={onModelChange}
+                    fetchCatalog={fetchCatalog}
                     reasoningEffort={reasoningEffort}
                     onReasoningChange={onReasoningChange}
                 />

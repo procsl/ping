@@ -1,5 +1,5 @@
-import {createJsonRequester, type HttpClientOptions} from "./http";
-import {parsePendingApproval} from "./protocol";
+import { createJsonRequester, type HttpClientOptions } from "./http";
+import { parsePendingApproval } from "./protocol";
 import type {
     MessagePartView,
     MessageView,
@@ -13,19 +13,27 @@ import type {
 export interface SessionApi {
     findSessions(offset?: number, limit?: number): Promise<SessionPage>;
 
-    createSession(title: string, agentId?: number | null,
-                  toolConfirmations?: Record<string, boolean> | null): Promise<SessionView>;
+    createSession(
+        title: string,
+        agentId?: number | null,
+        toolConfirmations?: Record<string, boolean> | null,
+    ): Promise<SessionView>;
 
     findSessionConfig(sessionId: string): Promise<SessionConfigView>;
 
-    updateSessionConfig(sessionId: string,
-                        input: SessionConfigInput): Promise<SessionConfigView>;
+    updateSessionConfig(
+        sessionId: string,
+        input: SessionConfigInput,
+    ): Promise<SessionConfigView>;
 
     findSession(sessionId: string): Promise<SessionView>;
 
     deleteSession(sessionId: string): Promise<void>;
 
-    branchSession(sessionId: string, userMessageIndex: number): Promise<SessionView>;
+    branchSession(
+        sessionId: string,
+        userMessageIndex: number,
+    ): Promise<SessionView>;
 
     rewindSession(sessionId: string, userMessageIndex: number): Promise<void>;
 
@@ -44,7 +52,8 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
     return {
         async findSessions(offset = 1, limit = 50) {
             const wire = await request<WireSessionPage>(
-                `${SESSION_ROOT}?offset=${offset}&limit=${limit}`);
+                `${SESSION_ROOT}?offset=${offset}&limit=${limit}`,
+            );
             return {
                 total: wire.total,
                 items: wire.items.map(toSessionView),
@@ -63,20 +72,24 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
         },
         async findSessionConfig(sessionId) {
             const wire = await request<WireSessionConfig>(
-                `${sessionPath(sessionId)}/config`);
+                `${sessionPath(sessionId)}/config`,
+            );
             return toSessionConfigView(wire);
         },
         async updateSessionConfig(sessionId, input) {
             const wire = await request<WireSessionConfig>(
-                `${sessionPath(sessionId)}/config`, {
+                `${sessionPath(sessionId)}/config`,
+                {
                     method: "PUT",
                     body: JSON.stringify({
                         agent_id: input.agentId,
                         model_id: input.modelId,
+                        model_name: input.modelName ?? null,
                         tool_confirmations: input.toolConfirmations ?? null,
                         reasoning_effort: input.reasoningEffort,
                     }),
-                });
+                },
+            );
             return toSessionConfigView(wire);
         },
         async findSession(sessionId) {
@@ -84,30 +97,36 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
             return toSessionView(wire);
         },
         async deleteSession(sessionId) {
-            await request<void>(sessionPath(sessionId), {method: "DELETE"});
+            await request<void>(sessionPath(sessionId), { method: "DELETE" });
         },
         async branchSession(sessionId, userMessageIndex) {
             const wire = await request<WireSession>(
-                `${sessionPath(sessionId)}/branch`, {
+                `${sessionPath(sessionId)}/branch`,
+                {
                     method: "POST",
-                    body: JSON.stringify({user_message_index: userMessageIndex}),
-                });
+                    body: JSON.stringify({
+                        user_message_index: userMessageIndex,
+                    }),
+                },
+            );
             return toSessionView(wire);
         },
         async rewindSession(sessionId, userMessageIndex) {
             await request<void>(`${sessionPath(sessionId)}/rewind`, {
                 method: "POST",
-                body: JSON.stringify({user_message_index: userMessageIndex}),
+                body: JSON.stringify({ user_message_index: userMessageIndex }),
             });
         },
         async state(sessionId) {
             const wire = await request<WireSessionState>(
-                `${sessionPath(sessionId)}/state`);
+                `${sessionPath(sessionId)}/state`,
+            );
             return toSessionState(wire);
         },
         async findMessages(sessionId) {
             const wire = await request<WireMessageView[]>(
-                `${sessionPath(sessionId)}/messages`);
+                `${sessionPath(sessionId)}/messages`,
+            );
             return wire.map(toMessageView);
         },
     };
@@ -129,6 +148,7 @@ type WireSessionPage = {
 type WireSessionConfig = {
     agent_id?: number | null;
     model_id?: number | null;
+    model_name?: string | null;
     reasoning_effort?: string | null;
     tool_confirmations?: Record<string, boolean>;
 };
@@ -195,6 +215,7 @@ function toSessionConfigView(wire: WireSessionConfig): SessionConfigView {
     return {
         agentId: wire.agent_id ?? null,
         modelId: wire.model_id ?? null,
+        modelName: wire.model_name ?? null,
         reasoningEffort: wire.reasoning_effort ?? "default",
         toolConfirmations: wire.tool_confirmations ?? {},
     };
@@ -215,19 +236,21 @@ function toMessageView(wire: WireMessageView): MessageView {
         text: wire.text,
         reasoning: wire.reasoning,
         interrupted: wire.interrupted,
-        toolCalls: wire.tool_calls?.map(call => ({
+        toolCalls: wire.tool_calls?.map((call) => ({
             id: call.id,
             name: call.name,
             arguments: call.arguments,
         })),
-        toolResults: wire.tool_results?.map(result => ({
+        toolResults: wire.tool_results?.map((result) => ({
             id: result.id,
             name: result.name,
             result: result.result,
             isError: result.is_error === true,
         })),
-        parts: wire.parts?.map(toMessagePart).filter((part): part is MessagePartView => part !== null),
-        attachments: wire.attachments?.map(item => ({
+        parts: wire.parts
+            ?.map(toMessagePart)
+            .filter((part): part is MessagePartView => part !== null),
+        attachments: wire.attachments?.map((item) => ({
             id: item.id,
             name: item.name,
             contentType: item.content_type,
@@ -236,10 +259,10 @@ function toMessageView(wire: WireMessageView): MessageView {
         createdAt: wire.created_at,
         usage: wire.usage
             ? {
-                promptTokens: wire.usage.prompt_tokens,
-                completionTokens: wire.usage.completion_tokens,
-                totalTokens: wire.usage.total_tokens,
-            }
+                  promptTokens: wire.usage.prompt_tokens,
+                  completionTokens: wire.usage.completion_tokens,
+                  totalTokens: wire.usage.total_tokens,
+              }
             : undefined,
     };
 }
@@ -252,10 +275,10 @@ function toMessagePart(wire: {
     arguments?: string | null;
 }): MessagePartView | null {
     if (wire.type === "text" && typeof wire.text === "string") {
-        return {type: "text", text: wire.text};
+        return { type: "text", text: wire.text };
     }
     if (wire.type === "reasoning" && typeof wire.text === "string") {
-        return {type: "reasoning", text: wire.text};
+        return { type: "reasoning", text: wire.text };
     }
     if (wire.type === "tool_call") {
         return {

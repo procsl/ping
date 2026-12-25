@@ -71,8 +71,10 @@ public class SessionManager {
     private static final String AGENT_METADATA_VALUE = "true";
     public static final String AGENT_ID_METADATA = "agent_id";
     public static final String MODEL_ID_METADATA = "model_id";
+    public static final String MODEL_NAME_METADATA = "model_name";
     public static final String REASONING_EFFORT_METADATA = "reasoning_effort";
-    private static final Set<String> REASONING_EFFORTS = Set.of("low", "medium", "high");
+    private static final Set<String> REASONING_EFFORTS = Set.of(
+        "none", "minimal", "low", "medium", "high", "xhigh", "max");
     private static final String TITLE_METADATA = "title";
     private static final List<CauseMapping> TURN_ERRORS = List.of(
         new CauseMapping(TurnInProgressException.class, "AGENT_BUSY", "会话正在运行中"),
@@ -197,19 +199,30 @@ public class SessionManager {
         Session session = requireSession(sessionId);
         Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
             : toolSettings.effectiveSessionConfirmations(session.metadata());
-        return new SessionConfig(agentId(session), modelIdOf(session), confirmations,
-            reasoningEffortOf(session));
+        return new SessionConfig(agentId(session), modelIdOf(session), modelNameOf(session),
+            confirmations, reasoningEffortOf(session));
     }
 
     public SessionConfig updateSessionConfig(String sessionId, Long agentId,
                                              Map<String, Boolean> toolConfirmations) {
         SessionConfig current = sessionConfig(sessionId);
         return updateSessionConfig(sessionId, agentId, current.modelId(),
-            toolConfirmations, current.reasoningEffort());
+            current.modelName(), toolConfirmations, current.reasoningEffort());
     }
 
     public SessionConfig updateSessionConfig(String sessionId, Long agentId,
                                              Long modelId,
+                                             Map<String, Boolean> toolConfirmations,
+                                             String reasoningEffort) {
+        SessionConfig current = sessionConfig(sessionId);
+        String modelName = Objects.equals(current.modelId(), modelId) ? current.modelName() : null;
+        return updateSessionConfig(sessionId, agentId, modelId, modelName,
+            toolConfirmations, reasoningEffort);
+    }
+
+    public SessionConfig updateSessionConfig(String sessionId, Long agentId,
+                                             Long modelId,
+                                             String modelName,
                                              Map<String, Boolean> toolConfirmations,
                                              String reasoningEffort) {
         Session session = requireSession(sessionId);
@@ -220,6 +233,7 @@ public class SessionManager {
         if (modelId != null && !chatClients.hasModel(modelId)) {
             throw new ServiceException(404, "MODEL_NOT_FOUND", "模型配置不存在: " + modelId);
         }
+        String normalizedModelName = normalizeModelName(modelId, modelName);
         String effort = normalizeReasoningEffort(reasoningEffort);
         Map<String, Object> metadata = session.metadata() == null
             ? new LinkedHashMap<>() : new LinkedHashMap<>(session.metadata());
@@ -232,6 +246,11 @@ public class SessionManager {
             metadata.remove(MODEL_ID_METADATA);
         } else {
             metadata.put(MODEL_ID_METADATA, String.valueOf(modelId));
+        }
+        if (normalizedModelName == null) {
+            metadata.remove(MODEL_NAME_METADATA);
+        } else {
+            metadata.put(MODEL_NAME_METADATA, normalizedModelName);
         }
         if (effort == null) {
             metadata.remove(REASONING_EFFORT_METADATA);
@@ -267,9 +286,20 @@ public class SessionManager {
         String effort = value.trim().toLowerCase(Locale.ROOT);
         if (!REASONING_EFFORTS.contains(effort)) {
             throw new ServiceException(400, "INVALID_REASONING_EFFORT",
-                "思考等级只支持 default/low/medium/high");
+                "思考等级只支持 default/none/minimal/low/medium/high/xhigh/max");
         }
         return effort;
+    }
+
+    private static String normalizeModelName(Long modelId, String value) {
+        if (modelId == null || value == null || value.isBlank()) {
+            return null;
+        }
+        String modelName = value.trim();
+        if (modelName.length() > 200) {
+            throw new ServiceException(400, "INVALID_MODEL_NAME", "模型名称长度不能超过 200");
+        }
+        return modelName;
     }
 
     private static Long modelIdOf(Session session) {
@@ -288,6 +318,14 @@ public class SessionManager {
         } catch (NumberFormatException error) {
             return null;
         }
+    }
+
+    private static String modelNameOf(Session session) {
+        if (session.metadata() == null || session.metadata().get(MODEL_NAME_METADATA) == null) {
+            return null;
+        }
+        String value = session.metadata().get(MODEL_NAME_METADATA).toString();
+        return value.isBlank() ? null : value;
     }
 
     private static String reasoningEffortOf(Session session) {
@@ -670,7 +708,7 @@ public class SessionManager {
             Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
                 : toolSettings.effectiveSessionConfirmations(session.metadata());
             chatClient = chatClients.create(resolveAgent(session), modelIdOf(session),
-                reasoningEffortOf(session), confirmations, toolEvents);
+                modelNameOf(session), reasoningEffortOf(session), confirmations, toolEvents);
         }
         ChatClient.ChatClientRequestSpec spec = chatClient.prompt();
         if (newTurn) {
@@ -943,7 +981,7 @@ public class SessionManager {
                                PendingApproval pendingApproval) {
     }
 
-    public record SessionConfig(Long agentId, Long modelId,
+    public record SessionConfig(Long agentId, Long modelId, String modelName,
                                 Map<String, Boolean> toolConfirmations,
                                 String reasoningEffort) {
     }

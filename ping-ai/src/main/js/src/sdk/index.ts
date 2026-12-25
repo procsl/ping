@@ -37,6 +37,7 @@ export type {
     ModelConfigInput,
     ModelConfigView,
     PendingApproval,
+    ProviderCatalogGroup,
     ProviderModelView,
     ProviderModelsInput,
     SessionConfigInput,

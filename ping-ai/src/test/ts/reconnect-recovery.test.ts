@@ -758,6 +758,7 @@ test("session-api 会话模型与思考等级配置按 snake_case 传输与解�
         return new Response(JSON.stringify({
             agent_id: 3,
             model_id: 8,
+            model_name: "nvidia/nemotron-3.5-super-vl",
             reasoning_effort: "medium",
             tool_confirmations: {shell: true},
         }), {status: 200, headers: {"Content-Type": "application/json"}});
@@ -766,20 +767,81 @@ test("session-api 会话模型与思考等级配置按 snake_case 传输与解�
     const api = createSessionApi({fetch: fakeFetch});
     const loaded = await api.findSessionConfig("s1");
     assert.equal(loaded.modelId, 8);
+    assert.equal(loaded.modelName, "nvidia/nemotron-3.5-super-vl");
     assert.equal(loaded.reasoningEffort, "medium");
 
     await api.updateSessionConfig("s1", {
         agentId: 3,
         modelId: 8,
-        reasoningEffort: "high",
+        modelName: "nvidia/nemotron-3.5-super-vl",
+        reasoningEffort: "xhigh",
         toolConfirmations: null,
     });
     assert.deepEqual(bodies, [{
         agent_id: 3,
         model_id: 8,
+        model_name: "nvidia/nemotron-3.5-super-vl",
         tool_confirmations: null,
-        reasoning_effort: "high",
+        reasoning_effort: "xhigh",
     }]);
+});
+
+test("模型目录接口解析能力元数据并按需计算能力行", async () => {
+    const {createConfigApi} = await import("../../main/js/src/sdk/config-api");
+    let requestedUrl = "";
+    const fakeFetch = (async (input: unknown) => {
+        requestedUrl = String(input);
+        return new Response(JSON.stringify([
+            {
+                config_id: 1,
+                provider_name: "Magpie",
+                base_url: "http://magpie.local",
+                default_model: "nvidia/super-vl",
+                error: null,
+                models: [
+                    {
+                        id: "nvidia/super-vl",
+                        name: "Nemotron 3.5 Super VL",
+                        owned_by: "nvidia",
+                        context_window: 1048576,
+                        input_modalities: ["text", "image"],
+                        reasoning: true,
+                        reasoning_efforts: ["none", "low", "high", "max"],
+                        tool_call: true,
+                        has_capability_metadata: true,
+                    },
+                    {
+                        id: "plain-model",
+                        name: "plain-model",
+                        has_capability_metadata: false,
+                    },
+                ],
+            },
+        ]), {status: 200, headers: {"Content-Type": "application/json"}});
+    }) as unknown as typeof fetch;
+
+    const api = createConfigApi({fetch: fakeFetch});
+    const groups = await api.fetchModelCatalog(true);
+    assert.ok(requestedUrl.endsWith("/v1/ai/model-configs/catalog?refresh=true"));
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].configId, 1);
+    assert.equal(groups[0].providerName, "Magpie");
+    const rich = groups[0].models[0];
+    assert.equal(rich.contextWindow, 1048576);
+    assert.equal(rich.hasCapabilityMetadata, true);
+
+    const utils = await import("../../main/js/src/app/modelPickerUtils");
+    assert.deepEqual(utils.modelEffortLevels(rich), ["none", "low", "high", "max"]);
+    assert.deepEqual(utils.modelEffortLevels(groups[0].models[1]), ["low", "medium", "high"]);
+    assert.deepEqual(
+        utils.modelCapabilityFlags(rich).map(flag => `${flag.label}:${flag.supported}`),
+        ["图像:true", "PDF:false", "音频:false", "视频:false", "推理:true", "工具:true"],
+    );
+    const plain = groups[0].models[1];
+    assert.equal(plain.hasCapabilityMetadata, false);
+    assert.deepEqual(utils.modelCapabilityFlags(plain), []);
+    assert.equal(utils.formatContextWindow(1048576), "1,048,576");
+    assert.equal(utils.effortShortCn("xhigh"), "极高");
 });
 
 test("主题预设与 index.html 防闪烁脚本白名单一致，ThemeSwitcher 可正常渲染", async () => {

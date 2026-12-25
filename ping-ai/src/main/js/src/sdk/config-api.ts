@@ -1,9 +1,10 @@
-import {createJsonRequester, type HttpClientOptions} from "./http";
+import { createJsonRequester, type HttpClientOptions } from "./http";
 import type {
     AgentConfigInput,
     AgentConfigView,
     ModelConfigInput,
     ModelConfigView,
+    ProviderCatalogGroup,
     ProviderModelsInput,
     ProviderModelView,
     ToolConfigView,
@@ -12,7 +13,11 @@ import type {
 export interface ConfigApi {
     findModels(): Promise<ModelConfigView[]>;
 
-    fetchProviderModels(input: ProviderModelsInput): Promise<ProviderModelView[]>;
+    fetchProviderModels(
+        input: ProviderModelsInput,
+    ): Promise<ProviderModelView[]>;
+
+    fetchModelCatalog(refresh?: boolean): Promise<ProviderCatalogGroup[]>;
 
     findTools(): Promise<ToolConfigView[]>;
 
@@ -48,15 +53,31 @@ export function createConfigApi(options: ConfigApiOptions = {}): ConfigApi {
             return wire.map(toModelConfigView);
         },
         async fetchProviderModels(input) {
-            const wire = await request<WireProviderModel[]>(`${MODEL_ROOT}/models`, {
-                method: "POST",
-                body: JSON.stringify({
-                    base_url: input.baseUrl,
-                    api_key: input.apiKey ?? "",
-                    config_id: input.configId ?? null,
-                }),
-            });
-            return wire.map(item => ({id: item.id, name: item.name ?? item.id}));
+            const wire = await request<WireProviderModel[]>(
+                `${MODEL_ROOT}/models`,
+                {
+                    method: "POST",
+                    body: JSON.stringify({
+                        base_url: input.baseUrl,
+                        api_key: input.apiKey ?? "",
+                        config_id: input.configId ?? null,
+                    }),
+                },
+            );
+            return wire.map(toProviderModelView);
+        },
+        async fetchModelCatalog(refresh = false) {
+            const wire = await request<WireCatalogGroup[]>(
+                `${MODEL_ROOT}/catalog${refresh ? "?refresh=true" : ""}`,
+            );
+            return wire.map((item) => ({
+                configId: item.config_id,
+                providerName: item.provider_name,
+                baseUrl: item.base_url,
+                defaultModel: item.default_model,
+                error: item.error ?? null,
+                models: (item.models ?? []).map(toProviderModelView),
+            }));
         },
         async findTools() {
             const wire = await request<WireToolConfig[]>(TOOL_ROOT);
@@ -65,7 +86,7 @@ export function createConfigApi(options: ConfigApiOptions = {}): ConfigApi {
         async updateTools(tools) {
             const wire = await request<WireToolConfig[]>(TOOL_ROOT, {
                 method: "PUT",
-                body: JSON.stringify({tools}),
+                body: JSON.stringify({ tools }),
             });
             return wire.map(toToolConfigView);
         },
@@ -84,7 +105,7 @@ export function createConfigApi(options: ConfigApiOptions = {}): ConfigApi {
             return toModelConfigView(wire);
         },
         async deleteModel(id) {
-            await request<void>(`${MODEL_ROOT}/${id}`, {method: "DELETE"});
+            await request<void>(`${MODEL_ROOT}/${id}`, { method: "DELETE" });
         },
         async findAgents() {
             const wire = await request<WireAgentConfig[]>(AGENT_ROOT);
@@ -105,7 +126,7 @@ export function createConfigApi(options: ConfigApiOptions = {}): ConfigApi {
             return toAgentConfigView(wire);
         },
         async deleteAgent(id) {
-            await request<void>(`${AGENT_ROOT}/${id}`, {method: "DELETE"});
+            await request<void>(`${AGENT_ROOT}/${id}`, { method: "DELETE" });
         },
     };
 }
@@ -120,7 +141,39 @@ type WireToolConfig = {
 type WireProviderModel = {
     id: string;
     name?: string;
+    owned_by?: string | null;
+    context_window?: number | null;
+    input_modalities?: string[] | null;
+    reasoning?: boolean | null;
+    reasoning_efforts?: string[] | null;
+    tool_call?: boolean | null;
+    free?: boolean | null;
+    has_capability_metadata?: boolean;
 };
+
+type WireCatalogGroup = {
+    config_id: number;
+    provider_name: string;
+    base_url: string;
+    default_model: string;
+    error?: string | null;
+    models?: WireProviderModel[];
+};
+
+function toProviderModelView(wire: WireProviderModel): ProviderModelView {
+    return {
+        id: wire.id,
+        name: wire.name ?? wire.id,
+        ownedBy: wire.owned_by ?? null,
+        contextWindow: wire.context_window ?? null,
+        inputModalities: wire.input_modalities ?? null,
+        reasoning: wire.reasoning ?? null,
+        reasoningEfforts: wire.reasoning_efforts ?? null,
+        toolCall: wire.tool_call ?? null,
+        free: wire.free ?? null,
+        hasCapabilityMetadata: wire.has_capability_metadata === true,
+    };
+}
 
 type WireModelConfig = {
     id: number;
@@ -169,7 +222,8 @@ function toToolConfigView(wire: WireToolConfig): ToolConfigView {
     return {
         name: wire.name,
         description: wire.description ?? "",
-        defaultRequiresConfirmation: wire.default_requires_confirmation === true,
+        defaultRequiresConfirmation:
+            wire.default_requires_confirmation === true,
         requiresConfirmation: wire.requires_confirmation === true,
     };
 }

@@ -25,7 +25,8 @@ type Props = {
     onSaved: (agentId: number | null,
               toolConfirmations: Record<string, boolean>,
               modelId: number | null,
-              reasoningEffort: string) => void;
+              reasoningEffort: string,
+              modelName: string | null) => void;
 };
 
 export default function SessionConfigDialog({
@@ -47,6 +48,7 @@ export default function SessionConfigDialog({
     const [confirmations, setConfirmations] = useState<Record<string, boolean>>({});
     const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
     const [modelId, setModelId] = useState<number | null>(null);
+    const [modelName, setModelName] = useState<string | null>(null);
     const [reasoningEffort, setReasoningEffort] = useState("default");
 
     const sessionId = session?.id ?? null;
@@ -77,6 +79,7 @@ export default function SessionConfigDialog({
             const fallbackAgent = agents.find(agent => agent.defaultAgent) ?? agents[0] ?? null;
             setSelectedAgentId(preferredAgentId ?? fallbackAgent?.id ?? null);
             setModelId(sessionConfig?.modelId ?? null);
+            setModelName(sessionConfig?.modelName ?? null);
             setReasoningEffort(sessionConfig?.reasoningEffort ?? "default");
             const next: Record<string, boolean> = {};
             for (const tool of toolList) {
@@ -100,7 +103,7 @@ export default function SessionConfigDialog({
         initialToolConfirmations, agents]);
 
 
-    const modelName = (id: number | null): string => {
+    const modelLabelOf = (id: number | null): string => {
         if (id === null) {
             return "系统默认模型";
         }
@@ -129,13 +132,15 @@ export default function SessionConfigDialog({
                 const saved = await sessionApi.updateSessionConfig(sessionId, {
                     agentId: selectedAgentId,
                     modelId,
+                    modelName,
                     reasoningEffort,
                     toolConfirmations: normalized,
                 });
                 onSaved(saved.agentId, saved.toolConfirmations,
-                    saved.modelId ?? modelId, saved.reasoningEffort ?? reasoningEffort);
+                    saved.modelId ?? modelId, saved.reasoningEffort ?? reasoningEffort,
+                    saved.modelName ?? modelName);
             } else {
-                onSaved(selectedAgentId, normalized, modelId, reasoningEffort);
+                onSaved(selectedAgentId, normalized, modelId, reasoningEffort, modelName);
             }
             onClose();
         } catch (cause) {
@@ -215,7 +220,7 @@ export default function SessionConfigDialog({
                                                             )}
                                                         </span>
                                                         <span className="mt-1 block truncate text-[11px] leading-4 text-[var(--fg-muted)]">
-                                                            {modelName(agent.modelId)}
+                                                            {modelLabelOf(agent.modelId)}
                                                         </span>
                                                     </span>
                                                     <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${

@@ -64,7 +64,8 @@ export type SessionSnapshot = {
     reconnecting: boolean;
     canResume: boolean;
     activeRunId: string | null;
-    channelState: "connecting" | "connected" | "reconnecting" | "offline" | "closed";
+    channelState:
+        "connecting" | "connected" | "reconnecting" | "offline" | "closed";
     reconnectAttempt: number;
     error: string | null;
     pendingApproval: PendingApproval | null;
@@ -101,6 +102,23 @@ export type ModelConfigInput = {
 export type ProviderModelView = {
     id: string;
     name: string;
+    ownedBy?: string | null;
+    contextWindow?: number | null;
+    inputModalities?: string[] | null;
+    reasoning?: boolean | null;
+    reasoningEfforts?: string[] | null;
+    toolCall?: boolean | null;
+    free?: boolean | null;
+    hasCapabilityMetadata?: boolean;
+};
+
+export type ProviderCatalogGroup = {
+    configId: number;
+    providerName: string;
+    baseUrl: string;
+    defaultModel: string;
+    error: string | null;
+    models: ProviderModelView[];
 };
 
 export type ProviderModelsInput = {
@@ -138,6 +156,7 @@ export type ToolConfigView = {
 export type SessionConfigView = {
     agentId: number | null;
     modelId?: number | null;
+    modelName?: string | null;
     reasoningEffort?: string;
     toolConfirmations: Record<string, boolean>;
 };
@@ -145,6 +164,7 @@ export type SessionConfigView = {
 export type SessionConfigInput = {
     agentId: number | null;
     modelId: number | null;
+    modelName?: string | null;
     reasoningEffort: string;
     toolConfirmations?: Record<string, boolean> | null;
 };

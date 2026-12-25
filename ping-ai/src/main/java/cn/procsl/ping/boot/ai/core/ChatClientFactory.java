@@ -41,7 +41,7 @@ public class ChatClientFactory {
     private final ToolCallingManager fixedManager;
     private final List<ToolCallback> toolCallbacks;
     private final Map<ModelKey, ChatModel> modelCache = new ConcurrentHashMap<>();
-    private final Map<String, ChatModel> defaultReasoningCache = new ConcurrentHashMap<>();
+    private final Map<String, ChatModel> defaultModelCache = new ConcurrentHashMap<>();
 
     @Autowired
     public ChatClientFactory(ChatModel defaultModel, ModelConfigService models,
@@ -84,8 +84,16 @@ public class ChatClientFactory {
                              String reasoningEffort,
                              Map<String, Boolean> toolConfirmations,
                              Queue<StreamEvent> toolEvents) {
+        return create(agent, modelIdOverride, null, reasoningEffort, toolConfirmations, toolEvents);
+    }
+
+    public ChatClient create(AgentConfig agent, Long modelIdOverride,
+                             String modelNameOverride,
+                             String reasoningEffort,
+                             Map<String, Boolean> toolConfirmations,
+                             Queue<StreamEvent> toolEvents) {
         ToolCallingManager manager = toolCallingManager(toolConfirmations, toolEvents);
-        return ChatClient.builder(resolveModel(agent, modelIdOverride, reasoningEffort))
+        return ChatClient.builder(resolveModel(agent, modelIdOverride, modelNameOverride, reasoningEffort))
             .defaultSystem(systemPrompt(agent))
             .defaultTools(toolCallbacks.toArray())
             .defaultAdvisors(TurnAdvisors.builder(sessions)
@@ -132,40 +140,52 @@ public class ChatClientFactory {
         return modelId != null && models != null && models.findOrNull(modelId) != null;
     }
 
-    private ChatModel resolveModel(AgentConfig agent, Long modelIdOverride, String reasoningEffort) {
+    private ChatModel resolveModel(AgentConfig agent, Long modelIdOverride,
+                                   String modelNameOverride, String reasoningEffort) {
         Long modelId = modelIdOverride != null
             ? modelIdOverride : (agent == null ? null : agent.getModelId());
         ModelConfig config = models == null || modelId == null
             ? null : models.findOrNull(modelId);
         if (config == null) {
-            return defaultModelWithReasoning(reasoningEffort);
+            return defaultModelOverride(modelNameOverride, reasoningEffort);
         }
+        String modelName = StringUtils.hasText(modelNameOverride)
+            ? modelNameOverride.trim() : config.getModel();
         ModelKey key = new ModelKey(config.getId(), config.getUpdatedAt(),
-            config.getBaseUrl(), config.getApiKey(), config.getModel(), config.getTemperature(),
+            config.getBaseUrl(), config.getApiKey(), modelName, config.getTemperature(),
             reasoningEffort);
         modelCache.keySet().removeIf(existing -> Objects.equals(existing.id(), key.id())
             && !existing.equals(key));
-        return modelCache.computeIfAbsent(key, ignored -> buildModel(config, reasoningEffort));
+        return modelCache.computeIfAbsent(key, ignored -> buildModel(config, modelName, reasoningEffort));
     }
 
-    private ChatModel defaultModelWithReasoning(String reasoningEffort) {
-        if (!StringUtils.hasText(reasoningEffort)
-            || !(defaultModel instanceof OpenAiChatModel openAiModel)
+    private ChatModel defaultModelOverride(String modelNameOverride, String reasoningEffort) {
+        if (!(defaultModel instanceof OpenAiChatModel openAiModel)
             || !(openAiModel.getOptions() instanceof OpenAiChatOptions options)) {
             return defaultModel;
         }
-        return defaultReasoningCache.computeIfAbsent(reasoningEffort, effort ->
-            OpenAiChatModel.builder()
-                .options((OpenAiChatOptions) options.mutate()
-                    .reasoningEffort(effort).build())
-                .build());
+        if (!StringUtils.hasText(modelNameOverride) && !StringUtils.hasText(reasoningEffort)) {
+            return defaultModel;
+        }
+        String modelPart = StringUtils.hasText(modelNameOverride) ? modelNameOverride.trim() : "";
+        String key = modelPart + "|" + (reasoningEffort == null ? "" : reasoningEffort);
+        return defaultModelCache.computeIfAbsent(key, ignored -> {
+            OpenAiChatOptions.Builder builder = options.mutate();
+            if (StringUtils.hasText(modelPart)) {
+                builder.model(modelPart);
+            }
+            if (StringUtils.hasText(reasoningEffort)) {
+                builder.reasoningEffort(reasoningEffort);
+            }
+            return OpenAiChatModel.builder().options(builder.build()).build();
+        });
     }
 
-    private ChatModel buildModel(ModelConfig config, String reasoningEffort) {
+    private ChatModel buildModel(ModelConfig config, String modelName, String reasoningEffort) {
         OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder();
         builder.baseUrl(config.getBaseUrl());
         builder.apiKey(config.getApiKey() == null ? "" : config.getApiKey());
-        builder.model(config.getModel());
+        builder.model(modelName);
         builder.temperature(config.getTemperature());
         if (StringUtils.hasText(reasoningEffort)) {
             builder.reasoningEffort(reasoningEffort);

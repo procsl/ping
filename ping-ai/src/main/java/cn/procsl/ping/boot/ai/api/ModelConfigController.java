@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -57,6 +58,15 @@ public class ModelConfigController {
         return toProviderModelViews(providerModels.listForDraft(body));
     }
 
+    @GetMapping("/catalog")
+    public List<ProviderCatalogGroupView> catalog(@RequestParam(defaultValue = "false") boolean refresh) {
+        return providerModels.catalog(refresh).stream()
+            .map(group -> new ProviderCatalogGroupView(
+                group.configId(), group.providerName(), group.baseUrl(),
+                group.defaultModel(), group.error(), toProviderModelViews(group.models())))
+            .toList();
+    }
+
     @PostMapping
     public ResponseEntity<ModelConfigView> create(
         @RequestBody(required = false) ModelConfigService.ModelCommand body) {
@@ -92,7 +102,10 @@ public class ModelConfigController {
     private static List<ProviderModelView> toProviderModelViews(
         List<ProviderModelService.ProviderModel> models) {
         return models.stream()
-            .map(item -> new ProviderModelView(item.id(), item.name()))
+            .map(item -> new ProviderModelView(
+                item.id(), item.name(), item.ownedBy(), item.contextWindow(),
+                item.inputModalities(), item.reasoning(), item.reasoningEfforts(),
+                item.toolCall(), item.free(), item.hasCapabilityMetadata()))
             .toList();
     }
 
@@ -128,6 +141,15 @@ public class ModelConfigController {
                                   boolean hasApiKey, Instant createdAt, Instant updatedAt) {
     }
 
-    public record ProviderModelView(String id, String name) {
+    public record ProviderModelView(String id, String name, String ownedBy,
+                                    Long contextWindow, List<String> inputModalities,
+                                    Boolean reasoning, List<String> reasoningEfforts,
+                                    Boolean toolCall, Boolean free,
+                                    boolean hasCapabilityMetadata) {
+    }
+
+    public record ProviderCatalogGroupView(Long configId, String providerName, String baseUrl,
+                                           String defaultModel, String error,
+                                           List<ProviderModelView> models) {
     }
 }

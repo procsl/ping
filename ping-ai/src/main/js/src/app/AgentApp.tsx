@@ -63,6 +63,8 @@ export default function AgentApp() {
         const value = Number(stored ?? "");
         return stored && Number.isFinite(value) ? value : null;
     });
+    const [selectedModelName, setSelectedModelName] = useState<string | null>(() =>
+        localStorage.getItem("ping-ai-model") ? localStorage.getItem("ping-ai-model-name") : null);
     const [reasoningEffort, setReasoningEffort] = useState(
         () => localStorage.getItem("ping-ai-reasoning") ?? "default");
     const [draftConfirmations, setDraftConfirmations] =
@@ -106,6 +108,7 @@ export default function AgentApp() {
                 return;
             }
             setSelectedModelId(config.modelId ?? null);
+            setSelectedModelName(config.modelName ?? null);
             setReasoningEffort(config.reasoningEffort ?? "default");
             if (config.agentId !== null) {
                 setSelectedAgentId(config.agentId);
@@ -173,10 +176,11 @@ export default function AgentApp() {
         }
         const creating = sdk.createSession("新会话", selectedAgentId, draftConfirmations)
             .then(async created => {
-                if (selectedModelId !== null || reasoningEffort !== "default") {
+                if (selectedModelId !== null || selectedModelName !== null || reasoningEffort !== "default") {
                     await sdk.updateSessionConfig(created.id, {
                         agentId: created.agentId ?? selectedAgentId,
                         modelId: selectedModelId,
+                        modelName: selectedModelName,
                         reasoningEffort,
                         toolConfirmations: draftConfirmations,
                     });
@@ -196,7 +200,7 @@ export default function AgentApp() {
             });
         creatingRef.current = creating;
         return creating;
-    }, [draftConfirmations, reasoningEffort, remember, sdk, selectedAgentId, selectedModelId]);
+    }, [draftConfirmations, reasoningEffort, remember, sdk, selectedAgentId, selectedModelId, selectedModelName]);
 
     const selectSession = useCallback(async (id: string, pushUrl = true) => {
         remember(id, pushUrl);
@@ -351,59 +355,98 @@ export default function AgentApp() {
         ?? agents[0]
         ?? null;
     const currentModel = models.find(model => model.id === currentAgent?.modelId) ?? null;
-    const handleModelChange = useCallback((nextModelId: number | null) => {
-        setSelectedModelId(nextModelId);
-        if (nextModelId === null) {
-            localStorage.removeItem("ping-ai-model");
-        } else {
-            localStorage.setItem("ping-ai-model", String(nextModelId));
+    const headerModelText = selectedModelName
+        ?? (selectedModelId !== null
+            ? models.find(model => model.id === selectedModelId)?.model
+            : currentModel?.model ?? null);
+    const modelSettingsRef = useRef({
+        modelId: selectedModelId,
+        modelName: selectedModelName,
+        reasoningEffort,
+    });
+    modelSettingsRef.current = {
+        modelId: selectedModelId,
+        modelName: selectedModelName,
+        reasoningEffort,
+    };
+    const configSaveChainRef = useRef<Promise<void>>(Promise.resolve());
+
+    const applyModelSettings = useCallback((patch: {
+        modelId?: number | null;
+        modelName?: string | null;
+        reasoningEffort?: string;
+    }) => {
+        const current = modelSettingsRef.current;
+        const next = {
+            modelId: patch.modelId !== undefined ? patch.modelId : current.modelId,
+            modelName: patch.modelName !== undefined ? patch.modelName : current.modelName,
+            reasoningEffort: patch.reasoningEffort !== undefined
+                ? patch.reasoningEffort : current.reasoningEffort,
+        };
+        if (patch.modelId !== undefined && patch.modelId === null) {
+            next.modelName = null;
         }
+        if (next.modelId === null) {
+            next.modelName = null;
+        }
+        modelSettingsRef.current = next;
+        setSelectedModelId(next.modelId);
+        setSelectedModelName(next.modelName);
+        setReasoningEffort(next.reasoningEffort);
+        if (next.modelId === null) {
+            localStorage.removeItem("ping-ai-model");
+            localStorage.removeItem("ping-ai-model-name");
+        } else {
+            localStorage.setItem("ping-ai-model", String(next.modelId));
+            if (next.modelName) {
+                localStorage.setItem("ping-ai-model-name", next.modelName);
+            } else {
+                localStorage.removeItem("ping-ai-model-name");
+            }
+        }
+        localStorage.setItem("ping-ai-reasoning", next.reasoningEffort);
+
         const sessionId = currentIdRef.current;
         if (!sessionId) {
             return;
         }
-        void (async () => {
+        const run = configSaveChainRef.current.then(async () => {
             try {
-                const current = await sdk.sessionConfig(sessionId);
+                const config = await sdk.sessionConfig(sessionId);
                 await sdk.updateSessionConfig(sessionId, {
-                    agentId: current.agentId,
-                    modelId: nextModelId,
-                    reasoningEffort,
-                    toolConfirmations: current.toolConfirmations,
+                    agentId: config.agentId,
+                    modelId: next.modelId,
+                    modelName: next.modelName,
+                    reasoningEffort: next.reasoningEffort,
+                    toolConfirmations: config.toolConfirmations,
                 });
             } catch (e) {
                 setError(String(e));
             }
-        })();
-    }, [reasoningEffort, sdk]);
+        });
+        configSaveChainRef.current = run.catch(() => {});
+    }, [sdk]);
+
+    const handleModelChange = useCallback((nextModelId: number | null, nextModelName: string | null) => {
+        applyModelSettings({modelId: nextModelId, modelName: nextModelName});
+    }, [applyModelSettings]);
 
     const handleReasoningChange = useCallback((nextEffort: string) => {
-        setReasoningEffort(nextEffort);
-        localStorage.setItem("ping-ai-reasoning", nextEffort);
-        const sessionId = currentIdRef.current;
-        if (!sessionId) {
-            return;
-        }
-        void (async () => {
-            try {
-                const current = await sdk.sessionConfig(sessionId);
-                await sdk.updateSessionConfig(sessionId, {
-                    agentId: current.agentId,
-                    modelId: selectedModelId,
-                    reasoningEffort: nextEffort,
-                    toolConfirmations: current.toolConfirmations,
-                });
-            } catch (e) {
-                setError(String(e));
-            }
-        })();
-    }, [sdk, selectedModelId]);
+        applyModelSettings({reasoningEffort: nextEffort});
+    }, [applyModelSettings]);
+
+    const fetchCatalog = useCallback(
+        (refresh?: boolean) => configApi.fetchModelCatalog(refresh),
+        [configApi],
+    );
 
     const handleSessionConfigSaved = (agentId: number | null,
                                      toolConfirmations: Record<string, boolean>,
                                      modelId: number | null,
-                                     effort: string) => {
+                                     effort: string,
+                                     modelName: string | null) => {
         setSelectedModelId(modelId);
+        setSelectedModelName(modelName);
         setReasoningEffort(effort);
         if (currentId) {
             setSessions(previous => previous.map(session =>
@@ -474,7 +517,7 @@ export default function AgentApp() {
                                     </span>
                                     <span className="max-w-[140px] truncate">
                                         {currentAgent?.name ?? "Ping Agent"}
-                                        {currentModel ? ` · ${currentModel.name}` : ""}
+                                        {headerModelText ? ` · ${headerModelText}` : ""}
                                     </span>
                                 </div>
                                 <ThemeSwitcher/>
@@ -501,7 +544,9 @@ export default function AgentApp() {
                         models={models}
                         defaultModelId={currentAgent?.modelId ?? null}
                         modelId={selectedModelId}
+                        modelName={selectedModelName}
                         onModelChange={handleModelChange}
+                        fetchCatalog={fetchCatalog}
                         reasoningEffort={reasoningEffort}
                         onReasoningChange={handleReasoningChange}
                     />

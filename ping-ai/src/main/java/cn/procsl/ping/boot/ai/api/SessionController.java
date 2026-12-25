@@ -117,6 +117,7 @@ public class SessionController {
         return sessions.updateSessionConfig(sessionId,
             body == null ? null : body.agentId(),
             body == null ? null : body.modelId(),
+            body == null ? null : body.modelName(),
             body == null ? null : body.toolConfirmations(),
             body == null ? null : body.reasoningEffort());
     }
@@ -269,7 +270,7 @@ public class SessionController {
     }
 
     public record SessionConfigRequest(Long agentId,
-                                       Long modelId,
+                                       Long modelId, String modelName,
                                        Map<String, Boolean> toolConfirmations,
                                        String reasoningEffort) {
     }
