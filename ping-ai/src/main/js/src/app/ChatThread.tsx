@@ -27,6 +27,8 @@ import {useSmoothAutoScroll} from "./useSmoothAutoScroll";
 import type {AgentConfigView, ModelConfigView,
     ProviderCatalogGroup, SessionManager} from "../sdk";
 import AgentAvatar from "./AgentAvatar";
+import { buildAssistantFooterMeta } from "./assistantMeta";
+import { iconButtonClassName } from "./ui";
 import {parseToolArgs, resolveToolView, resultTextOf} from "./toolViews/registry";
 import {
     AlertIcon,
@@ -54,6 +56,7 @@ type Props = {
     defaultModelId: number | null;
     modelId: number | null;
     modelName: string | null;
+    modelLabel?: string | null;
     onModelChange: (modelId: number | null, modelName: string | null) => void;
     fetchCatalog: (refresh?: boolean) => Promise<ProviderCatalogGroup[]>;
     reasoningEffort: string;
@@ -71,6 +74,7 @@ function ChatThread({
     defaultModelId,
     modelId,
     modelName,
+    modelLabel,
     onModelChange,
     fetchCatalog,
     reasoningEffort,
@@ -175,7 +179,7 @@ function ChatThread({
                                     );
                                 }
                                 if (message.role === "assistant") {
-                                    return <AssistantMessage sdk={sdk} agent={agent}/>;
+                                    return <AssistantMessage sdk={sdk} agent={agent} modelLabel={modelLabel}/>;
                                 }
                                 return null;
                             }}
@@ -419,6 +423,12 @@ function UserMessage({
     return (
         <MessagePrimitive.Root data-turn-id={meta.id} className="animate-message-in group flex justify-end py-2 sm:py-2">
             <div className="flex max-w-[90%] flex-col items-end gap-1.5 sm:max-w-[86%] sm:gap-1.5 md:max-w-[76%]">
+                <div className="flex items-center gap-2 pr-0.5">
+                    <span className="text-[12px] font-medium leading-4 text-[var(--fg-muted)]">用户</span>
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)]">
+                        <AgentAvatar agent={{name: "用户"}}/>
+                    </span>
+                </div>
                 {meta.text.trim() && (
                     <div className="rounded-[12px] rounded-br-[4px] border border-[var(--border)] bg-[var(--bg-deep)] px-3.5 py-2.5 text-[14px] leading-[22px] text-[var(--fg)] sm:rounded-[10px] sm:px-3 sm:py-2 sm:text-[13px] sm:leading-[20px]">
                         <MessagePrimitive.Parts>
@@ -515,9 +525,10 @@ function summarizeTurnTitle(text: string): string {
     return normalized.length <= 80 ? normalized : `${normalized.slice(0, 80)}…`;
 }
 
-function AssistantMessage({sdk, agent}: {
+function AssistantMessage({sdk, agent, modelLabel}: {
     sdk: SessionManager;
     agent: AgentConfigView | null;
+    modelLabel?: string | null;
 }) {
     const messageId = useAuiState(s => s.message.id);
     const meta = useSyncExternalStore(
@@ -528,7 +539,7 @@ function AssistantMessage({sdk, agent}: {
     const streaming = meta?.status === "running";
 
     if (meta?.role === "error") {
-        return <ErrorMessage message={meta}/>;
+        return <ErrorMessage message={meta} agent={agent}/>;
     }
 
     return (
@@ -585,23 +596,26 @@ function AssistantMessage({sdk, agent}: {
 
                     {streaming && empty && <TypingIndicator/>}
 
-                    {meta?.usage && <UsageFooter usage={meta.usage}/>}
+                    {!streaming && meta && meta.text.trim() ? (
+                        <AssistantFooter text={meta.text} durationMs={meta.durationMs} usage={meta.usage} modelLabel={modelLabel}/>
+                    ) : null}
                 </div>
             </div>
         </MessagePrimitive.Root>
     );
 }
 
-function ErrorMessage({message}: {message: {id: string; text: string}}) {
+function ErrorMessage({message, agent}: {
+    message: {id: string; text: string};
+    agent: AgentConfigView | null;
+}) {
     return (
         <MessagePrimitive.Root className="animate-message-in flex justify-start gap-2.5 py-3 sm:gap-3 sm:py-2.5">
-            <div className="mt-0.5 hidden h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)] sm:flex">
-                <AlertIcon className="h-3.5 w-3.5"/>
-            </div>
+            <AssistantAvatar agent={agent}/>
             <div className="min-w-0 flex-1 space-y-2 sm:space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
-                    <span className="text-[13px] font-medium text-[var(--fg)] sm:text-[12px]">Agent</span>
-                    <span className="rounded-[4px] border border-[var(--danger-border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--danger-fg)]">
+                    <span className="text-[13px] font-medium text-[var(--fg)] sm:text-[12px]">{agent?.name ?? "Agent"}</span>
+                    <span className="ui-badge border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]">
                         回复失败
                     </span>
                 </div>
@@ -615,8 +629,8 @@ function ErrorMessage({message}: {message: {id: string; text: string}}) {
 
 function AssistantAvatar({agent}: {agent: AgentConfigView | null}) {
     return (
-        <div className="relative mt-0.5 hidden h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)] sm:flex">
-            <AgentAvatar agent={agent} iconClassName="h-3 w-3"/>
+        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)]">
+            <AgentAvatar agent={agent}/>
         </div>
     );
 }
@@ -631,25 +645,45 @@ function TypingIndicator() {
     );
 }
 
-function UsageFooter({usage}: {
-    usage: {
+function AssistantFooter({text, durationMs, usage, modelLabel}: {
+    text: string;
+    durationMs?: number;
+    usage?: {
         promptTokens?: number;
         completionTokens?: number;
         totalTokens?: number;
     };
+    modelLabel?: string | null;
 }) {
+    const [copied, setCopied] = useState(false);
+    const copy = async () => {
+        const done = await copyText(text);
+        if (!done) {
+            return;
+        }
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1600);
+    };
+    const label = buildAssistantFooterMeta(modelLabel, durationMs);
+    const tokenHint = usage
+        ? `Tokens：输入 ${usage.promptTokens ?? "?"} · 输出 ${usage.completionTokens ?? "?"} · 共 ${usage.totalTokens ?? "?"}`
+        : undefined;
     return (
-        <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] pt-2.5 text-[10px] text-[var(--fg-muted)] sm:mt-2 sm:pt-2">
-            <span className="font-medium uppercase tracking-[0.08em]">tokens</span>
-            <span className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-deep)] px-1.5 py-0.5">
-                in {usage.promptTokens ?? "?"}
-            </span>
-            <span className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-deep)] px-1.5 py-0.5">
-                out {usage.completionTokens ?? "?"}
-            </span>
-            <span className="rounded-[4px] border border-[var(--border)] bg-[var(--bg-deep)] px-1.5 py-0.5">
-                total {usage.totalTokens ?? "?"}
-            </span>
+        <div className="mt-2 flex min-h-7 items-center gap-1.5 text-[var(--fg-muted)]" title={tokenHint}>
+            <button
+                type="button"
+                onClick={() => void copy()}
+                aria-label={copied ? "已复制回复" : "复制回复"}
+                title={copied ? "已复制" : "复制回复"}
+                className={iconButtonClassName("sm")}
+            >
+                {copied
+                    ? <CheckIcon className="h-3.5 w-3.5 text-[var(--fg)]"/>
+                    : <CopyIcon className="h-3.5 w-3.5"/>}
+            </button>
+            {label && (
+                <span className="min-w-0 truncate text-[12px] leading-4">{label}</span>
+            )}
         </div>
     );
 }

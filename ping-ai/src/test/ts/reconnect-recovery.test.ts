@@ -863,3 +863,54 @@ test("主题预设与 index.html 防闪烁脚本白名单一致，ThemeSwitcher 
     const htmlOut = renderToStaticMarkup(h(AppThemeProvider, null, h(ThemeSwitcher, null)));
     assert.ok(htmlOut.includes('aria-label="切换主题"'), htmlOut);
 });
+
+test("文字头像首字符与确定性色板索引", async () => {
+    const {avatarInitial, avatarToneIndex, AVATAR_TONE_COUNT, isImageAvatar} =
+        await import("../../main/js/src/app/avatarUtils");
+    assert.equal(avatarInitial("默认助手"), "默");
+    assert.equal(avatarInitial("kimi workbuddy"), "K");
+    assert.equal(avatarInitial("🤖 助手"), "🤖");
+    assert.equal(avatarInitial(""), "A");
+    assert.equal(avatarInitial(undefined), "A");
+    const t1 = avatarToneIndex("默认助手");
+    assert.equal(t1, avatarToneIndex("默认助手"));
+    assert.ok(t1 >= 0 && t1 < AVATAR_TONE_COUNT);
+    assert.ok(avatarToneIndex("Kimi") >= 0 && avatarToneIndex("Kimi") < AVATAR_TONE_COUNT);
+    assert.ok(isImageAvatar("/v1/ai/files/abc"));
+    assert.ok(isImageAvatar("https://example.com/a.png"));
+    assert.ok(!isImageAvatar("🤖"));
+});
+
+test("回复底部元数据按模型与耗时拼接，流式与历史耗时一致", async () => {
+    const {formatDurationZh, buildAssistantFooterMeta} =
+        await import("../../main/js/src/app/assistantMeta");
+    assert.equal(formatDurationZh(239000), "3 分钟 59 秒");
+    assert.equal(formatDurationZh(45000), "45 秒");
+    assert.equal(formatDurationZh(3665000), "1 小时 1 分钟");
+    assert.equal(formatDurationZh(undefined), null);
+    assert.equal(
+        buildAssistantFooterMeta("Kimi K3.2 Flash · WorkBuddy", 239000),
+        "Kimi K3.2 Flash · WorkBuddy · 3 分钟 59 秒",
+    );
+
+    const {mergeHistory} = await import("../../main/js/src/sdk/history");
+    const {completeMessage} = await import("../../main/js/src/sdk/messages");
+    const history = mergeHistory([
+        {id: "u1", type: "user", text: "你好", createdAt: "2026-01-01T00:00:00.000Z"},
+        {id: "a1", type: "assistant", text: "", createdAt: "2026-01-01T00:00:05.000Z",
+            parts: [{type: "tool_call", id: "t1", name: "search", arguments: "{}"}]},
+        {id: "t1r", type: "tool", text: "", createdAt: "2026-01-01T00:00:10.000Z"},
+        {id: "u2usage", type: "usage", text: "", createdAt: "2026-01-01T00:00:20.000Z"},
+        {id: "a2", type: "assistant", text: "结果", createdAt: "2026-01-01T00:03:59.000Z"},
+    ], () => new Date("2026-01-01T00:10:00Z"));
+    assert.equal(history.length, 2);
+    const assistant = history[1];
+    assert.equal(assistant.durationMs, 239000);
+    assert.equal(buildAssistantFooterMeta("Kimi", assistant.durationMs), "Kimi · 3 分钟 59 秒");
+
+    const liveDone = completeMessage([{
+        id: "la", role: "assistant", text: "ok", reasoning: "", tools: [], parts: [{type: "text", text: "ok"}],
+        status: "running", createdAt: new Date(1000),
+    }], "la", "stop", undefined, new Date(240000));
+    assert.equal(liveDone[0].durationMs, 239000);
+});

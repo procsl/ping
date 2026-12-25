@@ -1,4 +1,4 @@
-import type { ProviderModelView } from "../sdk";
+import type { ModelConfigView, ProviderCatalogGroup, ProviderModelView } from "../sdk";
 
 export const EFFORT_SCALE = [
     "minimal",
@@ -126,4 +126,28 @@ export function splitModelLabel(name: string): {main: string; suffix: string | n
         return {main: name, suffix: null};
     }
     return {main: name.slice(0, idx), suffix: name.slice(idx + 3)};
+}
+
+export function resolveModelDisplayLabel(opts: {
+    modelId: number | null;
+    modelName?: string | null;
+    defaultModelId?: number | null;
+    models: ModelConfigView[];
+    groups?: ProviderCatalogGroup[];
+}): string {
+    const groups = opts.groups ?? [];
+    if (opts.modelId !== null) {
+        const cfg = opts.models.find(item => item.id === opts.modelId);
+        const group = groups.find(item => item.configId === opts.modelId);
+        const target = opts.modelName ?? group?.defaultModel ?? cfg?.model ?? "";
+        const found = group?.models.find(item => item.id === target);
+        return found?.name || shortModelLabel(target) || cfg?.name || "默认模型";
+    }
+    const cfg = opts.models.find(item => item.id === opts.defaultModelId);
+    if (!cfg) {
+        return "默认模型";
+    }
+    const group = groups.find(item => item.configId === cfg.id);
+    const found = group?.models.find(item => item.id === cfg.model);
+    return found?.name || cfg.model || cfg.name;
 }

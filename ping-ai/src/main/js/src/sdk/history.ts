@@ -12,7 +12,27 @@ import type {
 export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage[] {
     const messages: ChatMessage[] = [];
     let currentAssistant: ChatMessage | null = null;
+    let turnStartMs: number | null = null;
+    let lastEventMs: number | null = null;
     let pendingUsage: Usage | undefined;
+
+    const stampDuration = () => {
+        if (currentAssistant && turnStartMs !== null && lastEventMs !== null) {
+            currentAssistant.durationMs = Math.max(0, lastEventMs - turnStartMs);
+        }
+    };
+
+    const touchEvent = (value: string | undefined) => {
+        const time = validTime(value);
+        if (time === null) {
+            return;
+        }
+        if (turnStartMs === null) {
+            turnStartMs = time;
+        }
+        lastEventMs = lastEventMs === null ? time : Math.max(lastEventMs, time);
+        stampDuration();
+    };
     let messageIndex = 0;
     let toolIndex = 0;
 
@@ -20,7 +40,7 @@ export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage
         if (!pendingUsage) {
             return;
         }
-        const target = currentAssistant ?? lastAssistant(messages);
+        const target: ChatMessage | null = currentAssistant ?? lastAssistant(messages);
         if (target) {
             target.usage = mergeUsage(target.usage, pendingUsage);
         }
@@ -30,8 +50,12 @@ export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage
     for (const item of items) {
         if (item.type === "user") {
             applyPendingUsage();
+            stampDuration();
             currentAssistant = null;
-            messages.push(userHistoryMessage(item, messageIndex++, now));
+            lastEventMs = null;
+            const userMessage = userHistoryMessage(item, messageIndex++, now);
+            turnStartMs = userMessage.createdAt.getTime();
+            messages.push(userMessage);
             continue;
         }
         if (item.type === "usage") {
@@ -39,12 +63,14 @@ export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage
                 pendingUsage = mergeUsage(pendingUsage, item.usage);
                 if (currentAssistant) {
                     applyPendingUsage();
+                    touchEvent(item.createdAt);
                 }
             }
             continue;
         }
         if (item.type === "assistant") {
             if (!currentAssistant) {
+                lastEventMs = null;
                 currentAssistant = {
                     id: messageId(item, messageIndex++),
                     role: "assistant",
@@ -60,22 +86,28 @@ export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage
                 messages.push(currentAssistant);
             }
             appendAssistantParts(currentAssistant, item, () => `history-tool-${toolIndex++}`);
+            touchEvent(item.createdAt);
             continue;
         }
         if (item.type === "tool") {
-            const target = currentAssistant ?? lastAssistant(messages);
+            const target: ChatMessage | null = currentAssistant ?? lastAssistant(messages);
             if (target) {
                 attachToolResults(target, item.toolResults ?? []);
+                if (target === currentAssistant) {
+                    touchEvent(item.createdAt);
+                }
             }
             continue;
         }
         if (item.type === "error") {
             applyPendingUsage();
+            stampDuration();
             messages.push(errorHistoryMessage(item, messageIndex++, now));
             currentAssistant = null;
         }
     }
     applyPendingUsage();
+    stampDuration();
     return messages;
 }
 
@@ -220,4 +252,12 @@ function messageDate(value: string | undefined, now: () => Date): Date {
     }
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? now() : date;
+}
+
+function validTime(value: string | undefined): number | null {
+    if (!value) {
+        return null;
+    }
+    const time = new Date(value).getTime();
+    return Number.isNaN(time) ? null : time;
 }

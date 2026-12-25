@@ -4,8 +4,7 @@ import {
     useExternalStoreRuntime,
 } from "@assistant-ui/react";
 import type { AppendMessage } from "@assistant-ui/react";
-import {
-    createConfigApi,
+import {createConfigApi,
     createFileApi,
     createMediaAttachmentAdapter,
     createSessionApi,
@@ -14,8 +13,8 @@ import {
     type AgentConfigView,
     type FileAttachment,
     type ModelConfigView,
-    type SessionView,
-} from "../sdk";
+    type SessionView} from "../sdk";
+import type {ProviderCatalogGroup} from "../sdk";
 import { WebSocketChannel } from "../channel/websocketChannel";
 import SessionSidebar from "./SessionSidebar";
 import ChatThread from "./ChatThread";
@@ -24,6 +23,7 @@ import ConfigDialog from "./ConfigDialog";
 import SessionConfigDialog from "./SessionConfigDialog";
 import AgentAvatar from "./AgentAvatar";
 import ThemeSwitcher from "./ThemeSwitcher";
+import { resolveModelDisplayLabel } from "./modelPickerUtils";
 import { iconButtonClassName } from "./ui";
 import { MenuIcon, SettingsIcon, TrashIcon } from "./icons";
 
@@ -57,6 +57,7 @@ export default function AgentApp() {
     const [sessions, setSessions] = useState<SessionView[]>([]);
     const [agents, setAgents] = useState<AgentConfigView[]>([]);
     const [models, setModels] = useState<ModelConfigView[]>([]);
+    const [catalogGroups, setCatalogGroups] = useState<ProviderCatalogGroup[]>([]);
     const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
     const [selectedModelId, setSelectedModelId] = useState<number | null>(() => {
         const stored = localStorage.getItem("ping-ai-model");
@@ -146,6 +147,18 @@ export default function AgentApp() {
     useEffect(() => {
         void loadConfig().catch(e => setError(String(e)));
     }, [loadConfig]);
+
+    useEffect(() => {
+        let cancelled = false;
+        configApi.fetchModelCatalog().then(groups => {
+            if (!cancelled) {
+                setCatalogGroups(groups);
+            }
+        }).catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [configApi]);
 
     useEffect(() => {
         void loadSessions()
@@ -359,6 +372,16 @@ export default function AgentApp() {
         ?? (selectedModelId !== null
             ? models.find(model => model.id === selectedModelId)?.model
             : currentModel?.model ?? null);
+    const sessionModelLabel = useMemo(
+        () => resolveModelDisplayLabel({
+            modelId: selectedModelId,
+            modelName: selectedModelName,
+            defaultModelId: currentAgent?.modelId ?? null,
+            models,
+            groups: catalogGroups,
+        }),
+        [catalogGroups, currentAgent?.modelId, selectedModelName, models, selectedModelId],
+    );
     const modelSettingsRef = useRef({
         modelId: selectedModelId,
         modelName: selectedModelName,
@@ -439,6 +462,16 @@ export default function AgentApp() {
         (refresh?: boolean) => configApi.fetchModelCatalog(refresh),
         [configApi],
     );
+
+    const handleConfigReload = useCallback(async () => {
+        await loadConfig();
+        try {
+            const groups = await configApi.fetchModelCatalog(true);
+            setCatalogGroups(groups);
+        } catch {
+            // 保留旧目录缓存
+        }
+    }, [configApi, loadConfig]);
 
     const handleSessionConfigSaved = (agentId: number | null,
                                      toolConfirmations: Record<string, boolean>,
@@ -545,6 +578,7 @@ export default function AgentApp() {
                         defaultModelId={currentAgent?.modelId ?? null}
                         modelId={selectedModelId}
                         modelName={selectedModelName}
+                        modelLabel={sessionModelLabel}
                         onModelChange={handleModelChange}
                         fetchCatalog={fetchCatalog}
                         reasoningEffort={reasoningEffort}
@@ -555,10 +589,11 @@ export default function AgentApp() {
             <ConfigDialog
                 open={configOpen}
                 api={configApi}
+                fileApi={fileApi}
                 agents={agents}
                 models={models}
                 onClose={() => setConfigOpen(false)}
-                onReload={loadConfig}
+                onReload={handleConfigReload}
             />
             <SessionConfigDialog
                 open={sessionConfigOpen}

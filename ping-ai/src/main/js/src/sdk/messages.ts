@@ -63,11 +63,15 @@ export function addUsage(messages: ChatMessage[],
 export function completeMessage(messages: ChatMessage[],
                                 assistantId: string,
                                 reason: string,
-                                usage?: Usage): ChatMessage[] {
+                                usage?: Usage,
+                                completedAt?: Date): ChatMessage[] {
     return updateMessage(messages, assistantId, message => ({
         ...message,
         status: reason === "stop" ? "complete" : "incomplete",
         usage: usage ? mergeUsage(message.usage, usage) : message.usage,
+        durationMs: completedAt
+            ? Math.max(0, completedAt.getTime() - message.createdAt.getTime())
+            : message.durationMs,
     }));
 }
 

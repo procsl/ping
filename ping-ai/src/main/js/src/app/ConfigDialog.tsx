@@ -4,6 +4,7 @@ import type {
     AgentConfigInput,
     AgentConfigView,
     ConfigApi,
+    FileApi,
     ModelConfigInput,
     ModelConfigView,
     ProviderModelView,
@@ -14,10 +15,12 @@ import { PlusIcon, SettingsIcon, TrashIcon } from "./icons";
 import { Badge, buttonClassName, Dialog, EmptyHint, iconButtonClassName, inputClassName, labelClassName, Switch } from "./ui";
 import AgentAvatar from "./AgentAvatar";
 import SearchableModelSelect from "./SearchableModelSelect";
+import AvatarPicker from "./AvatarPicker";
 
 type Props = {
     open: boolean;
     api: ConfigApi;
+    fileApi: FileApi;
     agents: AgentConfigView[];
     models: ModelConfigView[];
     onClose: () => void;
@@ -72,6 +75,7 @@ const SECONDARY_BUTTON = buttonClassName("secondary");
 export default function ConfigDialog({
     open,
     api,
+    fileApi,
     agents,
     models,
     onClose,
@@ -398,18 +402,18 @@ export default function ConfigDialog({
                                                     required
                                                 />
                                             </label>
-                                            <label>
+                                            <div className="sm:col-span-2">
                                                 <span className={LABEL_CLASS}>头像</span>
-                                                <input
-                                                    className={INPUT_CLASS}
-                                                    value={agentDraft.avatar}
-                                                    onChange={event => setAgentDraft({
+                                                <AvatarPicker
+                                                    name={agentDraft.name}
+                                                    avatar={agentDraft.avatar}
+                                                    fileApi={fileApi}
+                                                    onChange={next => setAgentDraft({
                                                         ...agentDraft,
-                                                        avatar: event.target.value,
+                                                        avatar: next,
                                                     })}
-                                                    placeholder="图片 URL 或 Emoji"
                                                 />
-                                            </label>
+                                            </div>
                                             <label className="sm:col-span-2">
                                                 <span className={LABEL_CLASS}>默认模型</span>
                                                 <select

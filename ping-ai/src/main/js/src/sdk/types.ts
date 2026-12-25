@@ -42,6 +42,7 @@ export type ChatMessage = {
     usage?: Usage;
     status: "running" | "complete" | "incomplete";
     createdAt: Date;
+    durationMs?: number;
 };
 
 export type ApprovalToolCall = {

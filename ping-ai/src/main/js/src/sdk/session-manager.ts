@@ -813,7 +813,7 @@ export class SessionManager {
                 break;
             case "llm.done":
                 this.apply(completeMessage(
-                    this.messages, assistantId, event.reason, event.usage));
+                    this.messages, assistantId, event.reason, event.usage, this.now()));
                 break;
             case "llm.error":
                 this.messages = [

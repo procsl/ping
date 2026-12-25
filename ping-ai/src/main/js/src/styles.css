@@ -964,3 +964,21 @@ select:focus-visible,
   outline: 2px solid color-mix(in oklab, var(--ring) 55%, transparent);
   outline-offset: -1px;
 }
+
+.avatar-tone-0 { background: #e6f4f1; color: #115e59; }
+.avatar-tone-1 { background: #eceefb; color: #3730a3; }
+.avatar-tone-2 { background: #fbf1dc; color: #92400e; }
+.avatar-tone-3 { background: #fcebee; color: #be123c; }
+.avatar-tone-4 { background: #f1ebfc; color: #6d28d9; }
+.avatar-tone-5 { background: #e5f3fc; color: #0369a1; }
+.avatar-tone-6 { background: #fdeee4; color: #c2410c; }
+.avatar-tone-7 { background: #e8f5e9; color: #15803d; }
+
+.dark .avatar-tone-0 { background: rgba(20, 184, 166, 0.2); color: #5eead4; }
+.dark .avatar-tone-1 { background: rgba(129, 140, 248, 0.22); color: #a5b4fc; }
+.dark .avatar-tone-2 { background: rgba(245, 158, 11, 0.2); color: #fcd34d; }
+.dark .avatar-tone-3 { background: rgba(244, 63, 94, 0.22); color: #fda4af; }
+.dark .avatar-tone-4 { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
+.dark .avatar-tone-5 { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+.dark .avatar-tone-6 { background: rgba(251, 146, 60, 0.22); color: #fdba74; }
+.dark .avatar-tone-7 { background: rgba(74, 222, 128, 0.2); color: #86efac; }

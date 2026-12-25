@@ -31,6 +31,7 @@ import {
     formatContextWindow,
     modelCapabilityFlags,
     modelEffortLevels,
+    resolveModelDisplayLabel,
     shortModelLabel,
     splitModelLabel,
 } from "./modelPickerUtils";
@@ -409,21 +410,10 @@ export default function ModelPicker({
         }
     };
 
-    const triggerLabel = useMemo(() => {
-        if (modelId === null) {
-            const cfg = models.find((item) => item.id === defaultModelId);
-            if (!cfg) {
-                return "默认模型";
-            }
-            const group = groups.find((item) => item.configId === cfg.id);
-            const found = group?.models.find((item) => item.id === cfg.model);
-            return found?.name || cfg.model || cfg.name;
-        }
-        const group = groups.find((item) => item.configId === modelId);
-        const target = modelName ?? group?.defaultModel ?? "";
-        const found = group?.models.find((item) => item.id === target);
-        return found?.name || shortModelLabel(target);
-    }, [defaultModelId, groups, modelId, modelName, models]);
+    const triggerLabel = useMemo(
+        () => resolveModelDisplayLabel({modelId, modelName, defaultModelId, models, groups}),
+        [defaultModelId, groups, modelId, modelName, models],
+    );
 
     const effortTargetModel =
         selectedModelItem?.model ??

@@ -1,28 +1,47 @@
-import type { AgentConfigView } from "../sdk";
-import { SparklesIcon } from "./icons";
+import { useEffect, useState } from "react";
+import { avatarInitial, avatarToneIndex, isImageAvatar } from "./avatarUtils";
 
 type Props = {
-    agent?: AgentConfigView | null;
+    agent?: { name?: string | null; avatar?: string | null } | null;
     iconClassName?: string;
 };
 
-export default function AgentAvatar({agent, iconClassName = "h-3 w-3"}: Props) {
+export default function AgentAvatar({ agent }: Props) {
     const avatar = agent?.avatar?.trim() ?? "";
-    if (avatar && /^(https?:\/\/|data:image\/|\/)/i.test(avatar)) {
+    const name = agent?.name ?? "";
+    const [imageFailed, setImageFailed] = useState(false);
+
+    useEffect(() => {
+        setImageFailed(false);
+    }, [avatar]);
+
+    if (avatar && !imageFailed && isImageAvatar(avatar)) {
         return (
             <img
                 src={avatar}
-                alt=""
+                alt={name}
                 className="h-full w-full rounded-[inherit] object-cover"
+                onError={() => setImageFailed(true)}
             />
         );
     }
-    if (avatar) {
+    if (avatar && !isImageAvatar(avatar) && avatar.length <= 8) {
         return (
             <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-[inherit] leading-none">
                 {avatar}
             </span>
         );
     }
-    return <SparklesIcon className={iconClassName}/>;
+
+    const initial = avatarInitial(name);
+    const tone = avatarToneIndex(name || "agent");
+    return (
+        <span
+            className={`avatar-tone-${tone} flex h-full w-full items-center justify-center rounded-[inherit] font-semibold select-none`}
+            style={{ containerType: "inline-size" }}
+            aria-hidden="true"
+        >
+            <span style={{ fontSize: "clamp(8px, 40cqi, 24px)", lineHeight: 1 }}>{initial}</span>
+        </span>
+    );
 }
