@@ -13,6 +13,7 @@ import ModelPicker from "./ModelPicker";
 import AgentSelect from "./AgentSelect";
 import AttachmentRichInput from "./AttachmentRichInput";
 import {isInlineAttachmentLabel} from "./attachmentMentions";
+import PromptQueueTray from "./PromptQueueTray";
 
 type Props = {
     sdk: SessionManager;
@@ -28,6 +29,12 @@ type Props = {
     fetchCatalog: (refresh?: boolean) => Promise<ProviderCatalogGroup[]>;
     reasoningEffort: string;
     onReasoningChange: (effort: string) => void;
+    onSubmitFollowUp: (
+        mode: "queue" | "steer",
+        first: boolean,
+        text: string,
+        attachments: Attachment[],
+    ) => Promise<void>;
 };
 
 const MOBILE_QUERY = "(max-width: 767px)";
@@ -58,6 +65,7 @@ export default function ChatComposer({
     fetchCatalog,
     reasoningEffort,
     onReasoningChange,
+    onSubmitFollowUp,
 }: Props) {
     const running = useSyncExternalStore(
         sdk.subscribe,
@@ -67,6 +75,29 @@ export default function ChatComposer({
     const aui = useAui();
     const attachments = useAuiState(s => s.composer.attachments);
     const [dragging, setDragging] = useState(false);
+    const [submittingFollowUp, setSubmittingFollowUp] = useState(false);
+    const draftHasContent = useAuiState(s =>
+        s.composer.text.trim().length > 0 || s.composer.attachments.length > 0);
+    const attachmentUploading = useAuiState(s =>
+        s.composer.attachments.some(item => item.status.type === "running"));
+
+    const submitFollowUp = async (mode: "queue" | "steer", first: boolean) => {
+        if (submittingFollowUp || attachmentUploading) {
+            return;
+        }
+        const state = aui.composer.getState();
+        setSubmittingFollowUp(true);
+        try {
+            await onSubmitFollowUp(mode, first, state.text, [...state.attachments]);
+            aui.composer.setText("");
+            aui.composer.clearAttachments();
+            document.querySelector<HTMLElement>(".aui-lexical-input")?.focus();
+        } catch {
+            // 错误已由上层提示，保留草稿
+        } finally {
+            setSubmittingFollowUp(false);
+        }
+    };
 
     const addFiles = (files: FileList | File[]) => {
         for (const file of Array.from(files)) {
@@ -78,6 +109,7 @@ export default function ChatComposer({
     return (
         <div className="relative shrink-0 px-4 pb-[calc(env(safe-area-inset-bottom)+12px)] pt-2.5 sm:px-6 md:pb-4 md:pt-1.5">
             <div className="mx-auto w-full max-w-[720px]">
+                <PromptQueueTray sdk={sdk} busy={running}/>
                 <ComposerPrimitive.Root
                     onDragOver={event => {
                         event.preventDefault();
@@ -97,7 +129,7 @@ export default function ChatComposer({
                             addFiles(event.dataTransfer.files);
                         }
                     }}
-                    className={`flex flex-col rounded-[16px] border px-2.5 pb-2 pt-2.5 shadow-[var(--card-shadow)] transition-colors duration-150 sm:rounded-[18px] sm:px-3.5 sm:pt-3 ${
+                    className={`relative z-10 flex flex-col rounded-[16px] border px-2.5 pb-2 pt-2.5 shadow-[var(--card-shadow)] transition-colors duration-150 sm:rounded-[18px] sm:px-3.5 sm:pt-3 ${
                         dragging
                             ? "border-[var(--fg)] bg-[var(--fill-soft)]"
                             : "border-[var(--border)] bg-[var(--bg-surface)] focus-within:border-[var(--ring)]"
@@ -120,7 +152,13 @@ export default function ChatComposer({
                     )}
                     <AttachmentRichInput
                         mobile={mobile}
-                        placeholder={dragging ? "松开即可添加文件..." : "给 Agent 发消息..."}
+                        busy={running}
+                        onFollowUpKey={(mode, first) => void submitFollowUp(mode, first)}
+                        placeholder={dragging
+                            ? "松开即可添加文件..."
+                            : running
+                                ? "添加后续消息，输入 / 使用命令，输入 @ 添加上下文..."
+                                : "给 Agent 发消息..."}
                     />
                     <div className="mt-1 flex items-center justify-between gap-1.5">
                         <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
@@ -151,13 +189,46 @@ export default function ChatComposer({
                         </div>
                         <div className="flex shrink-0 items-center">
                             {running ? (
-                                <ComposerPrimitive.Cancel
-                                    className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95"
-                                    aria-label="停止生成"
-                                    title="停止生成"
-                                >
-                                    <StopIcon className="h-3.5 w-3.5"/>
-                                </ComposerPrimitive.Cancel>
+                                draftHasContent ? (
+                                    <>
+                                        <button
+                                            type="button"
+                                            aria-label="加入队列"
+                                            title="加入队列（Ctrl+Enter 排队，Alt+Enter 插到队首）"
+                                            disabled={submittingFollowUp || attachmentUploading}
+                                            onClick={() => void submitFollowUp("queue", false)}
+                                            className="mr-2.5 flex h-6 shrink-0 items-center gap-1.5 rounded-[4px] px-1.5 text-[13px] font-medium leading-5 text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] disabled:cursor-not-allowed disabled:opacity-50"
+                                        >
+                                            <span>加入队列</span>
+                                            <span className="hidden items-center gap-1 sm:flex">
+                                                <kbd className="inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-[4px] bg-[var(--fill)] px-1 text-[10px] font-medium leading-none text-[var(--fg-muted)]">
+                                                    CTRL
+                                                </kbd>
+                                                <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[4px] bg-[var(--fill)] px-1 text-[11px] font-medium leading-none text-[var(--fg-muted)]">
+                                                    ↵
+                                                </kbd>
+                                            </span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            aria-label="发送"
+                                            title="引导到当前会话（Enter 发送但不中断，Ctrl+Enter 加入队列）"
+                                            disabled={submittingFollowUp || attachmentUploading}
+                                            onClick={() => void submitFollowUp("steer", false)}
+                                            className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95 disabled:opacity-40"
+                                        >
+                                            <ArrowUpIcon className="h-4 w-4"/>
+                                        </button>
+                                    </>
+                                ) : (
+                                    <ComposerPrimitive.Cancel
+                                        className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95"
+                                        aria-label="停止生成"
+                                        title="停止生成"
+                                    >
+                                        <StopIcon className="h-3.5 w-3.5"/>
+                                    </ComposerPrimitive.Cancel>
+                                )
                             ) : (
                                 <ComposerPrimitive.Send
                                     className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95"

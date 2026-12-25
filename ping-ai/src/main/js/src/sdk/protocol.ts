@@ -1,4 +1,5 @@
 import type {
+    InboxItem,
     PendingApproval,
     StreamEvent,
     ToolCall,
@@ -32,6 +33,12 @@ export function parseStreamEvent(raw: unknown): StreamEvent | null {
             return parseDone(payload);
         case "llm.error":
             return parseError(payload);
+        case "inbox.changed":
+            return {type: "inbox.changed"};
+        case "inbox.steered": {
+            const item = parseInboxItem(payload.item);
+            return item ? {type: "inbox.steered", item} : null;
+        }
         default:
             return null;
     }
@@ -127,4 +134,37 @@ function stringValue(value: unknown): string | undefined {
 
 function numberValue(value: unknown): number | undefined {
     return typeof value === "number" ? value : undefined;
+}
+
+export function parseInboxItem(raw: unknown): InboxItem | null {
+    if (!isRecord(raw) || typeof raw.id !== "string" || !raw.id) {
+        return null;
+    }
+    const rawAttachments = Array.isArray(raw.attachments) ? raw.attachments : [];
+    const attachments = rawAttachments.filter(isRecord).map(item => ({
+        id: String(item.id ?? ""),
+        name: String(item.name ?? "file"),
+        contentType: String(item.content_type ?? item.contentType ?? "application/octet-stream"),
+        size: Number(item.size ?? 0),
+    })).filter(item => item.id);
+    const fileIds = Array.isArray(raw.file_ids)
+        ? raw.file_ids.filter((v): v is string => typeof v === "string") : undefined;
+    const modelFileIds = Array.isArray(raw.model_file_ids)
+        ? raw.model_file_ids.filter((v): v is string => typeof v === "string") : undefined;
+    return {
+        id: raw.id,
+        text: typeof raw.text === "string" ? raw.text : "",
+        delivery: raw.delivery === "steer" ? "steer" : "queue",
+        ...(attachments.length > 0 ? {attachments} : {}),
+        ...(fileIds ? {fileIds} : {}),
+        ...(modelFileIds ? {modelFileIds} : {}),
+        ...(typeof raw.created_at === "string" ? {createdAt: raw.created_at} : {}),
+    };
+}
+
+export function parseInboxList(raw: unknown): InboxItem[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    return raw.map(parseInboxItem).filter((item): item is InboxItem => item !== null);
 }

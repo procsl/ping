@@ -1056,3 +1056,19 @@ select:focus-visible,
   border-top: 1px solid var(--border);
   background: var(--bg-surface);
 }
+
+.queue-row-actions {
+  opacity: 1;
+  transition: opacity 0.12s ease;
+}
+
+@media (hover: hover) and (min-width: 768px) {
+  .queue-row-actions {
+    opacity: 0;
+  }
+
+  .queue-row-item:hover .queue-row-actions,
+  .queue-row-item:focus-within .queue-row-actions {
+    opacity: 1;
+  }
+}

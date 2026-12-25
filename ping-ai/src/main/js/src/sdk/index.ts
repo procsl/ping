@@ -30,6 +30,7 @@ export type {
     AgentConfigView,
     ApprovalToolCall,
     FileAttachment,
+    InboxItem,
     ChatMessage,
     ChatMessagePart,
     MessagePartView,

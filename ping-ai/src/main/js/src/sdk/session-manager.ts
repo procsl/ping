@@ -16,6 +16,7 @@ import type {
     ApprovalToolCall,
     ChatMessage,
     FileAttachment,
+    InboxItem,
     MessageView,
     PendingApproval,
     SessionPage,
@@ -68,6 +69,11 @@ export class SessionManager {
     private currentSessionId: string | null = null;
     private pendingApproval: PendingApproval | null = null;
     private pendingAssistantId: string | null = null;
+    private inbox: InboxItem[] = [];
+    private inboxTimer: ReturnType<typeof setTimeout> | null = null;
+    private inboxTrailingTimer: ReturnType<typeof setTimeout> | null = null;
+    private followingInbox = false;
+    private inboxMutationSeq = 0;
     private pollTimer: ReturnType<typeof setTimeout> | null = null;
     private retryWait: RetryWait | null = null;
     private snapshot: SessionSnapshot;
@@ -182,6 +188,7 @@ export class SessionManager {
                 this.api.findMessages(sessionId),
                 this.api.state(sessionId),
             ]);
+            void this.refreshInboxNow(sessionId);
         } catch (error) {
             if (generation === this.generation) {
                 this.loading = false;
@@ -203,7 +210,10 @@ export class SessionManager {
         }
         this.emit();
         if (state.status === "RUNNING" && !this.pendingApproval) {
-            void this.attachToRunningTurn(sessionId, generation);
+            void this.attachToRunningTurn(sessionId, generation)
+                .then(() => this.kickInboxFollow(sessionId));
+        } else {
+            void this.refreshInboxNow(sessionId).then(() => this.kickInboxFollow(sessionId));
         }
     }
 
@@ -236,6 +246,7 @@ export class SessionManager {
         this.canResume = false;
         this.error = null;
         this.emit();
+        this.ensureInboxTimer();
         await this.streamInto(
             generation,
             sessionId,
@@ -247,6 +258,7 @@ export class SessionManager {
                 ...(modelFileIds && modelFileIds.length > 0 ? {model_file_ids: modelFileIds} : {}),
             },
         );
+        this.kickInboxFollow(sessionId);
     }
 
     async decide(choices: Record<string, boolean>, message = ""): Promise<void> {
@@ -265,6 +277,7 @@ export class SessionManager {
         this.canResume = false;
         this.error = null;
         this.emit();
+        this.ensureInboxTimer();
         await this.streamInto(
             generation,
             sessionId,
@@ -272,6 +285,7 @@ export class SessionManager {
             sessionPath(sessionId, "decisions"),
             toDecisionBody(approval, choices, message),
         );
+        this.kickInboxFollow(sessionId);
     }
 
     async cancel(): Promise<void> {
@@ -332,6 +346,7 @@ export class SessionManager {
     }
 
     close(): void {
+        this.stopInboxTimer();
         this.closed = true;
         this.generation++;
         this.stopTimers();
@@ -350,6 +365,9 @@ export class SessionManager {
 
     private reset(sessionId: string | null): number {
         this.stopTimers();
+        this.stopInboxTimer();
+        this.inbox = [];
+        this.followingInbox = false;
         this.generation++;
         this.currentSessionId = sessionId;
         this.messages = [];
@@ -561,6 +579,7 @@ export class SessionManager {
             this.reconnecting = false;
             this.canResume = false;
             this.emit();
+            this.ensureInboxTimer();
         } catch (error) {
             if (generation !== this.generation) {
                 return;
@@ -827,6 +846,33 @@ export class SessionManager {
                 ];
                 this.emit();
                 break;
+            case "inbox.changed":
+                void this.refreshInboxNow(this.currentSessionId ?? "");
+                break;
+            case "inbox.steered": {
+                const item = event.item;
+                const localId = `steer-${item.id}`;
+                this.inbox = this.inbox.filter(entry => entry.id !== item.id);
+                if (!this.messages.some(message => message.id === localId)) {
+                    const userMessage: ChatMessage = {
+                        id: localId,
+                        role: "user",
+                        text: item.text,
+                        reasoning: "",
+                        tools: [],
+                        parts: item.text ? [{type: "text", text: item.text}] : [],
+                        attachments: item.attachments,
+                        status: "complete",
+                        createdAt: item.createdAt ? new Date(item.createdAt) : this.now(),
+                    };
+                    const idx = this.messages.findIndex(message => message.id === assistantId);
+                    this.messages = idx >= 0
+                        ? [...this.messages.slice(0, idx), userMessage, ...this.messages.slice(idx)]
+                        : [...this.messages, userMessage];
+                }
+                this.emit();
+                break;
+            }
             default:
                 break;
         }
@@ -837,6 +883,174 @@ export class SessionManager {
         this.emit();
     }
 
+    async refreshInbox(sessionId?: string): Promise<void> {
+        await this.refreshInboxNow(sessionId ?? this.currentSessionId);
+        this.ensureInboxTimer();
+    }
+
+    async queueOrSteer(sessionId: string, text: string,
+                       fileIds: string[], modelFileIds: string[] | undefined,
+                       mode: "queue" | "steer", first = false): Promise<void> {
+        this.closed = false;
+        this.currentSessionId = sessionId;
+        this.inboxMutationSeq++;
+        const mutation = this.inboxMutationSeq;
+        const items = await this.api.addInbox(sessionId, {
+            text, fileIds, modelFileIds, delivery: mode, first,
+        });
+        if (this.currentSessionId !== sessionId || this.closed || mutation !== this.inboxMutationSeq) {
+            return;
+        }
+        this.inbox = items;
+        this.emit();
+        this.ensureInboxTimer();
+        this.kickInboxFollow(sessionId);
+    }
+
+    async inboxAction(itemId: string,
+                      action: "remove" | "undo" | "reorder" | "to_queue" | "steer_now",
+                      orderedIds?: string[]): Promise<InboxItem | undefined> {
+        const sessionId = this.currentSessionId;
+        if (!sessionId) {
+            return undefined;
+        }
+        const removed = this.inbox.find(item => item.id === itemId);
+        this.inboxMutationSeq++;
+        const mutation = this.inboxMutationSeq;
+        const items = await this.api.inboxAction(sessionId, {itemId, action, orderedIds});
+        if (this.currentSessionId !== sessionId || this.closed || mutation !== this.inboxMutationSeq) {
+            return undefined;
+        }
+        this.inbox = items;
+        this.emit();
+        this.ensureInboxTimer();
+        this.kickInboxFollow(sessionId);
+        return action === "undo" ? removed : undefined;
+    }
+
+    private async refreshInboxNow(sessionId: string | null): Promise<void> {
+        if (!sessionId || this.closed || typeof this.api.inbox !== "function") {
+            return;
+        }
+        const mutation = this.inboxMutationSeq;
+        try {
+            const items = await this.api.inbox(sessionId);
+            if (this.currentSessionId !== sessionId || this.closed || mutation !== this.inboxMutationSeq) {
+                return;
+            }
+            if (!sameInbox(this.inbox, items)) {
+                this.inbox = items;
+                this.emit();
+            }
+        } catch {
+            // 网络异常时保留本地快照，下一轮重试
+        }
+        this.ensureInboxTimer();
+    }
+
+    private ensureInboxTimer(): void {
+        if (this.inboxTimer !== null) {
+            clearTimeout(this.inboxTimer);
+            this.inboxTimer = null;
+        }
+        if (this.closed || !this.currentSessionId || (this.inbox.length === 0 && !this.running)) {
+            return;
+        }
+        this.inboxTimer = setTimeout(() => {
+            this.inboxTimer = null;
+            void this.refreshInboxNow(this.currentSessionId).then(() => {
+                if (!this.running && this.inbox.some(item => item.delivery === "queue")) {
+                    this.kickInboxFollow(this.currentSessionId ?? "");
+                }
+            });
+        }, 1500);
+    }
+
+    private stopInboxTimer(): void {
+        if (this.inboxTimer !== null) {
+            clearTimeout(this.inboxTimer);
+            this.inboxTimer = null;
+        }
+        if (this.inboxTrailingTimer !== null) {
+            clearTimeout(this.inboxTrailingTimer);
+            this.inboxTrailingTimer = null;
+        }
+    }
+
+    private kickInboxFollow(sessionId: string): void {
+        if (this.closed || this.running || this.followingInbox || this.currentSessionId !== sessionId) {
+            return;
+        }
+        if (this.pendingApproval) {
+            return;
+        }
+        void this.runInboxFollowLoop(sessionId, this.generation);
+    }
+
+    private async runInboxFollowLoop(sessionId: string, generation: number): Promise<void> {
+        if (this.followingInbox) {
+            return;
+        }
+        this.followingInbox = true;
+        try {
+            for (let round = 0; round < 50; round++) {
+                if (this.closed || this.running || generation !== this.generation
+                    || this.currentSessionId !== sessionId || this.pendingApproval) {
+                    return;
+                }
+                const state = await this.api.state(sessionId).catch(() => null);
+                await this.refreshInboxNow(sessionId);
+                if (!state || this.closed || this.running || generation !== this.generation
+                    || this.currentSessionId !== sessionId) {
+                    return;
+                }
+                if (state.status !== "RUNNING") {
+                    await this.reconcileFromHttp(sessionId, generation);
+                    return;
+                }
+                await this.refreshMessagesDuringRun(sessionId, generation);
+                if (this.closed || this.running || generation !== this.generation) {
+                    return;
+                }
+                await this.attachToRunningTurn(sessionId, generation);
+                this.stopPolling();
+                if (generation !== this.generation || this.closed) {
+                    return;
+                }
+                this.running = false;
+                this.emit();
+            }
+        } finally {
+            this.followingInbox = false;
+            this.ensureInboxTimer();
+            if (!this.closed && this.currentSessionId === sessionId
+                && generation === this.generation && !this.running && !this.pendingApproval) {
+                this.inboxTrailingTimer = setTimeout(() => {
+                    this.inboxTrailingTimer = null;
+                    void this.api.state(sessionId).then(st => {
+                        if (st.status === "RUNNING") {
+                            this.kickInboxFollow(sessionId);
+                        }
+                    }).catch(() => undefined);
+                }, 500);
+            }
+        }
+    }
+
+    private async refreshMessagesDuringRun(sessionId: string, generation: number): Promise<void> {
+        try {
+            const items = await this.api.findMessages(sessionId);
+            if (this.closed || this.running || generation !== this.generation
+                || this.currentSessionId !== sessionId) {
+                return;
+            }
+            this.messages = mergeHistory(items, this.now);
+            this.emit();
+        } catch {
+            // 拉取历史失败时仍尝试直接附加流
+        }
+    }
+
     private emit(): void {
         this.snapshot = this.build();
         this.listeners.forEach(listener => listener());
@@ -845,6 +1059,7 @@ export class SessionManager {
     private build(): SessionSnapshot {
         return {
             sessionId: this.currentSessionId,
+            inbox: this.inbox,
             messages: this.messages,
             loading: this.loading,
             running: this.running,
@@ -916,4 +1131,13 @@ function defaultId(): string {
 
 function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+function sameInbox(a: InboxItem[], b: InboxItem[]): boolean {
+    if (a.length !== b.length) return false;
+    return a.every((item, idx) => {
+        const other = b[idx];
+        return item.id === other.id && item.delivery === other.delivery
+            && item.text === other.text && (item.attachments?.length ?? 0) === (other.attachments?.length ?? 0);
+    });
 }

@@ -3,7 +3,7 @@ import {
     AssistantRuntimeProvider,
     useExternalStoreRuntime,
 } from "@assistant-ui/react";
-import type { AppendMessage } from "@assistant-ui/react";
+import type { AppendMessage, Attachment } from "@assistant-ui/react";
 import {createConfigApi,
     createFileApi,
     createMediaAttachmentAdapter,
@@ -351,6 +351,43 @@ export default function AgentApp() {
     }, [createSession, sdk]);
     const cancelRun = useCallback(() => sdk.cancel(), [sdk]);
 
+    const handleSubmitFollowUp = useCallback(async (
+        mode: "queue" | "steer",
+        first: boolean,
+        text: string,
+        rawAttachments: Attachment[],
+    ) => {
+        try {
+            let sessionId = currentIdRef.current;
+            if (!sessionId) {
+                const created = await createSession();
+                sessionId = created.id;
+            }
+            const sent = [];
+            for (const item of rawAttachments) {
+                sent.push(await attachmentAdapter.send(item as Parameters<typeof attachmentAdapter.send>[0]));
+            }
+            const fileIds = sent.map(item => item.id);
+            const customIds = sent.flatMap(item => {
+                const ids = (item as {modelFileIds?: unknown}).modelFileIds;
+                return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [item.id];
+            });
+            const hasDerived = customIds.length !== fileIds.length
+                || customIds.some((id, idx) => id !== fileIds[idx]);
+            await sdk.queueOrSteer(
+                sessionId,
+                text,
+                fileIds,
+                hasDerived ? customIds : undefined,
+                mode,
+                first,
+            );
+        } catch (e) {
+            setError(String(e instanceof Error ? e.message : e));
+            throw e;
+        }
+    }, [attachmentAdapter, createSession, sdk]);
+
     const runtime = useExternalStoreRuntime({
         messages: snapshot.messages,
         isRunning: snapshot.running,
@@ -629,6 +666,7 @@ export default function AgentApp() {
                         fetchCatalog={fetchCatalog}
                         reasoningEffort={reasoningEffort}
                         onReasoningChange={handleReasoningChange}
+                        onSubmitFollowUp={handleSubmitFollowUp}
                     />
                 </main>
             </div>

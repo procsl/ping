@@ -16,6 +16,8 @@ import {
 import MarkdownText from "./MarkdownText";
 import ApprovalCard from "./ApprovalCard";
 import ChatComposer from "./ChatComposer";
+import PendingSteerList from "./PendingSteerList";
+import type {Attachment} from "@assistant-ui/react";
 import ConfirmDialog from "./ConfirmDialog";
 import ConnectionBanner from "./ConnectionBanner";
 import MessageAttachments from "./MessageAttachments";
@@ -62,6 +64,12 @@ type Props = {
     fetchCatalog: (refresh?: boolean) => Promise<ProviderCatalogGroup[]>;
     reasoningEffort: string;
     onReasoningChange: (effort: string) => void;
+    onSubmitFollowUp: (
+        mode: "queue" | "steer",
+        first: boolean,
+        text: string,
+        attachments: Attachment[],
+    ) => Promise<void>;
 };
 
 function ChatThread({
@@ -83,6 +91,7 @@ function ChatThread({
     fetchCatalog,
     reasoningEffort,
     onReasoningChange,
+    onSubmitFollowUp,
 }: Props) {
     const pendingApproval = useSyncExternalStore(
         sdk.subscribe,
@@ -189,6 +198,8 @@ function ChatThread({
                             }}
                         </ThreadPrimitive.Messages>
 
+                        <PendingSteerList sdk={sdk}/>
+
                         {pendingApproval && (
                             <ApprovalCard
                                 key={pendingApproval.questionId}
@@ -248,6 +259,7 @@ function ChatThread({
                     fetchCatalog={fetchCatalog}
                     reasoningEffort={reasoningEffort}
                     onReasoningChange={onReasoningChange}
+                    onSubmitFollowUp={onSubmitFollowUp}
                 />
             </div>
         </ThreadPrimitive.Root>

@@ -31,6 +31,16 @@ export type FileAttachment = {
     size: number;
 };
 
+export type InboxItem = {
+    id: string;
+    text: string;
+    delivery: "queue" | "steer";
+    attachments?: FileAttachment[];
+    fileIds?: string[];
+    modelFileIds?: string[];
+    createdAt?: string;
+};
+
 export type ChatMessage = {
     id: string;
     role: "user" | "assistant" | "error";
@@ -59,6 +69,7 @@ export type PendingApproval = {
 
 export type SessionSnapshot = {
     sessionId: string | null;
+    inbox: InboxItem[];
     messages: ChatMessage[];
     loading: boolean;
     running: boolean;
@@ -221,4 +232,6 @@ export type StreamEvent =
     | { type: "llm.approval_required"; approval: PendingApproval }
     | { type: "llm.usage"; usage: Usage }
     | { type: "llm.done"; reason: string; usage?: Usage }
-    | { type: "llm.error"; code?: string; message: string };
+    | { type: "llm.error"; code?: string; message: string }
+    | { type: "inbox.changed" }
+    | { type: "inbox.steered"; item: InboxItem };

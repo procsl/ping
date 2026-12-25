@@ -1,8 +1,9 @@
 import { createJsonRequester, type HttpClientOptions } from "./http";
-import { parsePendingApproval } from "./protocol";
+import { parseInboxList, parsePendingApproval } from "./protocol";
 import type {
     MessagePartView,
     MessageView,
+    InboxItem,
     SessionConfigInput,
     SessionConfigView,
     SessionPage,
@@ -40,6 +41,22 @@ export interface SessionApi {
     state(sessionId: string): Promise<SessionState>;
 
     findMessages(sessionId: string): Promise<MessageView[]>;
+
+    inbox(sessionId: string): Promise<InboxItem[]>;
+
+    addInbox(sessionId: string, input: {
+        text: string;
+        fileIds?: string[];
+        modelFileIds?: string[];
+        delivery: "queue" | "steer";
+        first?: boolean;
+    }): Promise<InboxItem[]>;
+
+    inboxAction(sessionId: string, input: {
+        itemId: string;
+        action: "remove" | "undo" | "reorder" | "to_queue" | "steer_now";
+        orderedIds?: string[];
+    }): Promise<InboxItem[]>;
 }
 
 export type SessionApiOptions = HttpClientOptions;
@@ -128,6 +145,34 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
                 `${sessionPath(sessionId)}/messages`,
             );
             return wire.map(toMessageView);
+        },
+        async inbox(sessionId) {
+            const wire = await request<unknown>(`${sessionPath(sessionId)}/inbox`);
+            return parseInboxList(wire);
+        },
+        async addInbox(sessionId, input) {
+            const wire = await request<unknown>(`${sessionPath(sessionId)}/inbox`, {
+                method: "POST",
+                body: JSON.stringify({
+                    text: input.text,
+                    ...(input.fileIds?.length ? {file_ids: input.fileIds} : {}),
+                    ...(input.modelFileIds?.length ? {model_file_ids: input.modelFileIds} : {}),
+                    delivery: input.delivery,
+                    first: input.first === true,
+                }),
+            });
+            return parseInboxList(wire);
+        },
+        async inboxAction(sessionId, input) {
+            const wire = await request<unknown>(`${sessionPath(sessionId)}/inbox/action`, {
+                method: "POST",
+                body: JSON.stringify({
+                    item_id: input.itemId,
+                    action: input.action,
+                    ...(input.orderedIds ? {ordered_ids: input.orderedIds} : {}),
+                }),
+            });
+            return parseInboxList(wire);
         },
     };
 }

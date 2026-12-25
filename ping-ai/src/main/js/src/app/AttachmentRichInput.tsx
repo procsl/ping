@@ -15,6 +15,7 @@ import {
     $isElementNode,
     $isRangeSelection,
     COMMAND_PRIORITY_CRITICAL,
+    KEY_ENTER_COMMAND,
     PASTE_COMMAND,
     type LexicalNode,
 } from "lexical";
@@ -26,19 +27,51 @@ import {
 } from "./attachmentMentions";
 import {AudioIcon, CloseIcon, FileTextIcon, ImageIcon, VideoIcon} from "./icons";
 
-export default function AttachmentRichInput({mobile, placeholder}: {mobile: boolean; placeholder?: string}) {
+export default function AttachmentRichInput({mobile, placeholder, busy, onFollowUpKey}: {
+    mobile: boolean;
+    placeholder?: string;
+    busy?: boolean;
+    onFollowUpKey?: (mode: "queue" | "steer", first: boolean) => void;
+}) {
     return (
         <LexicalComposerInput
             aria-label="消息输入框"
             className="max-h-56 min-h-[40px] w-full overflow-y-auto text-[15px] leading-[24px] text-[var(--fg)] sm:min-h-[52px] sm:text-[14px] sm:leading-[22px]"
             placeholder={placeholder ?? "给 Agent 发消息..."}
-            submitMode={mobile ? "none" : "enter"}
+            submitMode={mobile || busy ? "none" : "enter"}
             formatter={attachmentFormatter}
             directiveChip={AttachmentMentionChip}
         >
             <PastedAttachmentPlugin/>
+            {busy && onFollowUpKey && <FollowUpEnterPlugin onFollowUp={onFollowUpKey}/>}
         </LexicalComposerInput>
     );
+}
+
+function FollowUpEnterPlugin({onFollowUp}: {onFollowUp: (mode: "queue" | "steer", first: boolean) => void}) {
+    const [editor] = useLexicalComposerContext();
+    const ref = useRef(onFollowUp);
+    ref.current = onFollowUp;
+
+    useEffect(() => {
+        return editor.registerCommand(KEY_ENTER_COMMAND, event => {
+            const keyEvent = event as KeyboardEvent | null;
+            if (keyEvent?.isComposing || keyEvent?.keyCode === 229 || keyEvent?.shiftKey) {
+                return false;
+            }
+            keyEvent?.preventDefault();
+            if (keyEvent?.ctrlKey || keyEvent?.metaKey) {
+                ref.current("queue", false);
+            } else if (keyEvent?.altKey) {
+                ref.current("queue", true);
+            } else {
+                ref.current("steer", false);
+            }
+            return true;
+        }, COMMAND_PRIORITY_CRITICAL);
+    }, [editor]);
+
+    return null;
 }
 
 function AttachmentMentionChip({directiveType, label}: DirectiveChipProps) {

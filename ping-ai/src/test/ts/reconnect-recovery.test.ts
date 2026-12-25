@@ -1043,3 +1043,66 @@ test("音频 WAV 编码与非原生音频/视频识别为模型预处理提供�
     assert.equal(isVideoMedia("video/mp4"), true);
     assert.equal(isVideoMedia("audio/mp4"), false);
 });
+
+test("收件箱 InboxItem 与流式 inbox.steered 事件解析为驼峰结构", async () => {
+    const {parseInboxItem, parseInboxList, parseStreamEvent} =
+        await import("../../main/js/src/sdk/protocol");
+    const item = parseInboxItem({
+        id: "q1", text: "排队2", delivery: "steer",
+        file_ids: ["f1"], model_file_ids: ["m1"], created_at: "2026-12-25T10:00:00Z",
+        attachments: [{id: "f1", name: "a.png", content_type: "image/png", size: 120}],
+    });
+    assert.equal(item?.delivery, "steer");
+    assert.equal(item?.attachments?.[0]?.contentType, "image/png");
+    assert.deepEqual(item?.modelFileIds, ["m1"]);
+    assert.equal(parseInboxList([null, {text: "no-id"}, item]).length, 1);
+
+    const ev = parseStreamEvent({type: "inbox.steered", payload: {item: {
+        id: "s2", text: "引导", delivery: "steer", attachments: [],
+    }}});
+    assert.equal(ev?.type, "inbox.steered");
+    assert.equal(parseStreamEvent({type: "inbox.changed", payload: {count: 1}})?.type, "inbox.changed");
+});
+
+test("SessionManager 收件箱操作与快照 inbox 同步（含 undo 取回条目）", async () => {
+    const {SessionManager} = await import("../../main/js/src/sdk/session-manager");
+    let current = [{id: "i1", text: "排1", delivery: "queue"}, {id: "i2", text: "排2", delivery: "queue"}];
+    const actions: unknown[] = [];
+    const api = {
+        findMessages: async () => [],
+        state: async () => ({status: "IDLE", stopReason: null, pendingApproval: null}),
+        inbox: async () => [...current],
+        addInbox: async (_sid: string, body: {text: string}) => {
+            current = [...current, {id: "i3", text: body.text, delivery: "queue"}];
+            return [...current];
+        },
+        inboxAction: async (_sid: string, body: {itemId: string; action: string}) => {
+            actions.push(body);
+            current = current.filter(item => item.id !== body.itemId);
+            return [...current];
+        },
+    };
+    const channel = {
+        open: async () => undefined,
+        close: () => undefined,
+        onConnectionChange: () => () => undefined,
+        request: async () => undefined,
+        async *stream() { /* empty */ },
+    };
+    const manager = new SessionManager({api: api as never, channel: channel as never, reconnectIntervalMs: 5});
+    try {
+        await manager.loadSession("s1");
+        await new Promise(r => setTimeout(r, 20));
+        assert.equal(manager.getSnapshot().inbox.length, 2);
+
+        await manager.queueOrSteer("s1", "排3", [], undefined, "queue");
+        assert.equal(manager.getSnapshot().inbox.length, 3);
+
+        const undone = await manager.inboxAction("i1", "undo");
+        assert.equal(undone?.text, "排1");
+        assert.equal(manager.getSnapshot().inbox.some(i => i.id === "i1"), false);
+        assert.deepEqual(actions[0], {itemId: "i1", action: "undo", orderedIds: undefined});
+    } finally {
+        manager.close();
+    }
+});

@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.ai.api;
 
+import cn.procsl.ping.boot.ai.core.InboxItem;
 import cn.procsl.ping.boot.ai.core.MediaFileService;
 import cn.procsl.ping.boot.ai.core.ServiceException;
 import cn.procsl.ping.boot.ai.core.SessionManager;
@@ -120,6 +121,58 @@ public class SessionController {
             body == null ? null : body.modelName(),
             body == null ? null : body.toolConfirmations(),
             body == null ? null : body.reasoningEffort());
+    }
+
+    @GetMapping("/{sessionId}/inbox")
+    public List<InboxItemView> inbox(@PathVariable String sessionId) {
+        return inboxViews(sessions.inbox(sessionId));
+    }
+
+    @PostMapping("/{sessionId}/inbox")
+    public List<InboxItemView> addInbox(@PathVariable String sessionId,
+                                        @RequestBody InboxAddRequest body) {
+        return inboxViews(sessions.addInbox(
+            sessionId,
+            body == null ? null : body.text(),
+            body == null ? null : body.fileIds(),
+            body == null ? null : body.modelFileIds(),
+            body == null ? null : body.delivery(),
+            body != null && Boolean.TRUE.equals(body.first())));
+    }
+
+    @PostMapping("/{sessionId}/inbox/action")
+    public List<InboxItemView> inboxAction(@PathVariable String sessionId,
+                                           @RequestBody InboxActionRequest body) {
+        return inboxViews(sessions.inboxAction(
+            sessionId,
+            body == null ? null : body.itemId(),
+            body == null ? null : body.action(),
+            body == null ? null : body.orderedIds()));
+    }
+
+    private List<InboxItemView> inboxViews(List<InboxItem> items) {
+        return items.stream()
+            .map(item -> new InboxItemView(
+                item.id(), item.text(), item.delivery(),
+                files.describe(item.fileIds()).stream()
+                    .map(info -> new FileAttachmentView(
+                        info.id(), info.name(), info.contentType(), info.size()))
+                    .toList(),
+                item.fileIds(), item.modelFileIds(), item.createdAt()))
+            .toList();
+    }
+
+    public record InboxAddRequest(String text, List<String> fileIds, List<String> modelFileIds,
+                                  String delivery, Boolean first) {
+    }
+
+    public record InboxActionRequest(String itemId, String action, List<String> orderedIds) {
+    }
+
+    public record InboxItemView(String id, String text, String delivery,
+                                List<FileAttachmentView> attachments,
+                                List<String> fileIds, List<String> modelFileIds,
+                                String createdAt) {
     }
 
     @GetMapping("/{sessionId}/messages")
