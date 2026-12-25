@@ -781,3 +781,22 @@ test("session-api 会话模型与思考等级配置按 snake_case 传输与解�
         reasoning_effort: "high",
     }]);
 });
+
+test("主题预设与 index.html 防闪烁脚本白名单一致，ThemeSwitcher 可正常渲染", async () => {
+    const {readFileSync} = await import("node:fs");
+    const palettesModule = await import("../../main/js/src/app/theme/palettes");
+    const html = readFileSync("src/main/js/index.html", "utf8");
+    for (const item of palettesModule.PALETTES) {
+        assert.ok(html.includes(`"${item.id}"`), `index.html 内联脚本应包含配色 ${item.id}`);
+        assert.ok(item.swatches.every(color => /^#[0-9a-f]{6}$/i.test(color)));
+    }
+    assert.ok(html.includes(palettesModule.PALETTE_STORAGE_KEY));
+    assert.ok(html.includes(palettesModule.MODE_STORAGE_KEY));
+
+    const {createElement: h} = await import("react");
+    const {renderToStaticMarkup} = await import("react-dom/server");
+    const {AppThemeProvider} = await import("../../main/js/src/app/theme/ThemeProvider");
+    const ThemeSwitcher = (await import("../../main/js/src/app/ThemeSwitcher")).default;
+    const htmlOut = renderToStaticMarkup(h(AppThemeProvider, null, h(ThemeSwitcher, null)));
+    assert.ok(htmlOut.includes('aria-label="切换主题"'), htmlOut);
+});
