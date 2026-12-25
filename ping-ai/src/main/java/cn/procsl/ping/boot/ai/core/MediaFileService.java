@@ -1,9 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
 
 import cn.procsl.ping.boot.ai.domain.AiFile;
-import cn.procsl.ping.boot.ai.domain.SessionEvent;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import org.springframework.ai.content.Media;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -48,8 +45,8 @@ public class MediaFileService {
 
     public static final String FILE_IDS_METADATA = "ping.ai.file_ids";
     public static final String MODEL_FILE_IDS_METADATA = "ping.ai.model_file_ids";
-    public static final int MAX_FILES_PER_MESSAGE = 10;
-    public static final long DEFAULT_MAX_FILE_SIZE = 20L * 1024 * 1024;
+    private static final int MAX_FILES_PER_MESSAGE = 10;
+    private static final long DEFAULT_MAX_FILE_SIZE = 20L * 1024 * 1024;
 
     private static final int MAX_IMAGE_DIMENSION = 2000;
     private static final int MAX_IMAGE_BASE64_BYTES = 5 * 1024 * 1024;
@@ -76,19 +73,20 @@ public class MediaFileService {
 
     private final JpaRepository<AiFile, String> files;
     private final long maxFileSize;
-
-    @PersistenceContext
-    private EntityManager entityManager;
+    private final MediaFileQueryGateway queryGateway;
 
     @Autowired
     public MediaFileService(JpaRepository<AiFile, String> files,
-                            @Value("${ping.ai.file.max-size:20MB}") DataSize maxFileSize) {
-        this(files, maxFileSize.toBytes());
+                            @Value("${ping.ai.file.max-size:20MB}") DataSize maxFileSize,
+                            MediaFileQueryGateway queryGateway) {
+        this(files, maxFileSize.toBytes(), queryGateway);
     }
 
-    public MediaFileService(JpaRepository<AiFile, String> files, long maxFileSize) {
+    public MediaFileService(JpaRepository<AiFile, String> files, long maxFileSize,
+                            MediaFileQueryGateway queryGateway) {
         this.files = Objects.requireNonNull(files, "files 不能为空");
         this.maxFileSize = maxFileSize > 0 ? maxFileSize : DEFAULT_MAX_FILE_SIZE;
+        this.queryGateway = Objects.requireNonNull(queryGateway, "queryGateway 不能为空");
     }
 
     public FileInfo store(String originalFilename, String contentType, byte[] data) {
@@ -101,9 +99,9 @@ public class MediaFileService {
         }
         String normalizedType = normalizeContentType(contentType, originalFilename);
         String digest = sha256(data);
-        String existingId = findReusableId(digest, normalizedType);
-        if (existingId != null) {
-            return toInfo(find(existingId));
+        FileInfo reusable = queryGateway.findReusable(digest, normalizedType);
+        if (reusable != null) {
+            return reusable;
         }
         AiFile entity = new AiFile();
         entity.setId(UUID.randomUUID().toString());
@@ -115,20 +113,6 @@ public class MediaFileService {
         entity.setData(data);
         files.save(entity);
         return toInfo(entity);
-    }
-
-    private String findReusableId(String digest, String contentType) {
-        if (entityManager == null) {
-            return null;
-        }
-        List<String> found = entityManager.createQuery(
-                "select f.id from AiFile f where f.sha256 = :sha and f.contentType = :type order by f.createdAt desc",
-                String.class)
-            .setParameter("sha", digest)
-            .setParameter("type", contentType)
-            .setMaxResults(1)
-            .getResultList();
-        return found.isEmpty() ? null : found.get(0);
     }
 
     @Transactional(readOnly = true)
@@ -149,22 +133,7 @@ public class MediaFileService {
         if (ids.isEmpty()) {
             return List.of();
         }
-        List<FileInfo> found = new ArrayList<>();
-        if (entityManager != null) {
-            List<Object[]> rows = entityManager.createQuery(
-                    "select f.id, f.fileName, f.contentType, f.size, f.sha256, f.createdAt "
-                        + "from AiFile f where f.id in :ids", Object[].class)
-                .setParameter("ids", ids)
-                .getResultList();
-            for (Object[] row : rows) {
-                found.add(new FileInfo((String) row[0], (String) row[1], (String) row[2],
-                    ((Number) row[3]).longValue(), (String) row[4], (Instant) row[5]));
-            }
-        } else {
-            for (AiFile file : files.findAllById(ids)) {
-                found.add(toInfo(file));
-            }
-        }
+        List<FileInfo> found = queryGateway.describeMetadata(ids);
         Map<String, FileInfo> byId = new HashMap<>();
         for (FileInfo info : found) {
             byId.put(info.id(), info);
@@ -281,10 +250,6 @@ public class MediaFileService {
             }
         }
         return new ModelPayload(List.copyOf(media), List.copyOf(notes));
-    }
-
-    public List<Media> toModelMedia(List<String> fileIds) {
-        return toModelPayload(fileIds, fileIds, Set.of("image", "audio", "pdf")).media();
     }
 
     public static List<String> fileIdsOf(Map<String, Object> metadata) {
@@ -452,14 +417,11 @@ public class MediaFileService {
     }
 
     private boolean isReferenced(String fileId) {
-        if (entityManager == null) {
-            return false;
-        }
-        Long count = entityManager.createQuery(
-                "select count(e) from SessionEvent e where e.eventJson like :pattern", Long.class)
-            .setParameter("pattern", "%" + fileId + "%")
-            .getSingleResult();
-        return count != null && count > 0;
+        return queryGateway.isReferenced(fileId);
+    }
+
+    long maxFileSize() {
+        return maxFileSize;
     }
 
     private static void requireSupportedType(FileInfo info) {
@@ -577,7 +539,7 @@ public class MediaFileService {
         return new ServiceException(400, "INVALID_ARGUMENT", message);
     }
 
-    public static boolean isVideoType(String contentType) {
+    private static boolean isVideoType(String contentType) {
         return contentType != null && contentType.startsWith("video/");
     }
 

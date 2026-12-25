@@ -1,9 +1,9 @@
 package cn.procsl.ping.boot.ai.config;
 
 import cn.procsl.ping.boot.ai.core.ToolErrors;
-import cn.procsl.ping.boot.ai.domain.JpaSessionRepository;
 import org.springaicommunity.session.turn.TurnService;
 import org.springframework.ai.session.DefaultSessionService;
+import org.springframework.ai.session.SessionRepository;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.context.annotation.Bean;
@@ -17,7 +17,7 @@ import java.util.Objects;
 public class RuntimeConfig {
 
     @Bean
-    public SessionService sessionService(JpaSessionRepository sessionRepository) {
+    public SessionService sessionService(SessionRepository sessionRepository) {
         return DefaultSessionService.builder()
             .sessionRepository(sessionRepository)
             .defaultTimeToLive(Duration.ofDays(30))

@@ -24,11 +24,14 @@ public class WriteTool {
     public String write(
         @ToolParam(description = "文件路径，相对工作区或绝对路径") String filePath,
         @ToolParam(description = "要写入的完整文本内容") String content) {
+        if (content == null) {
+            throw new IllegalArgumentException("content 不能为空");
+        }
         Path file = workspace.resolve(filePath);
         if (Files.isDirectory(file)) {
             throw new IllegalArgumentException("目标是目录，无法写入: " + filePath);
         }
-        String text = content == null ? "" : content;
+        String text = content;
         try {
             Path parent = file.getParent();
             if (parent != null) {

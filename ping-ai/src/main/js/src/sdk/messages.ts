@@ -25,15 +25,23 @@ export function addToolCall(messages: ChatMessage[],
                             tool: ToolCall): ChatMessage[] {
     return updateMessage(messages, assistantId, message => {
         const parts = message.parts ?? [];
-        const exists = message.tools.some(item => item.id === tool.id);
-        const hasPart = exists && parts.some(part =>
+        const index = message.tools.findIndex(item => item.id === tool.id);
+        const merged = index >= 0
+            ? {
+                ...message.tools[index],
+                ...tool,
+                result: tool.result ?? message.tools[index].result,
+                isError: tool.isError ?? message.tools[index].isError,
+            }
+            : tool;
+        const tools = index >= 0
+            ? message.tools.map((item, i) => i === index ? merged : item)
+            : [...message.tools, merged];
+        const hasPart = index >= 0 && parts.some(part =>
             part.type === "tool" && part.toolId === tool.id);
         return {
             ...message,
-            tools: [
-                ...message.tools.filter(item => item.id !== tool.id),
-                tool,
-            ],
+            tools,
             parts: hasPart ? parts : [...parts, {type: "tool", toolId: tool.id}],
         };
     });

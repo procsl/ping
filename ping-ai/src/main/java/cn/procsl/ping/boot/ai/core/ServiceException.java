@@ -7,7 +7,11 @@ public class ServiceException extends RuntimeException {
     private final String code;
 
     public ServiceException(int statusCode, String code, String message) {
-        super(message);
+        this(statusCode, code, message, null);
+    }
+
+    public ServiceException(int statusCode, String code, String message, Throwable cause) {
+        super(message, cause);
         this.statusCode = statusCode;
         this.code = code;
     }

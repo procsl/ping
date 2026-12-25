@@ -24,16 +24,11 @@ public record Exchange(
     Requester requester
 ) {
 
-    /** 服务端会话标识，用于定位客户端。 */
-    public String sessionId() {
-        return parameters.sessionId();
-    }
-
     /**
      * 只读请求参数。业务方法可以声明这个类型来获取会话标识和原始请求信息，
      * 但拿不到 {@link Writer}。
      *
-     * @param sessionId 服务端会话标识
+     * @param connectionId 客户端连接标识
      * @param requestId 请求 id；响应帧会原样带回
      * @param method    逻辑方法
      * @param path      请求路径
@@ -42,7 +37,7 @@ public record Exchange(
      * @param pathVariables 从 path 模板解析出的路径参数
      */
     public record Parameters(
-        String sessionId,
+        String connectionId,
         String requestId,
         String method,
         String path,
@@ -57,9 +52,9 @@ public record Exchange(
         }
 
         /** 兼容不需要路径参数的调用方。 */
-        public Parameters(String sessionId, String requestId, String method,
+        public Parameters(String connectionId, String requestId, String method,
                           String path, Map<String, String> headers, JsonNode body) {
-            this(sessionId, requestId, method, path, headers, body, Map.of());
+            this(connectionId, requestId, method, path, headers, body, Map.of());
         }
     }
 

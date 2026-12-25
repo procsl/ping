@@ -136,6 +136,9 @@ public class AgentConfigService {
         }
         String name = requireText(command.name(), "name");
         String avatar = value(command.avatar());
+        if (name.length() > 100) {
+            throw invalid("name 长度不能超过 100");
+        }
         if (avatar.length() > 1024) {
             throw invalid("avatar 长度不能超过 1024");
         }

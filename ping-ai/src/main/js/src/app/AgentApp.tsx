@@ -9,10 +9,13 @@ import {createConfigApi,
     createMediaAttachmentAdapter,
     createSessionApi,
     createSessionManager,
+    readAttachmentModelMeta,
     toThreadMessage,
     type AgentConfigView,
     type FileAttachment,
     type ModelConfigView,
+    type SessionConfigInput,
+    type SessionConfigView,
     type SessionView} from "../sdk";
 import type {ProviderCatalogGroup} from "../sdk";
 import { WebSocketChannel } from "../channel/websocketChannel";
@@ -149,25 +152,25 @@ export default function AgentApp() {
     }, [loadConfig]);
 
     useEffect(() => {
-        let cancelled = false;
-        configApi.fetchModelCatalog().then(groups => {
-            if (!cancelled) {
-                setCatalogGroups(groups);
-            }
-        }).catch(() => {});
-        return () => {
-            cancelled = true;
-        };
-    }, [configApi]);
-
-    useEffect(() => {
         void loadSessions()
-            .then(items => {
+            .then(async items => {
                 const fromUrl = new URLSearchParams(window.location.search).get("session");
                 const stored = localStorage.getItem("ping-ai-session");
-                const selected = items.find(item => item.id === fromUrl)
-                    ?? items.find(item => item.id === stored)
-                    ?? items[0];
+                let chosen = items.find(item => item.id === fromUrl)
+                    ?? items.find(item => item.id === stored);
+                const candidateId = fromUrl ?? stored;
+                if (!chosen && candidateId) {
+                    try {
+                        const found = await sdk.findSession(candidateId);
+                        if (found?.id) {
+                            setSessions(previous => previous.some(item => item.id === found.id)
+                                ? previous : [found, ...previous]);
+                            chosen = found;
+                        }
+                    } catch {
+                    }
+                }
+                const selected = chosen ?? items[0];
                 if (!selected) {
                     return;
                 }
@@ -260,26 +263,31 @@ export default function AgentApp() {
             const next = remaining[0];
             remember(next?.id ?? null);
             if (next) {
-                await sdk.loadSession(next.id);
+                await Promise.all([sdk.loadSession(next.id), loadSessionModelSettings(next.id)]);
             } else {
                 sdk.clearSession();
             }
         } catch (e) {
             setError(String(e));
         }
-    }, [remember, sessions, sdk]);
+    }, [loadSessionModelSettings, remember, sessions, sdk]);
 
     const branchFromMessage = useCallback(async (messageId: string) => {
+        const originSessionId = currentIdRef.current;
         try {
             const created = await sdk.branchFromMessage(messageId);
-            setSessions(previous => [created, ...previous]);
-            remember(created.id);
+            setSessions(previous => previous.some(item => item.id === created.id)
+                ? previous : [created, ...previous]);
             setSidebarOpen(false);
             setError("");
+            if (currentIdRef.current === originSessionId) {
+                remember(created.id);
+                await loadSessionModelSettings(created.id);
+            }
         } catch (e) {
             setError(String(e));
         }
-    }, [remember, sdk]);
+    }, [loadSessionModelSettings, remember, sdk]);
 
     const rewindToMessage = useCallback(async (messageId: string) => {
         try {
@@ -287,6 +295,7 @@ export default function AgentApp() {
             setError("");
         } catch (e) {
             setError(String(e));
+            throw e;
         }
     }, [sdk]);
 
@@ -322,20 +331,18 @@ export default function AgentApp() {
                 const created = await createSession();
                 sessionId = created.id;
             }
-            const attachments: FileAttachment[] = (message.attachments ?? []).map(item => ({
-                id: item.id,
-                name: item.name,
-                contentType: item.contentType ?? "application/octet-stream",
-                size: (item as {size?: number}).size ?? 0,
-            }));
-            const fileIds = attachments.map(item => item.id);
-            const rawAttachments = message.attachments ?? [];
-            const modelFileIds = rawAttachments.flatMap(item => {
-                const custom = (item as {modelFileIds?: unknown}).modelFileIds;
-                return Array.isArray(custom)
-                    ? custom.filter((id): id is string => typeof id === "string")
-                    : [item.id];
+            const attachments: FileAttachment[] = (message.attachments ?? []).map(item => {
+                const meta = readAttachmentModelMeta(item, item.id);
+                return {
+                    id: item.id,
+                    name: item.name,
+                    contentType: item.contentType ?? "application/octet-stream",
+                    size: meta.size,
+                };
             });
+            const fileIds = attachments.map(item => item.id);
+            const modelFileIds = (message.attachments ?? []).flatMap(item =>
+                readAttachmentModelMeta(item, item.id).modelFileIds);
             const hasDerived = modelFileIds.length !== fileIds.length
                 || modelFileIds.some((id, idx) => id !== fileIds[idx]);
             await sdk.chat(
@@ -368,10 +375,8 @@ export default function AgentApp() {
                 sent.push(await attachmentAdapter.send(item as Parameters<typeof attachmentAdapter.send>[0]));
             }
             const fileIds = sent.map(item => item.id);
-            const customIds = sent.flatMap(item => {
-                const ids = (item as {modelFileIds?: unknown}).modelFileIds;
-                return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [item.id];
-            });
+            const customIds = sent.flatMap(item =>
+                readAttachmentModelMeta(item, item.id).modelFileIds);
             const hasDerived = customIds.length !== fileIds.length
                 || customIds.some((id, idx) => id !== fileIds[idx]);
             await sdk.queueOrSteer(
@@ -440,6 +445,68 @@ export default function AgentApp() {
     };
     const configSaveChainRef = useRef<Promise<void>>(Promise.resolve());
 
+    const applyConfirmedConfig = useCallback((sessionId: string, saved: SessionConfigView) => {
+        if (currentIdRef.current !== sessionId) {
+            return;
+        }
+        const nextModelId = saved.modelId ?? null;
+        const nextModelName = nextModelId === null ? null : saved.modelName ?? null;
+        const nextEffort = saved.reasoningEffort || "default";
+        modelSettingsRef.current = {
+            modelId: nextModelId,
+            modelName: nextModelName,
+            reasoningEffort: nextEffort,
+        };
+        setSelectedModelId(nextModelId);
+        setSelectedModelName(nextModelName);
+        setReasoningEffort(nextEffort);
+        if (nextModelId === null) {
+            localStorage.removeItem("ping-ai-model");
+            localStorage.removeItem("ping-ai-model-name");
+        } else {
+            localStorage.setItem("ping-ai-model", String(nextModelId));
+            if (nextModelName) {
+                localStorage.setItem("ping-ai-model-name", nextModelName);
+            } else {
+                localStorage.removeItem("ping-ai-model-name");
+            }
+        }
+        localStorage.setItem("ping-ai-reasoning", nextEffort);
+        if (saved.agentId !== null) {
+            setSelectedAgentId(saved.agentId);
+            localStorage.setItem("ping-ai-agent", String(saved.agentId));
+        }
+        setSessions(previous => previous.map(item =>
+            item.id === sessionId ? {...item, agentId: saved.agentId} : item));
+    }, []);
+
+    const saveSessionConfigViaQueue = useCallback((sessionId: string, input: Partial<SessionConfigInput>) => {
+        const run = configSaveChainRef.current.then(async () => {
+            const current = await sdk.sessionConfig(sessionId);
+            const saved = await sdk.updateSessionConfig(sessionId, {
+                agentId: input.agentId !== undefined ? input.agentId : current.agentId,
+                modelId: input.modelId !== undefined ? input.modelId : current.modelId ?? null,
+                modelName: input.modelName !== undefined ? input.modelName : current.modelName,
+                reasoningEffort: input.reasoningEffort !== undefined
+                    ? input.reasoningEffort : current.reasoningEffort ?? "default",
+                toolConfirmations: input.toolConfirmations !== undefined
+                    ? input.toolConfirmations : current.toolConfirmations,
+            });
+            applyConfirmedConfig(sessionId, saved);
+            return saved;
+        });
+        configSaveChainRef.current = run.then(() => undefined, () => undefined);
+        return run;
+    }, [applyConfirmedConfig, sdk]);
+
+    const reconcileSessionConfig = useCallback(async (sessionId: string) => {
+        try {
+            const actual = await sdk.sessionConfig(sessionId);
+            applyConfirmedConfig(sessionId, actual);
+        } catch {
+        }
+    }, [applyConfirmedConfig, sdk]);
+
     const applyModelSettings = useCallback((patch: {
         modelId?: number | null;
         modelName?: string | null;
@@ -452,9 +519,6 @@ export default function AgentApp() {
             reasoningEffort: patch.reasoningEffort !== undefined
                 ? patch.reasoningEffort : current.reasoningEffort,
         };
-        if (patch.modelId !== undefined && patch.modelId === null) {
-            next.modelName = null;
-        }
         if (next.modelId === null) {
             next.modelName = null;
         }
@@ -462,65 +526,33 @@ export default function AgentApp() {
         setSelectedModelId(next.modelId);
         setSelectedModelName(next.modelName);
         setReasoningEffort(next.reasoningEffort);
-        if (next.modelId === null) {
-            localStorage.removeItem("ping-ai-model");
-            localStorage.removeItem("ping-ai-model-name");
-        } else {
-            localStorage.setItem("ping-ai-model", String(next.modelId));
-            if (next.modelName) {
-                localStorage.setItem("ping-ai-model-name", next.modelName);
-            } else {
-                localStorage.removeItem("ping-ai-model-name");
-            }
-        }
-        localStorage.setItem("ping-ai-reasoning", next.reasoningEffort);
 
         const sessionId = currentIdRef.current;
         if (!sessionId) {
             return;
         }
-        const run = configSaveChainRef.current.then(async () => {
-            try {
-                const config = await sdk.sessionConfig(sessionId);
-                await sdk.updateSessionConfig(sessionId, {
-                    agentId: config.agentId,
-                    modelId: next.modelId,
-                    modelName: next.modelName,
-                    reasoningEffort: next.reasoningEffort,
-                    toolConfirmations: config.toolConfirmations,
-                });
-            } catch (e) {
-                setError(String(e));
-            }
+        void saveSessionConfigViaQueue(sessionId, {
+            modelId: next.modelId,
+            modelName: next.modelName,
+            reasoningEffort: next.reasoningEffort,
+        }).catch(async e => {
+            setError(String(e));
+            await reconcileSessionConfig(sessionId);
         });
-        configSaveChainRef.current = run.catch(() => {});
-    }, [sdk]);
+    }, [reconcileSessionConfig, saveSessionConfigViaQueue]);
 
     const handleComposerAgentChange = useCallback((nextAgentId: number) => {
         setSelectedAgentId(nextAgentId);
-        localStorage.setItem("ping-ai-agent", String(nextAgentId));
         const sessionId = currentIdRef.current;
         if (!sessionId) {
+            localStorage.setItem("ping-ai-agent", String(nextAgentId));
             return;
         }
-        setSessions(previous => previous.map(item =>
-            item.id === sessionId ? {...item, agentId: nextAgentId} : item));
-        const run = configSaveChainRef.current.then(async () => {
-            try {
-                const current = await sdk.sessionConfig(sessionId);
-                await sdk.updateSessionConfig(sessionId, {
-                    agentId: nextAgentId,
-                    modelId: current.modelId ?? null,
-                    modelName: current.modelName ?? null,
-                    reasoningEffort: current.reasoningEffort ?? "default",
-                    toolConfirmations: current.toolConfirmations,
-                });
-            } catch (cause) {
-                setError(String(cause));
-            }
+        void saveSessionConfigViaQueue(sessionId, {agentId: nextAgentId}).catch(async cause => {
+            setError(String(cause));
+            await reconcileSessionConfig(sessionId);
         });
-        configSaveChainRef.current = run.catch(() => {});
-    }, [sdk]);
+    }, [reconcileSessionConfig, saveSessionConfigViaQueue]);
 
     const handleModelChange = useCallback((nextModelId: number | null, nextModelName: string | null) => {
         applyModelSettings({modelId: nextModelId, modelName: nextModelName});
@@ -543,38 +575,29 @@ export default function AgentApp() {
         void fetchCatalog(false).catch(() => undefined);
     }, [fetchCatalog]);
 
-    const handleConfigReload = useCallback(async () => {
+    const handleAgentsChanged = useCallback(async () => {
+        await loadConfig();
+    }, [loadConfig]);
+
+    const handleModelsChanged = useCallback(async () => {
         await loadConfig();
         try {
             const groups = await configApi.fetchModelCatalog(true);
             setCatalogGroups(groups);
         } catch {
-            // 保留旧目录缓存
         }
     }, [configApi, loadConfig]);
 
-    const handleSessionConfigSaved = (agentId: number | null,
-                                     toolConfirmations: Record<string, boolean>,
-                                     modelId: number | null,
-                                     effort: string,
-                                     modelName: string | null) => {
-        setSelectedModelId(modelId);
-        setSelectedModelName(modelName);
-        setReasoningEffort(effort);
-        if (currentId) {
-            setSessions(previous => previous.map(session =>
-                session.id === currentId ? {...session, agentId} : session));
-            if (agentId !== null) {
-                setSelectedAgentId(agentId);
-                localStorage.setItem("ping-ai-agent", String(agentId));
-            }
+    const handleSessionConfigSaved = (saved: SessionConfigView) => {
+        if (currentId && currentIdRef.current === currentId) {
+            applyConfirmedConfig(currentId, saved);
             return;
         }
-        if (agentId !== null) {
-            setSelectedAgentId(agentId);
-            localStorage.setItem("ping-ai-agent", String(agentId));
+        if (saved.agentId !== null) {
+            setSelectedAgentId(saved.agentId);
+            localStorage.setItem("ping-ai-agent", String(saved.agentId));
         }
-        setDraftConfirmations(toolConfirmations);
+        setDraftConfirmations(saved.toolConfirmations);
     };
 
     return (
@@ -677,7 +700,8 @@ export default function AgentApp() {
                 agents={agents}
                 models={models}
                 onClose={() => setConfigOpen(false)}
-                onReload={handleConfigReload}
+                onAgentsChanged={handleAgentsChanged}
+                onModelsChanged={handleModelsChanged}
             />
             <SessionConfigDialog
                 open={sessionConfigOpen}
@@ -689,6 +713,7 @@ export default function AgentApp() {
                 initialAgentId={selectedAgentId}
                 initialToolConfirmations={draftConfirmations}
                 onClose={() => setSessionConfigOpen(false)}
+                onSaveConfig={saveSessionConfigViaQueue}
                 onSaved={handleSessionConfigSaved}
             />
             <ConfirmDialog

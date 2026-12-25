@@ -194,11 +194,13 @@ public class ChatClientFactory {
             builder.reasoningEffort(reasoningEffort);
         }
         OpenAiChatOptions options = builder.build();
-        return OpenAiChatModel.builder()
+        OpenAiChatModel.Builder modelBuilder = OpenAiChatModel.builder()
             .options(options)
-            .toolCallingManager(fixedManager)
-            .httpClientBuilderCustomizers(List.of(new SseCompletionGuard()))
-            .build();
+            .httpClientBuilderCustomizers(List.of(new SseCompletionGuard()));
+        if (fixedManager != null) {
+            modelBuilder.toolCallingManager(fixedManager);
+        }
+        return modelBuilder.build();
     }
 
     private static List<ToolCallback> callbacks(List<ToolCallbackProvider> providers) {

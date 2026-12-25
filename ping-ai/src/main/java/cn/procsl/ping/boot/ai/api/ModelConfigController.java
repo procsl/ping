@@ -7,7 +7,6 @@ import cn.procsl.ping.boot.ai.domain.ModelConfig;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -38,28 +37,28 @@ public class ModelConfigController {
     }
 
     @GetMapping
-    public List<ModelConfigView> list() {
+    public List<ModelConfigView> listModelConfigs() {
         return models.findAll().stream().map(ModelConfigController::view).toList();
     }
 
     @GetMapping("/{id}")
-    public ModelConfigView get(@PathVariable Long id) {
+    public ModelConfigView getModelConfig(@PathVariable Long id) {
         return view(models.find(id));
     }
 
     @GetMapping("/{id}/models")
-    public List<ProviderModelView> providerModels(@PathVariable Long id) {
+    public List<ProviderModelView> listModelsForConfig(@PathVariable Long id) {
         return toProviderModelViews(providerModels.listForConfig(id));
     }
 
     @PostMapping("/models")
-    public List<ProviderModelView> providerModels(
+    public List<ProviderModelView> queryProviderModelsForDraft(
         @RequestBody(required = false) ProviderModelService.ProviderModelQuery body) {
         return toProviderModelViews(providerModels.listForDraft(body));
     }
 
     @GetMapping("/catalog")
-    public List<ProviderCatalogGroupView> catalog(@RequestParam(defaultValue = "false") boolean refresh) {
+    public List<ProviderCatalogGroupView> listProviderModelCatalog(@RequestParam(defaultValue = "false") boolean refresh) {
         return providerModels.catalog(refresh).stream()
             .map(group -> new ProviderCatalogGroupView(
                 group.configId(), group.providerName(), group.baseUrl(),
@@ -68,21 +67,21 @@ public class ModelConfigController {
     }
 
     @PostMapping
-    public ResponseEntity<ModelConfigView> create(
+    public ResponseEntity<ModelConfigView> createModelConfig(
         @RequestBody(required = false) ModelConfigService.ModelCommand body) {
         ModelConfig created = models.create(body);
         return ResponseEntity.status(HttpStatus.CREATED).body(view(created));
     }
 
     @PutMapping("/{id}")
-    public ModelConfigView update(@PathVariable Long id,
+    public ModelConfigView updateModelConfig(@PathVariable Long id,
                                   @RequestBody(required = false) ModelConfigService.ModelCommand body) {
         return view(models.update(id, body));
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable Long id) {
+    public void deleteModelConfig(@PathVariable Long id) {
         models.delete(id);
     }
 
@@ -117,23 +116,6 @@ public class ModelConfigController {
             return "****";
         }
         return "****" + apiKey.substring(apiKey.length() - 4);
-    }
-
-    @ExceptionHandler(ServiceException.class)
-    public ResponseEntity<Map<String, Object>> handleServiceException(ServiceException error) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", error.getCode());
-        body.put("error_message", error.getMessage());
-        return ResponseEntity.status(error.getStatusCode()).body(body);
-    }
-
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, Object>> handleIllegalArgument(
-        IllegalArgumentException error) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", "INVALID_ARGUMENT");
-        body.put("error_message", error.getMessage());
-        return ResponseEntity.badRequest().body(body);
     }
 
     public record ModelConfigView(Long id, String name, String baseUrl, String model,

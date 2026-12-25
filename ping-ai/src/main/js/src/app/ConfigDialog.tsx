@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type {
     AgentConfigInput,
@@ -24,7 +24,8 @@ type Props = {
     agents: AgentConfigView[];
     models: ModelConfigView[];
     onClose: () => void;
-    onReload: () => Promise<void>;
+    onAgentsChanged: () => Promise<void>;
+    onModelsChanged: () => Promise<void>;
 };
 
 type Tab = "agents" | "models" | "tools";
@@ -46,7 +47,7 @@ type ModelDraft = {
 };
 
 type DeleteTarget = {
-    type: Tab;
+    type: "agents" | "models";
     id: number;
     name: string;
 };
@@ -79,7 +80,8 @@ export default function ConfigDialog({
     agents,
     models,
     onClose,
-    onReload,
+    onAgentsChanged,
+    onModelsChanged,
 }: Props) {
     const [tab, setTab] = useState<Tab>("agents");
     const [editingAgentId, setEditingAgentId] = useState<number | "new" | null>(null);
@@ -88,6 +90,7 @@ export default function ConfigDialog({
     const [modelDraft, setModelDraft] = useState<ModelDraft>(EMPTY_MODEL);
     const [providerModels, setProviderModels] = useState<ProviderModelView[]>([]);
     const [loadingModels, setLoadingModels] = useState(false);
+    const loadModelsSeqRef = useRef(0);
     const [toolConfigs, setToolConfigs] = useState<ToolConfigView[]>([]);
     const [savingTools, setSavingTools] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
@@ -174,7 +177,7 @@ export default function ConfigDialog({
             } else if (typeof editingAgentId === "number") {
                 await api.updateAgent(editingAgentId, input);
             }
-            await onReload();
+            await onAgentsChanged();
             setEditingAgentId(null);
         } catch (cause) {
             setError(messageOf(cause));
@@ -185,6 +188,7 @@ export default function ConfigDialog({
 
     const loadProviderModels = async (baseUrl: string, apiKey: string,
                                       configId: number | null, silent = false) => {
+        const seq = ++loadModelsSeqRef.current;
         if (!baseUrl.trim()) {
             if (!silent) {
                 setError("请先填写接口地址");
@@ -201,20 +205,30 @@ export default function ConfigDialog({
                 apiKey,
                 configId,
             });
+            if (seq !== loadModelsSeqRef.current) {
+                return;
+            }
             setProviderModels(list);
-            setModelDraft(current => {
-                if (current.model && list.some(item => item.id === current.model)) {
-                    return current;
-                }
-                return list.length > 0 ? {...current, model: list[0].id} : current;
-            });
+            if (!silent) {
+                setModelDraft(current => {
+                    if (current.model && list.some(item => item.id === current.model)) {
+                        return current;
+                    }
+                    return list.length > 0 ? {...current, model: list[0].id} : current;
+                });
+            }
         } catch (cause) {
+            if (seq !== loadModelsSeqRef.current) {
+                return;
+            }
             setProviderModels([]);
             if (!silent) {
                 setError(messageOf(cause));
             }
         } finally {
-            setLoadingModels(false);
+            if (seq === loadModelsSeqRef.current) {
+                setLoadingModels(false);
+            }
         }
     };
 
@@ -262,7 +276,7 @@ export default function ConfigDialog({
             } else if (typeof editingModelId === "number") {
                 await api.updateModel(editingModelId, input);
             }
-            await onReload();
+            await onModelsChanged();
             setEditingModelId(null);
         } catch (cause) {
             setError(messageOf(cause));
@@ -313,7 +327,11 @@ export default function ConfigDialog({
                     setEditingModelId(null);
                 }
             }
-            await onReload();
+            if (target.type === "agents") {
+                await onAgentsChanged();
+            } else {
+                await onModelsChanged();
+            }
         } catch (cause) {
             setError(messageOf(cause));
         }

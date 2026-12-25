@@ -1,5 +1,6 @@
 import {createContext, useCallback, useContext, useMemo, useState, type ReactNode} from "react";
 import MediaPreviewModal from "./MediaPreviewModal";
+import {createFileApi} from "../../sdk";
 import {fileIdFromUrl, type PreviewItem} from "./mediaTypes";
 
 type MediaPreviewApi = {
@@ -20,19 +21,15 @@ export function useMediaPreview(): MediaPreviewApi {
 
 export function MediaPreviewProvider({children}: {children: ReactNode}) {
     const [state, setState] = useState<{items: PreviewItem[]; index: number} | null>(null);
+    const fileApi = useMemo(() => createFileApi(), []);
 
     const hydrateMetadata = useCallback((target: PreviewItem, originalUrl: string) => {
-        const fileId = fileIdFromUrl(target.url);
+        const fileId = fileIdFromUrl(originalUrl);
         if (!fileId || target.contentType) {
             return;
         }
-        fetch(`/v1/ai/files/${encodeURIComponent(fileId)}/metadata`, {credentials: "same-origin"})
-            .then(res => (res.ok ? res.json() : null))
-            .then(raw => {
-                if (!raw || typeof raw !== "object") {
-                    return;
-                }
-                const record = raw as Record<string, unknown>;
+        fileApi.metadata(fileId)
+            .then(info => {
                 setState(current => {
                     if (!current) {
                         return current;
@@ -43,17 +40,16 @@ export function MediaPreviewProvider({children}: {children: ReactNode}) {
                         }
                         return {
                             ...item,
-                            name: item.name || (typeof record.name === "string" ? record.name : undefined),
-                            contentType: item.contentType
-                                || (typeof record.content_type === "string" ? record.content_type : undefined),
-                            size: item.size ?? (typeof record.size === "number" ? record.size : undefined),
+                            name: item.name || info.name,
+                            contentType: item.contentType || info.contentType,
+                            size: item.size ?? info.size,
                         };
                     });
                     return {...current, items: nextItems};
                 });
             })
             .catch(() => undefined);
-    }, []);
+    }, [fileApi]);
 
     const open = useCallback((item: PreviewItem, gallery?: PreviewItem[]) => {
         const list = gallery && gallery.length > 0 ? gallery : [item];

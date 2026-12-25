@@ -61,7 +61,7 @@ class ReadMediaToolTest {
         byte[] png = out.toByteArray();
         Files.write(tempDir.resolve("pic.png"), png);
 
-        MediaFileService files = new MediaFileService(inMemoryRepo(), 10_000_000L);
+        MediaFileService files = mediaFiles();
         ReadTool tool = new ReadTool(new ToolWorkspace(tempDir), files);
         String readResult = tool.read(null, tempDir.resolve("pic.png").toString(), null, null);
         assertTrue(readResult.contains("<media file_id=\""));
@@ -95,7 +95,7 @@ class ReadMediaToolTest {
     @Test
     @DisplayName("模型能力过滤：不支持音频/PDF时转为说明文本，支持时注入对应媒体；文本附件作为文本块")
     void filtersByModelModalities() throws Exception {
-        MediaFileService files = new MediaFileService(inMemoryRepo(), 10_000_000L);
+        MediaFileService files = mediaFiles();
         var wav = files.store("tone.wav", "audio/wav", new byte[]{82, 73, 70, 70, 0, 0});
         var pdf = files.store("doc.pdf", "application/pdf", "%PDF-1.4\n".getBytes(StandardCharsets.UTF_8));
         var txt = files.store("note.txt", "text/plain", "第一行\n第二行".getBytes(StandardCharsets.UTF_8));
@@ -107,6 +107,49 @@ class ReadMediaToolTest {
 
         var full = files.toModelPayload(List.of(wav.id(), pdf.id()), Set.of("audio", "pdf"));
         assertEquals(2, full.media().size());
+    }
+
+    @Test
+    @DisplayName("媒体标签文件名中的大于号会被转义")
+    void escapesGreaterThanInMediaTag() throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "png", out);
+        Files.write(tempDir.resolve("a>b.png"), out.toByteArray());
+        MediaFileService files = mediaFiles();
+        ReadTool tool = new ReadTool(new ToolWorkspace(tempDir), files);
+        String result = tool.read(null, tempDir.resolve("a>b.png").toString(), null, null);
+        assertFalse(result.contains("name=\"a>b.png\""));
+        assertTrue(result.contains("a&gt;b.png"));
+    }
+
+    @Test
+    @DisplayName("仅携带 model_file_ids 的用户消息也会注水媒体，非 read 工具标签不触发媒体注水")
+    void hydratesModelFileIdsOnlyAndIgnoresNonReadToolTags() {
+        MediaFileService files = mediaFiles();
+        var png = files.store("pixel.png", "image/png", new byte[]{0x50, 0x4e, 0x47, 1});
+        UserMessage onlyModelIds = UserMessage.builder()
+            .text("看图")
+            .metadata(Map.of(MediaFileService.MODEL_FILE_IDS_METADATA, List.of(png.id())))
+            .build();
+        MediaHydrationAdvisor advisor = new MediaHydrationAdvisor(files, Set.of("image"));
+        ChatClientRequest userRequest = new ChatClientRequest(
+            new Prompt(List.of(onlyModelIds)), Map.of());
+        List<Message> hydratedUsers = advisor.before(userRequest, null).prompt().getInstructions();
+        UserMessage hydratedUser = (UserMessage) hydratedUsers.get(0);
+        assertEquals(1, hydratedUser.getMedia().size());
+
+        String tag = "<media file_id=\"" + png.id() + "\" name=\"a>b.png\" content_type=\"image/png\" url=\"/v1/ai/files/x\"/>";
+        ToolResponseMessage otherTool = ToolResponseMessage.builder()
+            .responses(List.of(new ToolResponseMessage.ToolResponse("c1", "shell", tag)))
+            .build();
+        ChatClientRequest toolRequest = new ChatClientRequest(
+            new Prompt(List.of(otherTool)), Map.of());
+        assertEquals(1, advisor.before(toolRequest, null).prompt().getInstructions().size());
+    }
+
+    private static MediaFileService mediaFiles() {
+        JpaRepository<AiFile, String> repo = inMemoryRepo();
+        return new MediaFileService(repo, 10_000_000L, TestMediaQueryGateways.fromRepository(repo));
     }
 
     private static String extractFileId(String text) {

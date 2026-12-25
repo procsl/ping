@@ -2,8 +2,6 @@ package cn.procsl.ping.boot.ai.api;
 
 import cn.procsl.ping.boot.ai.core.ServiceException;
 import cn.procsl.ping.boot.ai.core.ToolSettingService;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -26,31 +24,14 @@ public class ToolConfigController {
     }
 
     @GetMapping
-    public List<ToolSettingService.ToolConfig> list() {
+    public List<ToolSettingService.ToolConfig> listToolConfigs() {
         return tools.listGlobal();
     }
 
     @PutMapping
-    public List<ToolSettingService.ToolConfig> update(
+    public List<ToolSettingService.ToolConfig> updateToolConfigs(
         @RequestBody(required = false) ToolConfigUpdate body) {
         return tools.updateGlobal(body == null ? null : body.tools());
-    }
-
-    @ExceptionHandler(ServiceException.class)
-    public ResponseEntity<Map<String, Object>> handleServiceException(ServiceException error) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", error.getCode());
-        body.put("error_message", error.getMessage());
-        return ResponseEntity.status(error.getStatusCode()).body(body);
-    }
-
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, Object>> handleIllegalArgument(
-        IllegalArgumentException error) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", "INVALID_ARGUMENT");
-        body.put("error_message", error.getMessage());
-        return ResponseEntity.badRequest().body(body);
     }
 
     public record ToolConfigUpdate(Map<String, Boolean> tools) {

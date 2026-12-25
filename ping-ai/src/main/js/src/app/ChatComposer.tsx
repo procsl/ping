@@ -272,11 +272,6 @@ function DraftAttachmentChip({attachment, onRemove}: {
     const size = (attachment as Attachment & {size?: number}).size ?? attachment.file?.size ?? 0;
 
     const openPreview = () => {
-        if (attachment.file) {
-            const objectUrl = URL.createObjectURL(attachment.file);
-            previewApi.open({url: objectUrl, name: attachment.name, contentType});
-            return;
-        }
         if (previewUrl) {
             previewApi.open({url: previewUrl, name: attachment.name, contentType});
         }

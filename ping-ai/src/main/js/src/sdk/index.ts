@@ -21,7 +21,8 @@ export {
     type JsonRequester,
 } from "./http";
 export {createFileApi, fileContentUrl, type FileApi, type UploadedFile} from "./file-api";
-export {createMediaAttachmentAdapter, MEDIA_FILE_ACCEPT} from "./attachment-adapter";
+export {createLocalId, createMediaAttachmentAdapter, MEDIA_FILE_ACCEPT, readAttachmentModelMeta} from "./attachment-adapter";
+export type {AttachmentModelMeta} from "./attachment-adapter";
 export {toThreadMessage} from "./assistant-ui";
 export {ChannelResponseError} from "./channel";
 export type {Channel, ChannelConnectionState, ChannelResponse} from "./channel";

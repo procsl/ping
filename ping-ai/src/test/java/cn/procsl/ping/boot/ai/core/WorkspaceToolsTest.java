@@ -81,6 +81,9 @@ class WorkspaceToolsTest {
 
         String large = shell.shell(
             "yes a | head -c 40000", 5000L, "验证输出截断");
+        String noNewline = shell.shell(
+            "head -c 200000 /dev/zero | tr '\\0' 'a'", 5000L, "验证无换行输出截断");
+        assertTrue(noNewline.contains("(Output was truncated due to length limit)"));
         assertTrue(large.contains("(Output was truncated due to length limit)"));
 
         assertThrows(IllegalArgumentException.class,
@@ -132,6 +135,27 @@ class WorkspaceToolsTest {
             () -> search.grep(" ", null, null));
         assertThrows(IllegalStateException.class,
             () -> search.grep("[invalid", null, null));
+    }
+
+    @Test
+    @DisplayName("write 拒绝 null 内容避免误清空已有文件")
+    void writeNullContentFails() {
+        WriteTool write = new WriteTool(new ToolWorkspace(tempDir));
+        assertThrows(IllegalArgumentException.class, () -> write.write("keep.txt", null));
+    }
+
+    @Test
+    @DisplayName("glob 先按修改时间全局排序再截取前 100 条")
+    void globSortsAllMatchesBeforeLimit() throws Exception {
+        ToolWorkspace workspace = new ToolWorkspace(tempDir);
+        FileSearchTool search = new FileSearchTool(workspace, new Ripgrep(""));
+        for (int i = 0; i < 120; i++) {
+            Path file = Files.writeString(tempDir.resolve(String.format("f%03d.txt", i)), "x");
+            Files.setLastModifiedTime(file, FileTime.fromMillis(1_700_000_000_000L + i * 1000L));
+        }
+        String glob = search.glob("*.txt", null);
+        String first = glob.split("\n")[0];
+        assertTrue(first.endsWith("f119.txt"), "最新文件应排第一，实际: " + first);
     }
 
     @Test

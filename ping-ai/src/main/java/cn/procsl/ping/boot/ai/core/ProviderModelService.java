@@ -57,9 +57,14 @@ public class ProviderModelService {
         ModelConfig existing = query.configId() == null ? null : models.find(query.configId());
         String baseUrl = query.baseUrl() == null || query.baseUrl().isBlank()
             ? (existing == null ? null : existing.getBaseUrl()) : query.baseUrl();
-        String apiKey = query.apiKey() == null || query.apiKey().isBlank()
-            ? (existing == null ? "" : existing.getApiKey()) : query.apiKey();
-        return fetch(ModelConfigService.normalizeBaseUrl(baseUrl), apiKey);
+        String normalizedBaseUrl = ModelConfigService.normalizeBaseUrl(baseUrl);
+        String apiKey = query.apiKey();
+        if (apiKey == null || apiKey.isBlank()) {
+            boolean sameBaseUrl = existing != null && existing.getBaseUrl() != null
+                && sameBaseUrl(normalizedBaseUrl, existing.getBaseUrl());
+            apiKey = sameBaseUrl ? existing.getApiKey() : "";
+        }
+        return fetch(normalizedBaseUrl, apiKey);
     }
 
     public List<ProviderCatalogGroup> catalog(boolean refresh) {
@@ -79,7 +84,7 @@ public class ProviderModelService {
     private ProviderCatalogGroup catalogGroup(ModelConfig config, boolean refresh) {
         try {
             List<ProviderModel> fetched = refresh
-                ? fetch(config.getBaseUrl(), config.getApiKey())
+                ? fetchAndCache(config)
                 : fetchCached(config);
             List<ProviderModel> merged = ensureDefaultModel(fetched, config.getModel());
             return new ProviderCatalogGroup(config.getId(), config.getName(), config.getBaseUrl(),
@@ -112,14 +117,18 @@ public class ProviderModelService {
             return null;
         }
         CachedModels cached = catalogCache.get(configId);
-        if (cached == null) {
+        if (cached == null || !cached.expiresAt().isAfter(Instant.now())) {
+            return null;
+        }
+        ModelConfig config = models.findOrNull(configId);
+        if (config == null || !Objects.equals(cached.updatedAt(), config.getUpdatedAt())) {
             return null;
         }
         return cached.models().stream()
             .filter(item -> modelName.equals(item.id()))
             .findFirst()
             .map(ProviderModel::inputModalities)
-            .map(list -> list.stream().map(String::toLowerCase).toList())
+            .map(list -> list.stream().map(item -> item.toLowerCase(Locale.ROOT)).toList())
             .orElse(null);
     }
 
@@ -130,10 +139,26 @@ public class ProviderModelService {
             && Objects.equals(cached.updatedAt(), config.getUpdatedAt())) {
             return cached.models();
         }
+        return fetchAndCache(config);
+    }
+
+    private List<ProviderModel> fetchAndCache(ModelConfig config) {
         List<ProviderModel> fetched = fetch(config.getBaseUrl(), config.getApiKey());
         catalogCache.put(config.getId(), new CachedModels(config.getUpdatedAt(),
-            now.plus(CATALOG_TTL), fetched));
+            Instant.now().plus(CATALOG_TTL), fetched));
         return fetched;
+    }
+
+    private static boolean sameBaseUrl(String left, String right) {
+        return stripTrailingSlashes(left).equals(stripTrailingSlashes(right));
+    }
+
+    private static String stripTrailingSlashes(String value) {
+        String result = value.trim();
+        while (result.endsWith("/")) {
+            result = result.substring(0, result.length() - 1);
+        }
+        return result;
     }
 
     private List<ProviderModel> fetch(String baseUrl, String apiKey) {

@@ -478,18 +478,18 @@ class WebSocketIntegrationTest {
     }
 
     @Component
-    static class TestChannel {
+    public static class TestChannel {
 
         @Autowired
         private Requester requester;
 
         @Mapping("/test/hello")
-        Map<String, Object> hello() {
+        public Map<String, Object> hello() {
             return Map.of("message", "ok");
         }
 
         @Mapping("/test/view")
-        View view() {
+        public View view() {
             return new View("2026-01-01");
         }
 
@@ -497,27 +497,27 @@ class WebSocketIntegrationTest {
         }
 
         @Mapping(value = "/test/echo", method = "POST")
-        Map<String, Object> echo(Map<String, Object> body) {
+        public Map<String, Object> echo(Map<String, Object> body) {
             return body;
         }
 
         @Mapping("/test/stream")
-        Flux<String> stream() {
+        public Flux<String> stream() {
             return Flux.just("chunk-1", "chunk-2", "chunk-3");
         }
 
         @Mapping("/test/session")
-        Map<String, Object> session(Exchange.Parameters parameters) {
-            return Map.of("session_id", parameters.sessionId());
+        public Map<String, Object> session(Exchange.Parameters parameters) {
+            return Map.of("session_id", parameters.connectionId());
         }
 
         @Mapping("/test/fail")
-        Map<String, Object> fail() {
+        public Map<String, Object> fail() {
             throw new IllegalStateException("server boom");
         }
 
         @Mapping(value = "/test/callback", method = "POST")
-        Map<String, Object> callback(Exchange.Parameters parameters) {
+        public Map<String, Object> callback(Exchange.Parameters parameters) {
             // requester 是注入的代理字段，调用时自动切到当前会话
             JsonNode answer = requester.request(
                 "POST", "/client/tool_confirmation", parameters.body());
@@ -525,7 +525,7 @@ class WebSocketIntegrationTest {
         }
 
         @Mapping(value = "/test/callback_short", method = "POST")
-        Map<String, Object> callbackShort() {
+        public Map<String, Object> callbackShort() {
             requester.request("POST", "/client/tool_confirmation", Map.of(),
                 Map.of(), Duration.ofMillis(300));
             return Map.of("decision", "unexpected");

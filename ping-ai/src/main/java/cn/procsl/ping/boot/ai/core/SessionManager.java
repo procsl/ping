@@ -35,6 +35,7 @@ import org.springframework.ai.session.advisor.SessionAdvisors;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
@@ -68,6 +69,7 @@ public class SessionManager {
     private static final EventType USAGE_EVENT_TYPE = EventType.of("PING.AI.USAGE");
     private static final EventType INBOX_EVENT_TYPE = EventType.of("PING.AI.INBOX");
     private static final int MAX_INBOX_ITEMS = 50;
+    private static final int MAX_MODEL_FILES_PER_MESSAGE = 40;
     private static final String PROMPT_TOKENS = "prompt_tokens";
     private static final String COMPLETION_TOKENS = "completion_tokens";
     private static final String TOTAL_TOKENS = "total_tokens";
@@ -80,7 +82,8 @@ public class SessionManager {
     public static final String REASONING_EFFORT_METADATA = "reasoning_effort";
     private static final Set<String> REASONING_EFFORTS = Set.of(
         "none", "minimal", "low", "medium", "high", "xhigh", "max");
-    private static final String TITLE_METADATA = "title";
+    public static final String TITLE_METADATA = "title";
+    public static final String DEFAULT_TITLE = "新会话";
     private static final List<CauseMapping> TURN_ERRORS = List.of(
         new CauseMapping(TurnInProgressException.class, "AGENT_BUSY", "会话正在运行中"),
         new CauseMapping(TurnParkedException.class, "APPROVAL_PENDING", "当前会话正在等待审批"),
@@ -152,7 +155,13 @@ public class SessionManager {
 
     public Session createSession(String title, Long agentId,
                                  Map<String, Boolean> toolConfirmations) {
-        String sessionTitle = title == null || title.isBlank() ? "新会话" : title.trim();
+        return createSession(title, agentId, toolConfirmations, null);
+    }
+
+    private Session createSession(String title, Long agentId,
+                                  Map<String, Boolean> toolConfirmations,
+                                  Map<String, Object> inheritedMetadata) {
+        String sessionTitle = title == null || title.isBlank() ? DEFAULT_TITLE : title.trim();
         AgentConfig agent = resolveCreateAgent(agentId);
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put(AGENT_METADATA, AGENT_METADATA_VALUE);
@@ -165,6 +174,14 @@ public class SessionManager {
                 toolSettings.normalizeSessionConfirmations(toolConfirmations);
             if (!normalized.isEmpty()) {
                 metadata.put(ToolSettingService.TOOL_CONFIRMATIONS_METADATA, normalized);
+            }
+        }
+        if (inheritedMetadata != null) {
+            for (String key : List.of(MODEL_ID_METADATA, MODEL_NAME_METADATA, REASONING_EFFORT_METADATA)) {
+                Object value = inheritedMetadata.get(key);
+                if (value != null) {
+                    metadata.put(key, value);
+                }
             }
         }
         return sessions.create(CreateSessionRequest.builder()
@@ -187,14 +204,18 @@ public class SessionManager {
     }
 
     public Long sessionAgentId(String sessionId) {
-        return agentId(requireSession(sessionId));
+        return agentIdOf(requireSession(sessionId));
     }
 
-    private static Long agentId(Session session) {
+    public static Long agentIdOf(Session session) {
+        return longMetadataOf(session, AGENT_ID_METADATA);
+    }
+
+    private static Long longMetadataOf(Session session, String key) {
         if (session.metadata() == null) {
             return null;
         }
-        Object value = session.metadata().get(AGENT_ID_METADATA);
+        Object value = session.metadata().get(key);
         if (value instanceof Number number) {
             return number.longValue();
         }
@@ -212,16 +233,19 @@ public class SessionManager {
         if (agentConfigs == null || session == null) {
             return null;
         }
-        Long agentId = agentId(session);
+        Long agentId = agentIdOf(session);
         AgentConfig agent = agentId == null ? null : agentConfigs.findOrNull(agentId);
         return agent != null ? agent : agentConfigs.findDefault();
     }
 
     public SessionConfig sessionConfig(String sessionId) {
-        Session session = requireSession(sessionId);
+        return toSessionConfig(requireSession(sessionId));
+    }
+
+    private SessionConfig toSessionConfig(Session session) {
         Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
             : toolSettings.effectiveSessionConfirmations(session.metadata());
-        return new SessionConfig(agentId(session), modelIdOf(session), modelNameOf(session),
+        return new SessionConfig(agentIdOf(session), modelIdOf(session), modelNameOf(session),
             confirmations, reasoningEffortOf(session));
     }
 
@@ -297,8 +321,7 @@ public class SessionManager {
             .expiresAt(session.expiresAt())
             .metadata(metadata)
             .build();
-        sessionRepository.save(updated);
-        return sessionConfig(sessionId);
+        return toSessionConfig(sessionRepository.save(updated));
     }
 
     private static String normalizeReasoningEffort(String value) {
@@ -325,21 +348,7 @@ public class SessionManager {
     }
 
     private static Long modelIdOf(Session session) {
-        if (session.metadata() == null) {
-            return null;
-        }
-        Object value = session.metadata().get(MODEL_ID_METADATA);
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        if (value == null) {
-            return null;
-        }
-        try {
-            return Long.valueOf(value.toString());
-        } catch (NumberFormatException error) {
-            return null;
-        }
+        return longMetadataOf(session, MODEL_ID_METADATA);
     }
 
     private static String modelNameOf(Session session) {
@@ -379,11 +388,6 @@ public class SessionManager {
         inboxCache.remove(sessionId);
         pausedInbox.remove(sessionId);
         sessions.delete(sessionId);
-    }
-
-    public List<Message> findMessages(String sessionId) {
-        requireSession(sessionId);
-        return sessions.getActiveMessages(sessionId);
     }
 
     public List<HistoryItem> findHistory(String sessionId) {
@@ -435,6 +439,7 @@ public class SessionManager {
         }
     }
 
+    @Transactional
     public Session branch(String sessionId, int userMessageIndex) {
         Session source = requireSession(sessionId);
         requireSessionIdle(sessionId);
@@ -442,12 +447,15 @@ public class SessionManager {
         AgentConfig sourceAgent = resolveAgent(source);
         Map<String, Boolean> sourceConfirmations = toolSettings == null ? null
             : toolSettings.sessionOverrides(source.metadata());
+        Map<String, Object> inherited = source.metadata() == null
+            ? Map.of() : source.metadata();
         Session branch = createSession(branchTitle(source),
-            sourceAgent == null ? null : sourceAgent.getId(), sourceConfirmations);
+            sourceAgent == null ? null : sourceAgent.getId(), sourceConfirmations, inherited);
         copyEvents(branch.id(), prefix);
         return branch;
     }
 
+    @Transactional
     public void rewind(String sessionId, int userMessageIndex) {
         Session source = requireSession(sessionId);
         requireSessionIdle(sessionId);
@@ -455,13 +463,23 @@ public class SessionManager {
         Map<String, Object> metadata = source.metadata() == null
             ? new LinkedHashMap<>(Map.of(
                 AGENT_METADATA, AGENT_METADATA_VALUE,
-                TITLE_METADATA, "新会话"))
+                TITLE_METADATA, DEFAULT_TITLE))
             : new LinkedHashMap<>(source.metadata());
         sessions.delete(sessionId);
-        sessions.create(CreateSessionRequest.builder()
-            .id(sessionId)
-            .metadata(metadata)
-            .build());
+        inboxCache.remove(sessionId);
+        if (sessionRepository != null) {
+            sessionRepository.save(Session.builder()
+                .id(sessionId)
+                .createdAt(source.createdAt())
+                .expiresAt(source.expiresAt())
+                .metadata(metadata)
+                .build());
+        } else {
+            sessions.create(CreateSessionRequest.builder()
+                .id(sessionId)
+                .metadata(metadata)
+                .build());
+        }
         copyEvents(sessionId, prefix);
     }
 
@@ -516,7 +534,7 @@ public class SessionManager {
     private static String branchTitle(Session source) {
         String title = source.metadata() == null
             ? null : Objects.toString(source.metadata().get(TITLE_METADATA), null);
-        return (title == null || title.isBlank() ? "新会话" : title) + " · 分支";
+        return (title == null || title.isBlank() ? DEFAULT_TITLE : title) + " · 分支";
     }
 
     public Flux<StreamEvent> chat(String sessionId, String text) {
@@ -544,10 +562,8 @@ public class SessionManager {
             throw new ServiceException(409, "AGENT_BUSY", "会话正在运行中: " + sessionId);
         }
         pausedInbox.remove(sessionId);
-        return execute(sessionId, text, null, List.of(), true, attachments, modelAttachments);
+        return execute(TurnInvocation.start(sessionId, text, attachments, modelAttachments));
     }
-
-    private static final int MAX_MODEL_FILES_PER_MESSAGE = 40;
 
     public Flux<StreamEvent> decide(String sessionId, String questionId, List<ToolDecision> decisions) {
         requireSession(sessionId);
@@ -560,7 +576,7 @@ public class SessionManager {
         ToolConfirmationQuestion question = ToolConfirmationQuestion.from(pending);
         ToolCallDecisions decisionSet = toDecisions(question, decisions);
         List<AssistantMessage.ToolCall> pendingCalls = pendingCalls(sessionId);
-        return execute(sessionId, null, decisionSet, pendingCalls, false, List.of(), List.of());
+        return execute(TurnInvocation.resume(sessionId, decisionSet, pendingCalls));
     }
 
     private static void requireQuestionId(String questionId) {
@@ -633,14 +649,11 @@ public class SessionManager {
         }
     }
 
-    private Flux<StreamEvent> execute(String sessionId, String text,
-                                      ToolCallDecisions resumeDecisions,
-                                      List<AssistantMessage.ToolCall> pendingCalls, boolean newTurn,
-                                      List<String> fileIds, List<String> modelFileIds) {
+    private Flux<StreamEvent> execute(TurnInvocation invocation) {
+        String sessionId = invocation.sessionId();
         Sinks.Empty<Void> cancellation = registerCancellation(sessionId);
         AtomicReference<ActiveTurn> activeRef = new AtomicReference<>();
-        Flux<StreamEvent> events = Flux.defer(() ->
-                stream(sessionId, text, resumeDecisions, pendingCalls, newTurn, fileIds, modelFileIds))
+        Flux<StreamEvent> events = Flux.defer(() -> stream(invocation))
             .onErrorResume(error -> mapError(error, sessionId))
             .takeUntilOther(cancellation.asMono())
             .doFinally(signal -> {
@@ -719,14 +732,11 @@ public class SessionManager {
         }
     }
 
-    private Flux<StreamEvent> stream(String sessionId, String text,
-                                     ToolCallDecisions resumeDecisions,
-                                     List<AssistantMessage.ToolCall> pendingCalls,
-                                     boolean newTurn, List<String> fileIds, List<String> modelFileIds) {
+    private Flux<StreamEvent> stream(TurnInvocation invocation) {
+        String sessionId = invocation.sessionId();
         Queue<StreamEvent> toolEvents = new ConcurrentLinkedQueue<>();
         StreamState state = new StreamState();
-        ChatClient.ChatClientRequestSpec spec = buildRequest(
-            sessionId, text, resumeDecisions, pendingCalls, newTurn, toolEvents, fileIds, modelFileIds);
+        ChatClient.ChatClientRequestSpec spec = buildRequest(invocation, toolEvents);
         return spec.stream().chatClientResponse()
             .concatMapIterable(response -> mapChunk(response, toolEvents, state))
             .doOnNext(event -> recordUsage(sessionId, event))
@@ -735,9 +745,14 @@ public class SessionManager {
     }
 
     private ChatClient.ChatClientRequestSpec buildRequest(
-        String sessionId, String text, ToolCallDecisions resumeDecisions,
-        List<AssistantMessage.ToolCall> pendingCalls, boolean newTurn,
-        Queue<StreamEvent> toolEvents, List<String> fileIds, List<String> modelFileIds) {
+        TurnInvocation invocation, Queue<StreamEvent> toolEvents) {
+        String sessionId = invocation.sessionId();
+        String text = invocation.text();
+        ToolCallDecisions resumeDecisions = invocation.resumeDecisions();
+        List<AssistantMessage.ToolCall> pendingCalls = invocation.pendingCalls();
+        boolean newTurn = invocation.newTurn();
+        List<String> fileIds = invocation.fileIds();
+        List<String> modelFileIds = invocation.modelFileIds();
         ChatClient chatClient;
         if (sessionRepository == null) {
             chatClient = chatClients.create(null, Map.of(), toolEvents);
@@ -1132,8 +1147,8 @@ public class SessionManager {
                 saveInboxSnapshot(sessionId, remaining);
             }
             try {
-                Flux<StreamEvent> turn = execute(sessionId, next.text(), null, List.of(),
-                    true, next.fileIds(), next.modelFileIds());
+                Flux<StreamEvent> turn = execute(TurnInvocation.start(
+                    sessionId, next.text(), next.fileIds(), next.modelFileIds()));
                 turn.then().block(Duration.ofMinutes(30));
             } catch (RuntimeException error) {
                 String code = error instanceof ServiceException se ? se.getCode() : "";
@@ -1392,6 +1407,24 @@ public class SessionManager {
     }
 
     private record ActiveTurn(Flux<StreamEvent> events) {
+    }
+
+    private record TurnInvocation(String sessionId, String text,
+                                  ToolCallDecisions resumeDecisions,
+                                  List<AssistantMessage.ToolCall> pendingCalls,
+                                  List<String> fileIds, List<String> modelFileIds,
+                                  boolean newTurn) {
+
+        static TurnInvocation start(String sessionId, String text,
+                                    List<String> fileIds, List<String> modelFileIds) {
+            return new TurnInvocation(sessionId, text, null, List.of(), fileIds, modelFileIds, true);
+        }
+
+        static TurnInvocation resume(String sessionId, ToolCallDecisions resumeDecisions,
+                                     List<AssistantMessage.ToolCall> pendingCalls) {
+            return new TurnInvocation(sessionId, null, resumeDecisions, pendingCalls,
+                List.of(), List.of(), false);
+        }
     }
 
     private record CauseMapping(Class<? extends Throwable> type, String code,

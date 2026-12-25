@@ -4,6 +4,7 @@ import cn.procsl.ping.boot.ai.core.InboxItem;
 import cn.procsl.ping.boot.ai.core.MediaFileService;
 import cn.procsl.ping.boot.ai.core.ServiceException;
 import cn.procsl.ping.boot.ai.core.SessionManager;
+import cn.procsl.ping.boot.ai.core.ToolResultMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -17,7 +18,6 @@ import org.springframework.ai.session.Session;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -46,13 +46,14 @@ public class SessionController {
     private final MediaFileService files;
 
     @GetMapping
-    public SessionPage list(@RequestParam(defaultValue = "1") int offset,
+    public SessionPage listSessions(@RequestParam(defaultValue = "1") int offset,
                             @RequestParam(defaultValue = "20") int limit) {
-        int page = Math.max(offset, 1) - 1;
+        int pageNumber = Math.max(offset, 1) - 1;
         int size = Math.min(Math.max(limit, 1), 100);
+        int pageOffset = (int) Math.min((long) pageNumber * size, Integer.MAX_VALUE);
 
         SessionManager.Page result =
-            sessions.findAgentSessions(page * size, size);
+            sessions.findAgentSessions(pageOffset, size);
         List<SessionView> all = result.items().stream()
             .map(this::view)
             .toList();
@@ -60,7 +61,7 @@ public class SessionController {
     }
 
     @PostMapping
-    public ResponseEntity<SessionView> create(
+    public ResponseEntity<SessionView> createSession(
         @RequestBody(required = false) CreateSession body) {
         String title = body == null || body.title() == null || body.title().isBlank()
             ? "新会话" : body.title().trim();
@@ -71,18 +72,18 @@ public class SessionController {
     }
 
     @GetMapping("/{sessionId}")
-    public SessionView get(@PathVariable String sessionId) {
+    public SessionView getSession(@PathVariable String sessionId) {
         return view(sessions.findSession(sessionId));
     }
 
     @DeleteMapping("/{sessionId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable String sessionId) {
+    public void deleteSession(@PathVariable String sessionId) {
         sessions.deleteSession(sessionId);
     }
 
     @PostMapping("/{sessionId}/branch")
-    public ResponseEntity<SessionView> branch(@PathVariable String sessionId,
+    public ResponseEntity<SessionView> branchSession(@PathVariable String sessionId,
                                               @RequestBody MessageOperation body) {
         Session branch = sessions.branch(sessionId, requireUserMessageIndex(body));
         return ResponseEntity.status(HttpStatus.CREATED).body(view(branch));
@@ -90,7 +91,7 @@ public class SessionController {
 
     @PostMapping("/{sessionId}/rewind")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void rewind(@PathVariable String sessionId,
+    public void rewindSession(@PathVariable String sessionId,
                        @RequestBody MessageOperation body) {
         sessions.rewind(sessionId, requireUserMessageIndex(body));
     }
@@ -103,17 +104,17 @@ public class SessionController {
     }
 
     @GetMapping("/{sessionId}/state")
-    public SessionManager.SessionState state(@PathVariable String sessionId) {
+    public SessionManager.SessionState getSessionState(@PathVariable String sessionId) {
         return sessions.state(sessionId);
     }
 
     @GetMapping("/{sessionId}/config")
-    public SessionManager.SessionConfig config(@PathVariable String sessionId) {
+    public SessionManager.SessionConfig getSessionConfig(@PathVariable String sessionId) {
         return sessions.sessionConfig(sessionId);
     }
 
     @PutMapping("/{sessionId}/config")
-    public SessionManager.SessionConfig updateConfig(@PathVariable String sessionId,
+    public SessionManager.SessionConfig updateSessionConfig(@PathVariable String sessionId,
                                                      @RequestBody(required = false) SessionConfigRequest body) {
         return sessions.updateSessionConfig(sessionId,
             body == null ? null : body.agentId(),
@@ -124,12 +125,12 @@ public class SessionController {
     }
 
     @GetMapping("/{sessionId}/inbox")
-    public List<InboxItemView> inbox(@PathVariable String sessionId) {
+    public List<InboxItemView> listSessionInbox(@PathVariable String sessionId) {
         return inboxViews(sessions.inbox(sessionId));
     }
 
     @PostMapping("/{sessionId}/inbox")
-    public List<InboxItemView> addInbox(@PathVariable String sessionId,
+    public List<InboxItemView> addSessionInbox(@PathVariable String sessionId,
                                         @RequestBody InboxAddRequest body) {
         return inboxViews(sessions.addInbox(
             sessionId,
@@ -141,7 +142,7 @@ public class SessionController {
     }
 
     @PostMapping("/{sessionId}/inbox/action")
-    public List<InboxItemView> inboxAction(@PathVariable String sessionId,
+    public List<InboxItemView> executeSessionInboxAction(@PathVariable String sessionId,
                                            @RequestBody InboxActionRequest body) {
         return inboxViews(sessions.inboxAction(
             sessionId,
@@ -176,7 +177,7 @@ public class SessionController {
     }
 
     @GetMapping("/{sessionId}/messages")
-    public List<MessageView> messages(@PathVariable String sessionId) {
+    public List<MessageView> listSessionMessages(@PathVariable String sessionId) {
         return sessions.findHistory(sessionId).stream()
             .map(this::viewHistory)
             .toList();
@@ -230,23 +231,6 @@ public class SessionController {
         return Boolean.TRUE.equals(value);
     }
 
-    @ExceptionHandler(ServiceException.class)
-    public ResponseEntity<Map<String, Object>> handleServiceException(ServiceException error) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", error.getCode());
-        body.put("error_message", error.getMessage());
-        return ResponseEntity.status(error.getStatusCode()).body(body);
-    }
-
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, Object>> handleIllegalArgument(
-        IllegalArgumentException error) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", "INVALID_ARGUMENT");
-        body.put("error_message", error.getMessage());
-        return ResponseEntity.badRequest().body(body);
-    }
-
     private static String reasoning(Message message) {
         if (!(message instanceof AssistantMessage assistant)
             || assistant.getReasoning() == null) {
@@ -296,26 +280,26 @@ public class SessionController {
     }
 
     private static ToolResultView toolResult(ToolResultPart part) {
-        ToolResponseMessage.ToolResponse response = part.toToolResponse();
-        return new ToolResultView(response.id(), response.name(),
-            response.responseData(), part.isError());
+        ToolResultMapper.Payload mapped = ToolResultMapper.toPayload(part);
+        return new ToolResultView(mapped.id(), mapped.name(),
+            mapped.result(), mapped.isError());
     }
 
     private SessionView view(Session session) {
         return new SessionView(
             session.id(),
             title(session),
-            sessions.sessionAgentId(session.id()),
+            SessionManager.agentIdOf(session),
             session.createdAt(),
             session.expiresAt());
     }
 
     private static String title(Session session) {
         if (session.metadata() == null) {
-            return "新会话";
+            return SessionManager.DEFAULT_TITLE;
         }
-        Object title = session.metadata().get("title");
-        return title == null ? "新会话" : title.toString();
+        Object title = session.metadata().get(SessionManager.TITLE_METADATA);
+        return title == null ? SessionManager.DEFAULT_TITLE : title.toString();
     }
 
     public record CreateSession(String title, Long agentId,

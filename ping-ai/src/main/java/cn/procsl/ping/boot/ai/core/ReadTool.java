@@ -91,9 +91,10 @@ public class ReadTool {
         long size = fileSize(file);
         String fileName = file.getFileName() == null ? file.toString() : file.getFileName().toString();
         String mediaType = MEDIA_EXTENSIONS.get(extensionOf(fileName));
+        long maxFileBytes = mediaFiles != null ? mediaFiles.maxFileSize() : MAX_MEDIA_FILE_BYTES;
         if (mediaType != null) {
-            if (size > MAX_MEDIA_FILE_BYTES) {
-                throw new IllegalArgumentException("媒体文件过大（最大 20MB）: " + file);
+            if (size > maxFileBytes) {
+                throw new IllegalArgumentException("媒体文件过大（最大 " + (maxFileBytes / 1024 / 1024) + "MB）: " + file);
             }
             byte[] bytes = readBytes(file);
             if (mediaType.startsWith("image/") && !hasImageMagic(bytes)) {
@@ -102,8 +103,8 @@ public class ReadTool {
                 return readMedia(file, fileName, mediaType, bytes);
             }
         }
-        if (size > MAX_MEDIA_FILE_BYTES) {
-            throw new IllegalArgumentException("文件过大（最大 20MB），请使用 shell 工具分段读取: " + file);
+        if (size > maxFileBytes) {
+            throw new IllegalArgumentException("文件过大（最大 " + (maxFileBytes / 1024 / 1024) + "MB），请使用 shell 工具分段读取: " + file);
         }
         if (isBinaryFile(file, size)) {
             throw new IllegalArgumentException("无法读取二进制文件: " + file);
@@ -130,8 +131,13 @@ public class ReadTool {
             String numbered = String.format("%05d| %s", index + 1, line);
             int lineBytes = numbered.getBytes(StandardCharsets.UTF_8).length + 1;
             if (content.isEmpty() && lineBytes > MAX_PAGE_BYTES) {
-                content.add(String.format("%05d| %s", index + 1,
-                    line.substring(0, Math.min(line.length(), 1000))) + "...");
+                int limitChars = Math.min(line.length(), MAX_PAGE_BYTES / 3);
+                String truncated = line.substring(0, limitChars);
+                while (String.format("%05d| %s", index + 1, truncated + "...")
+                    .getBytes(StandardCharsets.UTF_8).length > MAX_PAGE_BYTES && !truncated.isEmpty()) {
+                    truncated = truncated.substring(0, truncated.length() - 16);
+                }
+                content.add(String.format("%05d| %s", index + 1, truncated) + "...");
                 index += 1;
                 break;
             }
@@ -251,7 +257,7 @@ public class ReadTool {
     }
 
     private static String xmlAttr(String raw) {
-        return raw.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;");
+        return raw.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private static boolean isBlockedEnv(Path file) {

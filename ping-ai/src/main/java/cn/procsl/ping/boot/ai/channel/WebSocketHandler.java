@@ -146,10 +146,6 @@ public class WebSocketHandler extends TextWebSocketHandler implements WebSocketC
     }
 
     /** 当前建立的会话 id。 */
-    public Set<String> sessionIds() {
-        return Set.copyOf(sessions.keySet());
-    }
-
     /** 把文本帧解析成统一包装对象；这是入站流程的解析入口。 */
     private Exchange exchange(WebSocketSession session, JsonNode frame) {
         Exchange.Parameters parameters = new Exchange.Parameters(

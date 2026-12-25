@@ -211,26 +211,26 @@ class DispatcherTest {
         return dispatcher;
     }
 
-    static class TestChannel {
+    public static class TestChannel {
 
         private final Requester requester;
 
-        TestChannel(Requester requester) {
+        public TestChannel(Requester requester) {
             this.requester = requester;
         }
 
         @Mapping("/test/hello")
-        Map<String, Object> hello() {
+        public Map<String, Object> hello() {
             return Map.of("message", "ok");
         }
 
         @Mapping("/test/stream")
-        Flux<String> stream() {
+        public Flux<String> stream() {
             return Flux.just("chunk-1", "chunk-2", "chunk-3");
         }
 
         @Mapping("/test/stream_requester")
-        Flux<String> streamRequester() {
+        public Flux<String> streamRequester() {
             return Flux.just("go")
                 .publishOn(Schedulers.boundedElastic())
                 .map(item -> requester.request(
@@ -239,17 +239,17 @@ class DispatcherTest {
         }
 
         @Mapping(value = "/test/echo", method = "POST")
-        Map<String, Object> echo(Map<String, Object> body) {
+        public Map<String, Object> echo(Map<String, Object> body) {
             return body;
         }
 
         @Mapping("/test/session")
-        Map<String, Object> session(Exchange.Parameters parameters) {
-            return Map.of("session_id", parameters.sessionId());
+        public Map<String, Object> session(Exchange.Parameters parameters) {
+            return Map.of("session_id", parameters.connectionId());
         }
 
         @Mapping(value = "/test/confirm", method = "POST")
-        Map<String, Object> confirm(Exchange.Parameters parameters,
+        public Map<String, Object> confirm(Exchange.Parameters parameters,
                                     Requester requester) {
             JsonNode answer = requester.request(
                 "POST", "/client/tool_confirmation", parameters.body());
@@ -257,7 +257,7 @@ class DispatcherTest {
         }
 
         @Mapping(value = "/test/field_requester", method = "POST")
-        Map<String, Object> fieldRequester() {
+        public Map<String, Object> fieldRequester() {
             // requester 是注入的代理字段，调用时自动解析到当前会话
             JsonNode answer = requester.request(
                 "POST", "/client/tool_confirmation", Map.of());
@@ -265,7 +265,7 @@ class DispatcherTest {
         }
 
         @Mapping("/v1/ai/items/{item_id}")
-        Map<String, Object> item(@PathVariable("item_id") String itemId) {
+        public Map<String, Object> item(@PathVariable("item_id") String itemId) {
             return Map.of("item_id", itemId);
         }
     }

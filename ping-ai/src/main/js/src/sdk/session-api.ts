@@ -1,5 +1,5 @@
 import { createJsonRequester, type HttpClientOptions } from "./http";
-import { parseInboxList, parsePendingApproval } from "./protocol";
+import { parseInboxList, parsePendingApproval, parseUsage } from "./protocol";
 import type {
     MessagePartView,
     MessageView,
@@ -302,13 +302,7 @@ function toMessageView(wire: WireMessageView): MessageView {
             size: item.size,
         })),
         createdAt: wire.created_at,
-        usage: wire.usage
-            ? {
-                  promptTokens: wire.usage.prompt_tokens,
-                  completionTokens: wire.usage.completion_tokens,
-                  totalTokens: wire.usage.total_tokens,
-              }
-            : undefined,
+        usage: parseUsage(wire.usage),
     };
 }
 

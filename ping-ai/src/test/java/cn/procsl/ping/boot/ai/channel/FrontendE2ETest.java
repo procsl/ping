@@ -185,34 +185,34 @@ class FrontendE2ETest {
     }
 
     @Component
-    static class FrontendChannel {
+    public static class FrontendChannel {
 
         @Autowired
         private Requester requester;
 
         @Mapping("/test/session")
-        Map<String, Object> session(Exchange.Parameters parameters) {
-            return Map.of("session_id", parameters.sessionId());
+        public Map<String, Object> session(Exchange.Parameters parameters) {
+            return Map.of("session_id", parameters.connectionId());
         }
 
         @Mapping(value = "/test/echo", method = "POST")
-        Map<String, Object> echo(Map<String, Object> body) {
+        public Map<String, Object> echo(Map<String, Object> body) {
             return body;
         }
 
         @Mapping("/test/fail")
-        Map<String, Object> fail() {
+        public Map<String, Object> fail() {
             throw new IllegalStateException("server boom");
         }
 
         @Mapping(value = "/test/client_fail", method = "POST")
-        Map<String, Object> clientFail() {
+        public Map<String, Object> clientFail() {
             requester.request("POST", "/client/fail", Map.of());
             return Map.of("decision", "unexpected");
         }
 
         @Mapping(value = "/test/callback", method = "POST")
-        Map<String, Object> callback(Exchange.Parameters parameters) {
+        public Map<String, Object> callback(Exchange.Parameters parameters) {
             // requester 是注入的代理字段，必须自动路由回当前 session。
             JsonNode answer = requester.request(
                 "POST", "/client/tool_confirmation", parameters.body());
@@ -224,12 +224,12 @@ class FrontendE2ETest {
         }
 
         @Mapping("/test/stream")
-        Flux<String> stream() {
+        public Flux<String> stream() {
             return Flux.just("chunk-1", "chunk-2", "chunk-3");
         }
 
         @Mapping("/test/slow-stream")
-        Flux<String> slowStream() {
+        public Flux<String> slowStream() {
             return Flux.interval(Duration.ofMillis(40))
                 .take(50)
                 .map(index -> "chunk-" + index);

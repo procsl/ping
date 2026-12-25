@@ -116,16 +116,15 @@ public class ShellTool {
 
     private static void killTree(Process process) {
         long pid = process.pid();
+        List<ProcessHandle> descendants = process.toHandle().descendants().toList();
         signalGroup("-TERM", pid);
         try {
             Thread.sleep(SIGKILL_WAIT_MS);
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
         }
-        if (process.isAlive()) {
-            signalGroup("-KILL", pid);
-        }
-        process.toHandle().descendants().forEach(ProcessHandle::destroyForcibly);
+        signalGroup("-KILL", pid);
+        descendants.forEach(ProcessHandle::destroyForcibly);
         process.destroyForcibly();
     }
 
@@ -152,53 +151,23 @@ public class ShellTool {
 
     private static final class OutputCollector implements Runnable {
 
-        private final InputStream input;
+        private final java.io.Reader reader;
         private final StringBuilder output = new StringBuilder();
         private final AtomicReference<Boolean> truncated = new AtomicReference<>(false);
 
         private OutputCollector(InputStream input) {
-            this.input = input;
+            this.reader = new java.io.InputStreamReader(input, StandardCharsets.UTF_8);
         }
 
         @Override
         public void run() {
-            byte[] buffer = new byte[4096];
-            java.io.ByteArrayOutputStream pending = new java.io.ByteArrayOutputStream();
-            try (InputStream stream = input) {
+            char[] buffer = new char[4096];
+            try (java.io.Reader stream = reader) {
                 int read;
                 while ((read = stream.read(buffer)) != -1) {
-                    pending.write(buffer, 0, read);
-                    flushLines(pending);
+                    append(new String(buffer, 0, read));
                 }
-                flushRemaining(pending);
             } catch (IOException ignored) {
-                flushRemaining(pending);
-            }
-        }
-
-        private void flushLines(java.io.ByteArrayOutputStream pending) {
-            byte[] bytes = pending.toByteArray();
-            int newline = -1;
-            for (int index = bytes.length - 1; index >= 0; index--) {
-                if (bytes[index] == '\n') {
-                    newline = index;
-                    break;
-                }
-            }
-            if (newline < 0) {
-                return;
-            }
-            append(new String(bytes, 0, newline + 1, StandardCharsets.UTF_8));
-            pending.reset();
-            if (newline + 1 < bytes.length) {
-                pending.write(bytes, newline + 1, bytes.length - newline - 1);
-            }
-        }
-
-        private void flushRemaining(java.io.ByteArrayOutputStream pending) {
-            if (pending.size() > 0) {
-                append(pending.toString(StandardCharsets.UTF_8));
-                pending.reset();
             }
         }
 

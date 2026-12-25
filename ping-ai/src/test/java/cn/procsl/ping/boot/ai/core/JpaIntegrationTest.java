@@ -9,6 +9,7 @@ import org.springaicommunity.session.turn.TurnService;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -51,6 +52,9 @@ class JpaIntegrationTest {
     private SessionManager agent;
 
     @Autowired
+    private org.springframework.ai.session.SessionRepository sessionRepository;
+
+    @Autowired
     private SessionService sessions;
 
     @Autowired
@@ -83,6 +87,11 @@ class JpaIntegrationTest {
         assertEquals("llm.tool_call", paused.get(0).type());
         assertEquals("llm.approval_required", paused.get(1).type());
         assertEquals(StopReason.REQUIRES_ACTION, turns.status("100").stopReason());
+        tools.jackson.databind.json.JsonMapper json = tools.jackson.databind.json.JsonMapper.builder()
+            .propertyNamingStrategy(tools.jackson.databind.PropertyNamingStrategies.SNAKE_CASE)
+            .build();
+        assertEquals(json.convertValue(agent.state("100").pendingApproval(), Map.class),
+            paused.get(1).payload());
         String questionId = (String) paused.get(1).payload().get("question_id");
         assertNotNull(questionId);
 
@@ -101,6 +110,50 @@ class JpaIntegrationTest {
         assertTrue(messages.stream().anyMatch(message -> message.getMessageType() == MessageType.TOOL));
         assertTrue(sessions.getEvents("100", EventFilter.all()).stream()
             .anyMatch(event -> event.getType().toString().startsWith("TURN.")));
+    }
+
+    @Test
+    @DisplayName("appendEvents 版本过期且候选事件重复时返回 false 而不抛异常")
+    void staleAppendEventsReturnsFalseBeforeDuplicateCheck() {
+        sessions.create(CreateSessionRequest.builder()
+            .id("append-cas").metadata(Map.of("agent", "true")).build());
+        var event = org.springframework.ai.session.SessionEvent.builder()
+            .sessionId("append-cas").message(new UserMessage("重复候选")).build();
+        sessionRepository.appendEvent(event);
+        long staleVersion = sessionRepository.getEventVersion("append-cas") - 1;
+        assertEquals(false, sessionRepository.appendEvents("append-cas", List.of(event, event), staleVersion));
+        assertEquals(true, sessionRepository.appendEvents("append-cas", List.of(
+            org.springframework.ai.session.SessionEvent.builder()
+                .sessionId("append-cas").message(new UserMessage("a")).build(),
+            org.springframework.ai.session.SessionEvent.builder()
+                .sessionId("append-cas").message(new UserMessage("b")).build()), staleVersion + 1));
+    }
+
+    @Test
+    @DisplayName("分支继承模型覆盖配置，回滚保留原创建与过期时间")
+    void branchInheritsModelConfigAndRewindKeepsTimestamps() {
+        sessions.create(CreateSessionRequest.builder()
+            .id("branch-source")
+            .metadata(Map.of("agent", "true", "title", "源会话", "model_id", "12",
+                "model_name", "custom-model", "reasoning_effort", "high"))
+            .build());
+        model.then(text("答一"));
+        model.then(text("答二"));
+        agent.chat("branch-source", "问一").collectList().block(TIMEOUT);
+        agent.chat("branch-source", "问二").collectList().block(TIMEOUT);
+
+        var original = agent.findSession("branch-source");
+        var branch = agent.branch("branch-source", 1);
+        assertEquals("12", String.valueOf(branch.metadata().get("model_id")));
+        assertEquals("custom-model", branch.metadata().get("model_name"));
+        assertEquals("high", branch.metadata().get("reasoning_effort"));
+
+        agent.rewind("branch-source", 1);
+        var rewound = agent.findSession("branch-source");
+        assertEquals(original.createdAt(), rewound.createdAt());
+        assertEquals(original.expiresAt(), rewound.expiresAt());
+        assertEquals(2, agent.findHistory("branch-source").size());
+        assertEquals("12", String.valueOf(rewound.metadata().get("model_id")));
     }
 
     @Test

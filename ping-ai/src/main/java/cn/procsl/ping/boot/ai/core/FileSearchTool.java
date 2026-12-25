@@ -53,22 +53,23 @@ public class FileSearchTool {
         List<String> outputLines = result.stdout().lines()
             .filter(line -> !line.isEmpty())
             .toList();
-        boolean truncated = outputLines.size() > SEARCH_LIMIT;
-        int count = Math.min(outputLines.size(), SEARCH_LIMIT);
-        List<FileEntry> files = new ArrayList<>(count);
-        for (int index = 0; index < count; index++) {
-            Path full = search.resolve(outputLines.get(index)).normalize();
+        List<FileEntry> files = new ArrayList<>(outputLines.size());
+        for (String line : outputLines) {
+            Path full = search.resolve(line).normalize();
             if (!full.isAbsolute()) {
                 full = full.toAbsolutePath().normalize();
             }
             files.add(new FileEntry(full.toString(), lastModified(full)));
         }
-        files.sort(Comparator.comparingLong(FileEntry::modified).reversed());
+        files.sort(Comparator.comparingLong(FileEntry::modified).reversed()
+            .thenComparing(FileEntry::path));
         if (files.isEmpty()) {
             return "No files found";
         }
-        List<String> output = new ArrayList<>(files.size() + 2);
-        for (FileEntry file : files) {
+        boolean truncated = files.size() > SEARCH_LIMIT;
+        List<FileEntry> selected = truncated ? files.subList(0, SEARCH_LIMIT) : files;
+        List<String> output = new ArrayList<>(selected.size() + 2);
+        for (FileEntry file : selected) {
             output.add(file.path());
         }
         if (truncated) {

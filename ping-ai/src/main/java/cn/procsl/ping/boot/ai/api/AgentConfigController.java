@@ -6,7 +6,6 @@ import cn.procsl.ping.boot.ai.domain.AgentConfig;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,31 +32,31 @@ public class AgentConfigController {
     }
 
     @GetMapping
-    public List<AgentConfigView> list() {
+    public List<AgentConfigView> listAgentConfigs() {
         return agents.findAll().stream().map(AgentConfigController::view).toList();
     }
 
     @GetMapping("/{id}")
-    public AgentConfigView get(@PathVariable Long id) {
+    public AgentConfigView getAgentConfig(@PathVariable Long id) {
         return view(agents.find(id));
     }
 
     @PostMapping
-    public ResponseEntity<AgentConfigView> create(
+    public ResponseEntity<AgentConfigView> createAgentConfig(
         @RequestBody(required = false) AgentConfigService.AgentCommand body) {
         AgentConfig created = agents.create(body);
         return ResponseEntity.status(HttpStatus.CREATED).body(view(created));
     }
 
     @PutMapping("/{id}")
-    public AgentConfigView update(@PathVariable Long id,
+    public AgentConfigView updateAgentConfig(@PathVariable Long id,
                                   @RequestBody(required = false) AgentConfigService.AgentCommand body) {
         return view(agents.update(id, body));
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable Long id) {
+    public void deleteAgentConfig(@PathVariable Long id) {
         agents.delete(id);
     }
 
@@ -71,23 +70,6 @@ public class AgentConfigController {
             config.isDefaultAgent(),
             config.getCreatedAt(),
             config.getUpdatedAt());
-    }
-
-    @ExceptionHandler(ServiceException.class)
-    public ResponseEntity<Map<String, Object>> handleServiceException(ServiceException error) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", error.getCode());
-        body.put("error_message", error.getMessage());
-        return ResponseEntity.status(error.getStatusCode()).body(body);
-    }
-
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<Map<String, Object>> handleIllegalArgument(
-        IllegalArgumentException error) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", "INVALID_ARGUMENT");
-        body.put("error_message", error.getMessage());
-        return ResponseEntity.badRequest().body(body);
     }
 
     public record AgentConfigView(Long id, String name, String avatar, String systemPrompt,

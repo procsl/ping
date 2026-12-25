@@ -152,13 +152,19 @@ function ChatThread({
     const aui = useAui();
     const displayError = error || snapshotError || "";
     const rewindToInput = useCallback(async (messageId: string, text: string) => {
-        aui.composer.setText(text);
-        await onRewind(messageId);
+        try {
+            await onRewind(messageId);
+        } catch {
+            return;
+        }
+        const currentLabels = new Set(aui.composer.getState().attachments
+            .map(attachment => attachment.name.toLowerCase()));
+        const plain = text.replace(/@(pasted-[a-z0-9-]+\.[a-z0-9]+)/gi,
+            (full, label: string) => currentLabels.has(label.toLowerCase()) ? full : label);
+        aui.composer.setText(plain);
         window.requestAnimationFrame(() => {
-            const input = document.querySelector<HTMLTextAreaElement>(
-                'textarea[name="input"]');
-            input?.focus();
-            input?.setSelectionRange(input.value.length, input.value.length);
+            document.querySelector<HTMLElement>(
+                '.thread-backdrop [contenteditable="true"]')?.focus();
         });
     }, [aui, onRewind]);
 
@@ -187,7 +193,7 @@ function ChatThread({
                                         <UserMessage
                                             sdk={sdk}
                                             onBranch={onBranch}
-                                            onRewind={(messageId, text) => void rewindToInput(messageId, text)}
+                                            onRewind={rewindToInput}
                                         />
                                     );
                                 }
@@ -406,7 +412,7 @@ function UserMessage({
 }: {
     sdk: SessionManager;
     onBranch: (messageId: string) => void;
-    onRewind: (messageId: string, text: string) => void;
+    onRewind: (messageId: string, text: string) => Promise<void>;
 }) {
     const messageId = useAuiState(s => s.message.id);
     const meta = useSyncExternalStore(
@@ -437,7 +443,7 @@ function UserMessage({
     const rewind = () => setRewindOpen(true);
     const confirmRewind = () => {
         setRewindOpen(false);
-        onRewind(meta.id, meta.text);
+        void onRewind(meta.id, meta.text);
     };
     return (
         <MessagePrimitive.Root data-turn-id={meta.id} className="animate-message-in group flex justify-end py-2 sm:py-2">

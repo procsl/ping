@@ -10,6 +10,33 @@ export {MEDIA_FILE_ACCEPT};
 
 type SizedAttachment = CompleteAttachment & {size?: number; modelFileIds?: string[]};
 
+export type AttachmentModelMeta = {
+    size: number;
+    modelFileIds: string[];
+};
+
+export function readAttachmentModelMeta(value: unknown, fallbackId: string): AttachmentModelMeta {
+    const record = value && typeof value === "object"
+        ? value as Record<string, unknown> : {};
+    const rawIds = Array.isArray(record.modelFileIds)
+        ? record.modelFileIds.filter((id): id is string =>
+            typeof id === "string" && id.length > 0)
+        : [];
+    const size = typeof record.size === "number" && Number.isFinite(record.size)
+        ? record.size : 0;
+    return {
+        size,
+        modelFileIds: rawIds.length > 0 ? rawIds : [fallbackId],
+    };
+}
+
+export function createLocalId(): string {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+    }
+    return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 export function createMediaAttachmentAdapter(fileApi: FileApi): AttachmentAdapter {
     const uploadedByLocalId = new Map<string, UploadedFile>();
     const modelIdsByLocalId = new Map<string, string[]>();
@@ -19,7 +46,7 @@ export function createMediaAttachmentAdapter(fileApi: FileApi): AttachmentAdapte
         accept: MEDIA_FILE_ACCEPT,
 
         async *add({file}): AsyncGenerator<PendingAttachment, void> {
-            const localId = crypto.randomUUID();
+            const localId = createLocalId();
             const kind = attachmentKind(file.type);
             const base = {
                 id: localId,
@@ -115,6 +142,7 @@ async function prepareModelInputs(
         if (isVideoMedia(file.type, file.name)) {
             const frames = await extractVideoFrameFiles(file);
             const ids: string[] = [];
+            derivedIdsByLocalId.set(localId, ids);
             for (const frame of frames) {
                 const uploadedFrame = await fileApi.upload(frame);
                 ids.push(uploadedFrame.id);
@@ -125,12 +153,20 @@ async function prepareModelInputs(
             }
         }
     } catch {
-        // 浏览器端派生媒体失败时退回原文件，由后端按模型能力附注说明
+        const partial = derivedIdsByLocalId.get(localId) ?? [];
+        derivedIdsByLocalId.delete(localId);
+        for (const id of partial) {
+            if (id === uploadedId) continue;
+            try {
+                await fileApi.remove(id);
+            } catch {
+            }
+        }
     }
     return [uploadedId];
 }
 
-function attachmentKind(contentType: string): string {
+function attachmentKind(contentType: string): "image" | "document" | "file" {
     if (contentType.startsWith("image/")) {
         return "image";
     }

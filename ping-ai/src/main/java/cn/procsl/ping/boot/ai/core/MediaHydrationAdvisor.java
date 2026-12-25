@@ -95,11 +95,12 @@ final class MediaHydrationAdvisor implements BaseAdvisor {
     private Message hydrateUserMessage(UserMessage userMessage) {
         Map<String, Object> metadata = userMessage.getMetadata();
         List<String> fileIds = MediaFileService.fileIdsOf(metadata);
-        if (fileIds.isEmpty() || Boolean.TRUE.equals(metadata.get(HYDRATED_FLAG))) {
+        List<String> modelIds = MediaFileService.modelFileIdsOf(metadata);
+        if (modelIds.isEmpty() || Boolean.TRUE.equals(metadata.get(HYDRATED_FLAG))) {
             return userMessage;
         }
-        List<String> modelIds = MediaFileService.modelFileIdsOf(metadata);
-        MediaFileService.ModelPayload payload = mediaFiles.toModelPayload(fileIds, modelIds, modalities);
+        List<String> displayIds = fileIds.isEmpty() ? modelIds : fileIds;
+        MediaFileService.ModelPayload payload = mediaFiles.toModelPayload(displayIds, modelIds, modalities);
         Map<String, Object> updatedMetadata = new LinkedHashMap<>(metadata);
         updatedMetadata.put(HYDRATED_FLAG, true);
         UserMessage.Builder builder = userMessage.mutate().metadata(updatedMetadata);
@@ -120,7 +121,7 @@ final class MediaHydrationAdvisor implements BaseAdvisor {
         boolean changed = false;
         for (ToolResponseMessage.ToolResponse response : original) {
             String data = response.responseData();
-            if (data == null || !data.contains("<media ")) {
+            if (!"read".equals(response.name()) || data == null || !data.contains("<media ")) {
                 updated.add(response);
                 continue;
             }

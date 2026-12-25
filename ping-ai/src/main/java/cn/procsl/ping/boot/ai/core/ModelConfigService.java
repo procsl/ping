@@ -97,6 +97,10 @@ public class ModelConfigService {
         String baseUrl = normalizeBaseUrl(command.baseUrl());
         String model = requireText(command.model(), "model");
         String apiKey = command.apiKey() == null ? null : command.apiKey().trim();
+        requireLength(name, "name", 100);
+        requireLength(baseUrl, "base_url", 500);
+        requireLength(apiKey, "api_key", 500);
+        requireLength(model, "model", 200);
         Double temperature = command.temperature();
         if (temperature != null && (temperature.isNaN() || temperature < 0 || temperature > 2)) {
             throw invalid("temperature 必须在 0 到 2 之间");
@@ -109,6 +113,12 @@ public class ModelConfigService {
             throw invalid(field + " 不能为空");
         }
         return value.trim();
+    }
+
+    private static void requireLength(String value, String field, int maxLength) {
+        if (value != null && value.length() > maxLength) {
+            throw invalid(field + " 长度不能超过 " + maxLength);
+        }
     }
 
     static String normalizeBaseUrl(String value) {

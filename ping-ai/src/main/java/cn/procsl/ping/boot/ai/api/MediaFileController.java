@@ -10,7 +10,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -43,7 +42,7 @@ public class MediaFileController {
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<MediaFileService.FileInfo> upload(@RequestParam("file") MultipartFile file) {
+    public ResponseEntity<MediaFileService.FileInfo> uploadFile(@RequestParam("file") MultipartFile file) {
         try {
             MediaFileService.FileInfo info = files.store(
                 file.getOriginalFilename(), file.getContentType(), file.getBytes());
@@ -51,17 +50,17 @@ public class MediaFileController {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(info);
         } catch (IOException error) {
-            throw new ServiceException(500, "FILE_READ_ERROR", "读取上传文件失败");
+            throw new ServiceException(500, "FILE_READ_ERROR", "读取上传文件失败", error);
         }
     }
 
     @GetMapping("/{fileId}/metadata")
-    public MediaFileService.FileInfo metadata(@PathVariable String fileId) {
+    public MediaFileService.FileInfo getFileMetadata(@PathVariable String fileId) {
         return files.metadata(fileId);
     }
 
     @GetMapping("/{fileId}")
-    public ResponseEntity<byte[]> download(
+    public ResponseEntity<byte[]> downloadFile(
         @PathVariable String fileId,
         @RequestParam(defaultValue = "false") boolean download,
         @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader) {
@@ -106,24 +105,8 @@ public class MediaFileController {
 
     @DeleteMapping("/{fileId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void delete(@PathVariable String fileId) {
+    public void deleteFile(@PathVariable String fileId) {
         files.delete(fileId);
-    }
-
-    @ExceptionHandler(ServiceException.class)
-    public ResponseEntity<Map<String, Object>> handleServiceException(ServiceException error) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", error.getCode());
-        body.put("error_message", error.getMessage());
-        return ResponseEntity.status(error.getStatusCode()).body(body);
-    }
-
-    @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public ResponseEntity<Map<String, Object>> handleMaxUploadSize() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error_code", "FILE_TOO_LARGE");
-        body.put("error_message", "文件超过大小限制");
-        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(body);
     }
 
     private static ResponseEntity<byte[]> rangeNotSatisfiable(HttpHeaders headers, long total) {

@@ -55,7 +55,7 @@ class MultimodalSessionTest {
         TurnService turns = new TurnService(sessions);
 
         JpaRepository<AiFile, String> fileRepo = inMemoryFileRepo();
-        MediaFileService files = new MediaFileService(fileRepo, 10_000_000L);
+        MediaFileService files = new MediaFileService(fileRepo, 10_000_000L, TestMediaQueryGateways.fromRepository(fileRepo));
         byte[] png = new byte[]{0x50, 0x4e, 0x47, 1, 2, 3, 4, 5};
         MediaFileService.FileInfo stored = files.store("cat.png", "image/png", png);
 
@@ -97,7 +97,8 @@ class MultimodalSessionTest {
         repository.save(Session.builder().id("1").metadata(Map.of("agent", "true")).build());
         SessionService sessions = DefaultSessionService.builder().sessionRepository(repository).build();
         TurnService turns = new TurnService(sessions);
-        MediaFileService files = new MediaFileService(inMemoryFileRepo(), 100L);
+        JpaRepository<AiFile, String> fileRepo = inMemoryFileRepo();
+        MediaFileService files = new MediaFileService(fileRepo, 100L, TestMediaQueryGateways.fromRepository(fileRepo));
         SessionManager agent = agent(recordingModel(new CopyOnWriteArrayList<>()), sessions, turns, files);
 
         MediaFileService.FileInfo zip = files.store("archive.zip", "application/zip", new byte[]{80, 75, 3, 4});

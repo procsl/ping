@@ -45,6 +45,8 @@ class ProviderModelControllerTest {
 
     private RestClient rest;
     private HttpServer provider;
+    private final java.util.concurrent.atomic.AtomicReference<String> publicEndpointAuth =
+        new java.util.concurrent.atomic.AtomicReference<>();
 
     @BeforeEach
     void setUp() throws IOException {
@@ -63,6 +65,10 @@ class ProviderModelControllerTest {
                   {"id":"model-b"}
                 ]}
                 """);
+        });
+        provider.createContext("/public/v1/models", exchange -> {
+            publicEndpointAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            respond(exchange, 200, "{\"data\":[{\"id\":\"model-public\"}]}");
         });
         provider.createContext("/alt/v1/models", exchange ->
             respond(exchange, 200, "{\"data\":[{\"id\":\"model-alt\"}]}"));
@@ -124,6 +130,17 @@ class ProviderModelControllerTest {
             .retrieve()
             .toEntity(List.class);
         assertEquals(2, reuseKey.getBody().size());
+
+        publicEndpointAuth.set("sentinel");
+        ResponseEntity<List> crossUrl = rest.post()
+            .uri("/v1/ai/model-configs/models")
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("base_url", baseUrl + "/public/", "api_key", "", "config_id", id))
+            .retrieve()
+            .toEntity(List.class);
+        assertEquals(HttpStatus.OK, crossUrl.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertNull(publicEndpointAuth.get(),
+            "跨 base_url 且未提供 api_key 时不得携带已保存的凭据");
 
         List<Map<String, Object>> fallback = rest.post()
             .uri("/v1/ai/model-configs/models")

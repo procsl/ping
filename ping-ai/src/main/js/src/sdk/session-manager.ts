@@ -69,6 +69,7 @@ export class SessionManager {
     private currentSessionId: string | null = null;
     private pendingApproval: PendingApproval | null = null;
     private pendingAssistantId: string | null = null;
+    private readonly unconfirmedUserIds = new Set<string>();
     private inbox: InboxItem[] = [];
     private inboxTimer: ReturnType<typeof setTimeout> | null = null;
     private inboxTrailingTimer: ReturnType<typeof setTimeout> | null = null;
@@ -133,12 +134,15 @@ export class SessionManager {
         if (!sessionId) {
             throw new Error("当前没有会话");
         }
+        const generation = this.generation;
         const userMessageIndex = this.userMessageIndex(messageId);
         if (userMessageIndex < 0) {
             throw new Error("只能从用户消息创建新会话");
         }
         const branch = await this.api.branchSession(sessionId, userMessageIndex);
-        await this.loadSession(branch.id);
+        if (this.isCurrent(sessionId, generation)) {
+            await this.loadSession(branch.id);
+        }
         return branch;
     }
 
@@ -147,18 +151,21 @@ export class SessionManager {
         if (!sessionId) {
             throw new Error("当前没有会话");
         }
+        const generation = this.generation;
         const userMessageIndex = this.userMessageIndex(messageId);
         if (userMessageIndex < 0) {
             throw new Error("只能撤销到用户消息");
         }
         await this.api.rewindSession(sessionId, userMessageIndex);
-        await this.loadSession(sessionId);
+        if (this.isCurrent(sessionId, generation)) {
+            await this.loadSession(sessionId);
+        }
     }
 
     private userMessageIndex(messageId: string): number {
         let index = 0;
         for (const message of this.messages) {
-            if (message.role !== "user") {
+            if (message.role !== "user" || this.unconfirmedUserIds.has(message.id)) {
                 continue;
             }
             if (message.id === messageId) {
@@ -201,6 +208,7 @@ export class SessionManager {
         }
         this.loading = false;
         this.messages = mergeHistory(items, this.now);
+        this.unconfirmedUserIds.clear();
         this.applyLoadedState(sessionId, state, generation);
         if (state.stopReason === "ERROR" && this.messages.at(-1)?.role !== "error") {
             this.messages = [
@@ -225,8 +233,12 @@ export class SessionManager {
     async chat(sessionId: string, text: string,
                fileIds: string[] = [], attachments: FileAttachment[] = [],
                modelFileIds?: string[]): Promise<void> {
-        if (!text.trim() && fileIds.length === 0) {
+        const modelIds = modelFileIds ?? [];
+        if (!text.trim() && fileIds.length === 0 && modelIds.length === 0) {
             throw new Error("消息内容和附件不能同时为空");
+        }
+        if (this.running) {
+            throw new Error("会话正在运行中，请使用排队或引导发送");
         }
         this.stopTimers();
         const generation = ++this.generation;
@@ -238,7 +250,9 @@ export class SessionManager {
             message.role === "assistant" && message.status === "running"
                 ? {...message, status: "incomplete"} : message);
         const assistant = this.newAssistantMessage();
-        this.messages = [...this.messages, this.newUserMessage(text, attachments), assistant];
+        const userMessage = this.newUserMessage(text, attachments);
+        this.unconfirmedUserIds.add(userMessage.id);
+        this.messages = [...this.messages, userMessage, assistant];
         this.pendingAssistantId = assistant.id;
         this.activeRunId = assistant.id;
         this.running = true;
@@ -255,7 +269,7 @@ export class SessionManager {
             {
                 text,
                 ...(fileIds.length > 0 ? {file_ids: fileIds} : {}),
-                ...(modelFileIds && modelFileIds.length > 0 ? {model_file_ids: modelFileIds} : {}),
+                ...(modelIds.length > 0 ? {model_file_ids: modelIds} : {}),
             },
         );
         this.kickInboxFollow(sessionId);
@@ -290,18 +304,35 @@ export class SessionManager {
 
     async cancel(): Promise<void> {
         const sessionId = this.currentSessionId;
+        if (!sessionId) {
+            return;
+        }
         this.stopTimers();
-        this.generation++;
+        const generation = ++this.generation;
         this.running = false;
         this.reconnecting = false;
         this.canResume = false;
         this.pendingApproval = null;
         this.pendingAssistantId = null;
-        if (sessionId) {
-            await this.requestCancel(sessionId);
-        }
-        this.markLastAssistantIncomplete();
         this.emit();
+        try {
+            await this.channel.open();
+            await this.channel.request(
+                "POST",
+                sessionPath(sessionId, "cancel"),
+                {},
+            );
+            if (this.isCurrent(sessionId, generation)) {
+                this.markLastAssistantIncomplete();
+                this.emit();
+            }
+        } catch (error) {
+            if (this.isCurrent(sessionId, generation)) {
+                this.error = errorMessage(error);
+                this.emit();
+                await this.loadSession(sessionId).catch(() => undefined);
+            }
+        }
     }
 
     async retryConnection(): Promise<void> {
@@ -379,6 +410,7 @@ export class SessionManager {
         this.error = null;
         this.pendingApproval = null;
         this.pendingAssistantId = null;
+        this.unconfirmedUserIds.clear();
         return this.generation;
     }
 
@@ -395,32 +427,31 @@ export class SessionManager {
         }
         this.running = true;
         this.markLastAssistantRunning();
-        this.schedulePoll(sessionId, generation);
     }
 
     private preparePendingApproval(): void {
         const last = this.messages.at(-1);
         if (last?.role === "assistant") {
-            last.status = "running";
+            this.messages = [...this.messages.slice(0, -1), {...last, status: "running"}];
             this.pendingAssistantId = last.id;
             return;
         }
         const assistant = this.newAssistantMessage();
-        this.messages.push(assistant);
+        this.messages = [...this.messages, assistant];
         this.pendingAssistantId = assistant.id;
     }
 
     private markLastAssistantRunning(): void {
         const last = this.messages.at(-1);
         if (last?.role === "assistant") {
-            last.status = "running";
+            this.messages = [...this.messages.slice(0, -1), {...last, status: "running"}];
         }
     }
 
     private markLastAssistantIncomplete(): void {
         const last = this.messages.at(-1);
         if (last?.role === "assistant" && last.status === "running") {
-            last.status = "incomplete";
+            this.messages = [...this.messages.slice(0, -1), {...last, status: "incomplete"}];
         }
     }
 
@@ -466,12 +497,7 @@ export class SessionManager {
 
     private stopTimers(): void {
         this.stopPolling();
-        if (this.retryWait) {
-            clearTimeout(this.retryWait.timer);
-            const done = this.retryWait.done;
-            this.retryWait = null;
-            done();
-        }
+        this.wakeRetry();
     }
 
     private wakeRetry(): void {
@@ -525,11 +551,11 @@ export class SessionManager {
             }
             await this.loadSession(sessionId);
         } catch (error) {
-            if (generation !== this.generation) {
+            if (!this.isCurrent(sessionId, generation)) {
                 return;
             }
-            this.running = false;
             this.error = errorMessage(error);
+            this.schedulePoll(sessionId, generation);
             this.emit();
         }
     }
@@ -538,19 +564,6 @@ export class SessionManager {
         return !this.closed
             && generation === this.generation
             && this.currentSessionId === sessionId;
-    }
-
-    private async requestCancel(sessionId: string): Promise<void> {
-        try {
-            await this.channel.open();
-            await this.channel.request(
-                "POST",
-                sessionPath(sessionId, "cancel"),
-                {},
-            );
-        } catch (error) {
-            this.error = errorMessage(error);
-        }
     }
 
     private async streamInto(generation: number,
@@ -625,6 +638,17 @@ export class SessionManager {
                     return;
                 }
                 cause = error;
+                if (error instanceof ChannelResponseError
+                    && error.statusCode >= 400 && error.statusCode < 500
+                    && error.statusCode !== 409) {
+                    if (await this.reconcileFromHttp(sessionId, generation)) {
+                        return;
+                    }
+                    if (this.isCurrent(sessionId, generation)) {
+                        this.failStream(generation, assistantId, error);
+                    }
+                    return;
+                }
             }
             if (await this.reconcileFromHttp(sessionId, generation)) {
                 return;
@@ -652,13 +676,15 @@ export class SessionManager {
         if (!this.isCurrent(sessionId, generation) || state.status === "RUNNING") {
             return false;
         }
-        const localUsers = this.messages.filter(message => message.role === "user").length;
+        const localUsers = this.messages.filter(message =>
+            message.role === "user" && !this.unconfirmedUserIds.has(message.id)).length;
         const historyUsers = items.filter(item => item.type === "user").length;
         if (historyUsers < localUsers) {
             return false;
         }
         this.stopPolling();
         this.messages = mergeHistory(items, this.now);
+        this.unconfirmedUserIds.clear();
         this.pendingApproval = state.pendingApproval ?? null;
         this.reconnecting = false;
         this.running = false;
@@ -771,6 +797,7 @@ export class SessionManager {
                         frameErrorCode(frame.body),
                     );
                 }
+                this.unconfirmedUserIds.clear();
                 return;
             }
             const event = parseStreamEvent(frame.body);
@@ -779,6 +806,7 @@ export class SessionManager {
                     this.resetAssistantContent(assistantId);
                     shouldReset = false;
                 }
+                this.unconfirmedUserIds.clear();
                 this.accept(assistantId, event);
             }
             progress.offset++;
@@ -801,10 +829,17 @@ export class SessionManager {
         if (generation !== this.generation) {
             return;
         }
+        const failedMessages = failMessage(this.messages, assistantId);
+        const nextMessages = !resumable && error instanceof ChannelResponseError
+            ? failedMessages.filter(message => !this.unconfirmedUserIds.has(message.id))
+            : failedMessages;
         this.messages = [
-            ...failMessage(this.messages, assistantId),
+            ...nextMessages,
             this.newErrorMessage(errorMessage(error)),
         ];
+        if (!resumable || error instanceof ChannelResponseError) {
+            this.unconfirmedUserIds.clear();
+        }
         this.running = false;
         this.reconnecting = false;
         this.canResume = resumable;

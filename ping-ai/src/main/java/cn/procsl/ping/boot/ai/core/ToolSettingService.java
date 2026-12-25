@@ -62,7 +62,7 @@ public class ToolSettingService {
         return listGlobal();
     }
 
-    public Map<String, Boolean> globalConfirmations() {
+    private Map<String, Boolean> globalConfirmations() {
         Map<String, Boolean> stored = storedSettings();
         Map<String, Boolean> result = new LinkedHashMap<>();
         for (ToolRegistry.ToolDescriptor tool : registry.descriptors()) {

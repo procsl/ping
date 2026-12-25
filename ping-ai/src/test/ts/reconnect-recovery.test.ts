@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {ChannelWebSocketHandler} from "../../main/ts/channel-client";
-import type {Channel, ChannelResponse} from "../../main/js/src/sdk/channel";
+import {ChannelResponseError, type Channel, type ChannelResponse} from "../../main/js/src/sdk/channel";
 import type {SessionApi} from "../../main/js/src/sdk/session-api";
 import {SessionManager} from "../../main/js/src/sdk/session-manager";
 import type {MessageView} from "../../main/js/src/sdk/types";
@@ -1102,6 +1102,251 @@ test("SessionManager 收件箱操作与快照 inbox 同步（含 undo 取回条�
         assert.equal(undone?.text, "排1");
         assert.equal(manager.getSnapshot().inbox.some(i => i.id === "i1"), false);
         assert.deepEqual(actions[0], {itemId: "i1", action: "undo", orderedIds: undefined});
+    } finally {
+        manager.close();
+    }
+});
+
+test("cancel 失败时不伪造已取消状态并从 HTTP 对账恢复", async () => {
+    const base = channelOf(() => streamFrames([]));
+    const channel: Channel = {
+        ...base,
+        open: async () => undefined,
+        request: async (_method, path) => {
+            if (path.endsWith("/cancel")) {
+                throw new ChannelResponseError(409, "当前会话正在等待审批", "APPROVAL_PENDING");
+            }
+            return {};
+        },
+    };
+    const api = createApi({
+        state: async () => ({status: "IDLE", stopReason: "END_TURN"}),
+        findMessages: async () => [
+            {id: "u1", type: "user", text: "问题"},
+            {id: "a1", type: "assistant", text: "服务端回复"},
+        ] as MessageView[],
+    });
+    const manager = new SessionManager({api, channel, reconnectIntervalMs: 5});
+    try {
+        await manager.loadSession("s1");
+        await manager.cancel();
+        assert.equal(manager.getSnapshot().running, false);
+        assert.deepEqual(manager.getSnapshot().messages.map(m => m.text), ["问题", "服务端回复"]);
+    } finally {
+        manager.close();
+    }
+});
+
+test("branch 等待接口返回期间切换会话不会强制跳回旧会话", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    let loadedSessions = 0;
+    const api = createApi({
+        findMessages: async (id: string) => id === "s1"
+            ? [{id: "u1", type: "user", text: "第一问"}] as MessageView[]
+            : [{id: "u2", type: "user", text: "另一会话"}] as MessageView[],
+        branchSession: async () => {
+            await gate;
+            return {id: "b1", title: "分支", agentId: null, createdAt: "", expiresAt: null};
+        },
+    });
+    const manager = new SessionManager({api, channel: channelOf(() => streamFrames([])), reconnectIntervalMs: 5});
+    try {
+        await manager.loadSession("s1");
+        const branching = manager.branchFromMessage("u1");
+        await new Promise(resolve => setTimeout(resolve, 10));
+        await manager.loadSession("s2");
+        release();
+        await branching;
+        assert.equal(manager.getSnapshot().sessionId, "s2");
+        assert.deepEqual(manager.getSnapshot().messages.map(m => m.text), ["另一会话"]);
+        loadedSessions++;
+        assert.equal(loadedSessions, 1);
+    } finally {
+        release();
+        manager.close();
+    }
+});
+
+test("4xx 业务拒绝清理未落库乐观 user，网络未确认恢复按服务端历史对账", async () => {
+    const api = createApi({
+        state: async () => ({status: "IDLE"}),
+        findMessages: async () => [{id: "u0", type: "user", text: "已落库"}] as MessageView[],
+        branchSession: async (_id, index) => {
+            branchIndexes.push(index);
+            return {id: "b1", title: "分支", agentId: null, createdAt: "", expiresAt: null};
+        },
+    });
+    const branchIndexes: number[] = [];
+    const rejectedChannel = channelOf(path => path.endsWith("/messages")
+        ? streamFrames([{type: "llm.tool_result", payload: {}}], undefined)
+        : streamFrames([]));
+    const failingChannel: Channel = {
+        ...rejectedChannel,
+        stream: (method, path, body) => path.endsWith("/messages")
+            ? (async function* () {
+                yield {
+                    responseId: "r1", path, headers: {status_code: 409, is_final: true},
+                    body: {error_code: "AGENT_BUSY", error_message: "忙"},
+                };
+            })()
+            : streamFrames([]),
+    };
+    const m1 = new SessionManager({api, channel: failingChannel, reconnectIntervalMs: 5});
+    try {
+        await m1.loadSession("s1");
+        await m1.chat("s1", "失败消息");
+        assert.equal(m1.getSnapshot().messages.filter(m => m.role === "user").length, 1);
+        await m1.branchFromMessage("u0");
+        assert.deepEqual(branchIndexes, [0]);
+    } finally {
+        m1.close();
+    }
+
+    const offlineChannel = channelOf(() => streamFrames([], new Error("WS closed")));
+    const m2 = new SessionManager({api, channel: offlineChannel, reconnectIntervalMs: 5, recoveryTimeoutMs: 50});
+    try {
+        await m2.loadSession("s1");
+        await m2.chat("s1", "未送达");
+        assert.deepEqual(m2.getSnapshot().messages.map(m => m.text), ["已落库"]);
+    } finally {
+        m2.close();
+    }
+});
+
+test("恢复时 /resume 返回非 409 的 4xx 立即失败而不重试 60 秒", async () => {
+    let resumeCalls = 0;
+    const channel = channelOf(path => {
+        if (path.endsWith("/resume")) {
+            resumeCalls++;
+            return (async function* () {
+                yield {
+                    responseId: "r1", path, headers: {status_code: 404, is_final: true},
+                    body: {error_code: "SESSION_NOT_FOUND", error_message: "会话不存在"},
+                };
+            })();
+        }
+        return streamFrames([textEvent("半截")], new Error("连接断开"));
+    });
+    const api = createApi({state: async () => ({status: "RUNNING"})});
+    const manager = new SessionManager({api, channel, reconnectIntervalMs: 5, recoveryTimeoutMs: 60000});
+    const started = Date.now();
+    try {
+        await manager.chat("s1", "问题");
+        assert.ok(Date.now() - started < 2000);
+        assert.equal(resumeCalls, 1);
+        assert.equal(manager.getSnapshot().running, false);
+        assert.ok(manager.getSnapshot().messages.some(m => m.role === "error" && m.text === "会话不存在"));
+    } finally {
+        manager.close();
+    }
+});
+
+test("运行中重入 chat 被拒绝且不改变 generation 与首轮流", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+        release = resolve;
+    });
+    let firstSent = false;
+    const channel = channelOf(path => (async function* () {
+        if (path.endsWith("/messages")) {
+            yield {
+                responseId: "r1", path, headers: {status_code: 206, is_final: false},
+                body: textEvent("第一"),
+            };
+            firstSent = true;
+            await gate;
+            yield {
+                responseId: "r1", path, headers: {status_code: 206, is_final: false},
+                body: {type: "llm.done", payload: {reason: "stop"}},
+            };
+            yield {
+                responseId: "r1", path, headers: {status_code: 200, is_final: true}, body: null,
+            };
+        }
+    })());
+    const manager = new SessionManager({api: createApi({}), channel, reconnectIntervalMs: 5});
+    try {
+        const first = manager.chat("s1", "首条");
+        await waitFor(() => firstSent);
+        await assert.rejects(manager.chat("s1", "第二条"), /正在运行/);
+        assert.equal(manager.getSnapshot().messages.filter(m => m.role === "user").length, 1);
+        assert.equal(manager.getSnapshot().running, true);
+        release();
+        await first;
+        assert.equal(manager.getSnapshot().running, false);
+        assert.equal(manager.getSnapshot().messages.find(m => m.role === "assistant")?.text, "第一");
+    } finally {
+        release();
+        manager.close();
+    }
+});
+
+test("纯函数合并：重复 tool_call 原位保留结果、同名无 id 工具按序匹配、usage 不跨 user 归属", async () => {
+    const {mergeHistory} = await import("../../main/js/src/sdk/history");
+    const {addToolCall} = await import("../../main/js/src/sdk/messages");
+    const baseMessage = {
+        id: "a1", role: "assistant" as const, text: "", reasoning: "",
+        tools: [
+            {id: "t1", name: "shell", arguments: "1", result: "r0"},
+            {id: "t2", name: "write", arguments: "2"},
+        ],
+        parts: [{type: "tool" as const, toolId: "t1"}, {type: "tool" as const, toolId: "t2"}],
+        status: "running" as const, createdAt: new Date(),
+    };
+    const updated = addToolCall([baseMessage], "a1", {id: "t1", name: "shell", arguments: "1-upd"});
+    assert.deepEqual(updated[0].tools.map(t => t.id), ["t1", "t2"]);
+    assert.equal(updated[0].tools[0].result, "r0");
+    assert.equal(updated[0].tools[0].arguments, "1-upd");
+
+    const merged = mergeHistory([
+        {id: "u1", type: "user", text: "q1"},
+        {
+            id: "a1", type: "assistant",
+            parts: [
+                {type: "tool_call", id: "", name: "shell", arguments: "{}"},
+                {type: "tool_call", id: "", name: "shell", arguments: "{}"},
+            ],
+        },
+        {
+            id: "tr1", type: "tool",
+            toolResults: [
+                {name: "shell", result: "r1", isError: false},
+                {name: "shell", result: "r2", isError: false},
+            ],
+        },
+        {id: "u2", type: "user", text: "q2"},
+        {id: "us1", type: "usage", usage: {promptTokens: 9, completionTokens: 9, totalTokens: 18}},
+    ] as MessageView[], () => new Date("2026-01-01T00:00:00Z"));
+    const assistant = merged.find(m => m.role === "assistant")!;
+    assert.equal(assistant.tools[0].result, "r1");
+    assert.equal(assistant.tools[1].result, "r2");
+    assert.equal(assistant.usage, undefined);
+});
+
+test("附件元数据读取与 modelFileIds-only 空消息校验与后端一致", async () => {
+    const {readAttachmentModelMeta} = await import("../../main/js/src/sdk/attachment-adapter");
+    assert.deepEqual(readAttachmentModelMeta({size: 12}, "f1"), {size: 12, modelFileIds: ["f1"]});
+    assert.deepEqual(readAttachmentModelMeta({size: 3, modelFileIds: ["d1", "d2"]}, "f1"),
+        {size: 3, modelFileIds: ["d1", "d2"]});
+    assert.deepEqual(readAttachmentModelMeta(undefined, "f2"), {size: 0, modelFileIds: ["f2"]});
+
+    let sentBody: unknown;
+    const channel: Channel = {
+        open: async () => undefined,
+        request: async () => ({}),
+        stream: (_method, path, body) => {
+            sentBody = body;
+            return streamFrames([{type: "llm.done", payload: {reason: "stop"}}]);
+        },
+        close: () => undefined,
+    };
+    const manager = new SessionManager({api: createApi({}), channel});
+    try {
+        await manager.chat("s1", "", [], [], ["derived-1"]);
+        assert.deepEqual(sentBody, {text: "", model_file_ids: ["derived-1"]});
     } finally {
         manager.close();
     }

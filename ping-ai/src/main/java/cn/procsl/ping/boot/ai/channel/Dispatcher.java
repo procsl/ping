@@ -13,6 +13,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.net.URLDecoder;
@@ -64,6 +65,11 @@ public class Dispatcher {
     }
 
     private void register(Object bean, Method method, Mapping mapping) {
+        if (!Modifier.isPublic(method.getModifiers())
+            || !Modifier.isPublic(method.getDeclaringClass().getModifiers())) {
+            throw new IllegalStateException("通道 handler 类与方法必须为 public: "
+                + method.getDeclaringClass().getName() + "#" + method.getName());
+        }
         String httpMethod = mapping.method().toUpperCase(Locale.ROOT);
         PathPattern pattern = PathPattern.parse(mapping.value());
         if (exists(httpMethod, pattern)) {
@@ -107,10 +113,10 @@ public class Dispatcher {
             Object result = invoke(match.handler(), resolved);
             writeResult(exchange, requestId, path, result);
         } catch (InvocationTargetException ex) {
-            handleInvocationFailure(exchange, requestId, ex.getTargetException());
+            handleInvocationFailure(exchange, requestId, path, ex.getTargetException());
         } catch (Exception ex) {
             log.debug("[CHANNEL] request rejected: {}", ex.getMessage());
-            exchange.writer().write(error(requestId, "", 400,
+            exchange.writer().write(error(requestId, path, 400,
                 "INVALID_ARGUMENT", message(ex)));
         }
     }
@@ -142,7 +148,7 @@ public class Dispatcher {
     private static Exchange resolveExchange(Exchange exchange, Match match, String method) {
         Exchange.Parameters parameters = exchange.parameters();
         Exchange.Parameters resolved = new Exchange.Parameters(
-            parameters.sessionId(), parameters.requestId(), method, parameters.path(),
+            parameters.connectionId(), parameters.requestId(), method, parameters.path(),
             parameters.headers(), parameters.body(), match.variables());
         return new Exchange(resolved, exchange.writer(), exchange.requester());
     }
@@ -161,23 +167,24 @@ public class Dispatcher {
         sendStream(exchange.writer(), requestId, path, stream);
     }
 
-    private void handleInvocationFailure(Exchange exchange, String requestId, Throwable cause) {
+    private void handleInvocationFailure(Exchange exchange, String requestId,
+                                          String path, Throwable cause) {
         if (cause instanceof ServiceException serviceError) {
             log.debug("[CHANNEL] service rejected: {}", serviceError.getMessage());
-            exchange.writer().write(error(requestId, "", serviceError.getStatusCode(),
+            exchange.writer().write(error(requestId, path, serviceError.getStatusCode(),
                 serviceError.getCode(), message(cause)));
             return;
         }
         if (cause instanceof IllegalArgumentException) {
             log.debug("[CHANNEL] invalid argument: {}", cause.getMessage());
-            exchange.writer().write(error(requestId, "", 400,
+            exchange.writer().write(error(requestId, path, 400,
                 "INVALID_ARGUMENT", message(cause)));
             return;
         }
         int statusCode = cause instanceof Requester.RequestException requestError
             ? requestError.statusCode() : 500;
         log.warn("[CHANNEL] handler failed: {}", cause.getMessage(), cause);
-        exchange.writer().write(error(requestId, "", statusCode,
+        exchange.writer().write(error(requestId, path, statusCode,
             statusCode == 404 ? "NOT_FOUND" : "CHANNEL_ERROR", message(cause)));
     }
 
@@ -202,7 +209,6 @@ public class Dispatcher {
         for (int index = 0; index < declared.length; index++) {
             args[index] = resolve(declared[index], exchange);
         }
-        method.setAccessible(true);
         return method.invoke(handler.bean(), args);
     }
 

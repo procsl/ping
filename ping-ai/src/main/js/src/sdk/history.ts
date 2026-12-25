@@ -40,7 +40,7 @@ export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage
         if (!pendingUsage) {
             return;
         }
-        const target: ChatMessage | null = currentAssistant ?? lastAssistant(messages);
+        const target: ChatMessage | null = currentAssistant;
         if (target) {
             target.usage = mergeUsage(target.usage, pendingUsage);
         }
@@ -218,22 +218,19 @@ function errorHistoryMessage(item: MessageView,
 }
 
 function attachToolResults(message: ChatMessage, results: ToolResultView[]): void {
+    const matched = new Set<ToolCall>();
     for (const result of results) {
-        const tool = message.tools.find(item => matchesTool(item, result));
+        const tool = message.tools.find(item =>
+            !matched.has(item) && Boolean(item.id) && Boolean(result.id) && item.id === result.id)
+            ?? message.tools.find(item => !matched.has(item) && item.name === result.name);
         if (tool) {
-            applyToolResult(tool, result);
+            matched.add(tool);
+            applyToolResultToCall(tool, result);
         }
     }
 }
 
-function matchesTool(tool: ToolCall, result: ToolResultView): boolean {
-    if (tool.id && result.id) {
-        return tool.id === result.id;
-    }
-    return tool.name === result.name;
-}
-
-function applyToolResult(tool: ToolCall, result: ToolResultView): void {
+function applyToolResultToCall(tool: ToolCall, result: ToolResultView): void {
     if (result.result !== undefined) {
         tool.result = result.result;
     }

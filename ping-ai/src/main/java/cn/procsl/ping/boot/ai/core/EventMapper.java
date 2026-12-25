@@ -111,17 +111,12 @@ final class EventMapper {
     }
 
     static StreamEvent toolResult(ToolResultPart part) {
-        var response = part.toToolResponse();
-        String result = nullToEmpty(response.responseData());
-        boolean resultError = ToolErrors.isError(result);
-        if (resultError) {
-            result = ToolErrors.strip(result);
-        }
+        ToolResultMapper.Payload mapped = ToolResultMapper.toPayload(part);
         Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("id", nullToEmpty(response.id()));
-        payload.put("name", nullToEmpty(response.name()));
-        payload.put("result", result);
-        payload.put("is_error", part.isError() || resultError);
+        payload.put("id", mapped.id());
+        payload.put("name", mapped.name());
+        payload.put("result", mapped.result());
+        payload.put("is_error", mapped.isError());
         return StreamEvent.of(TOOL_RESULT, payload);
     }
 

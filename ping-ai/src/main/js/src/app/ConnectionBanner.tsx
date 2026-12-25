@@ -19,7 +19,11 @@ export default function ConnectionBanner({sdk}: Props) {
         sdk.subscribe,
         () => sdk.getSnapshot().reconnectAttempt,
     );
-    const active = channelState !== "connected" || reconnecting;
+    const canResume = useSyncExternalStore(
+        sdk.subscribe,
+        () => sdk.getSnapshot().canResume,
+    );
+    const active = channelState !== "connected" || reconnecting || canResume;
     const [justResumed, setJustResumed] = useState(false);
     const prevActiveRef = useRef(active);
 
@@ -58,6 +62,8 @@ export default function ConnectionBanner({sdk}: Props) {
         title = "连接已停止，未在自动重连";
     } else if (channelState === "connected" && reconnecting) {
         title = "连接已恢复，正在同步会话消息";
+    } else if (channelState === "connected" && canResume) {
+        title = "回复同步已暂停，可手动继续恢复";
     } else {
         title = attempt > 1 ? `正在重新连接（第 ${attempt} 次尝试）` : "连接已断开，正在重新连接";
     }
@@ -80,6 +86,15 @@ export default function ConnectionBanner({sdk}: Props) {
                             服务端回合会继续执行，重连后将从断点恢复，不会重复发送。
                         </div>
                     </div>
+                    {canResume && channelState === "connected" && (
+                        <button
+                            type="button"
+                            onClick={() => void sdk.resumeRun()}
+                            className="inline-flex h-8 shrink-0 items-center justify-center rounded-[6px] border border-[var(--warning-border)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--warning-fg)] transition-colors hover:bg-[var(--warning-bg-strong)] active:scale-95"
+                        >
+                            继续同步回复
+                        </button>
+                    )}
                     <button
                         type="button"
                         onClick={() => void sdk.retryConnection()}
