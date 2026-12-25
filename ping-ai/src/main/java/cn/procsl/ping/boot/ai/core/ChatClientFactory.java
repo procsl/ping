@@ -177,7 +177,10 @@ public class ChatClientFactory {
             if (StringUtils.hasText(reasoningEffort)) {
                 builder.reasoningEffort(reasoningEffort);
             }
-            return OpenAiChatModel.builder().options(builder.build()).build();
+            return OpenAiChatModel.builder()
+                .options(builder.build())
+                .httpClientBuilderCustomizers(List.of(new SseCompletionGuard()))
+                .build();
         });
     }
 
@@ -194,6 +197,7 @@ public class ChatClientFactory {
         return OpenAiChatModel.builder()
             .options(options)
             .toolCallingManager(fixedManager)
+            .httpClientBuilderCustomizers(List.of(new SseCompletionGuard()))
             .build();
     }
 
