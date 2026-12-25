@@ -48,6 +48,8 @@ import {
 type Props = {
     sdk: SessionManager;
     agent: AgentConfigView | null;
+    agents: AgentConfigView[];
+    onAgentChange: (agentId: number) => void;
     error: string;
     onDismissError: () => void;
     onBranch: (messageId: string) => void;
@@ -67,6 +69,8 @@ type Props = {
 function ChatThread({
     sdk,
     agent,
+    agents,
+    onAgentChange,
     error,
     onDismissError,
     onBranch,
@@ -234,6 +238,9 @@ function ChatThread({
                 )}
                 <ChatComposer
                     sdk={sdk}
+                    agents={agents}
+                    agentId={agent?.id ?? null}
+                    onAgentChange={onAgentChange}
                     catalog={catalog}
                     models={models}
                     defaultModelId={defaultModelId}

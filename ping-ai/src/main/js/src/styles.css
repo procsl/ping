@@ -982,3 +982,23 @@ select:focus-visible,
 .dark .avatar-tone-5 { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
 .dark .avatar-tone-6 { background: rgba(251, 146, 60, 0.22); color: #fdba74; }
 .dark .avatar-tone-7 { background: rgba(74, 222, 128, 0.2); color: #86efac; }
+
+.aui-lexical-editor {
+  position: relative;
+}
+
+.aui-lexical-input {
+  min-height: inherit;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.aui-lexical-placeholder {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  color: var(--fg-muted);
+  user-select: none;
+}

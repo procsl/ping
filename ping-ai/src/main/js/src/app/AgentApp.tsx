@@ -450,6 +450,32 @@ export default function AgentApp() {
         configSaveChainRef.current = run.catch(() => {});
     }, [sdk]);
 
+    const handleComposerAgentChange = useCallback((nextAgentId: number) => {
+        setSelectedAgentId(nextAgentId);
+        localStorage.setItem("ping-ai-agent", String(nextAgentId));
+        const sessionId = currentIdRef.current;
+        if (!sessionId) {
+            return;
+        }
+        setSessions(previous => previous.map(item =>
+            item.id === sessionId ? {...item, agentId: nextAgentId} : item));
+        const run = configSaveChainRef.current.then(async () => {
+            try {
+                const current = await sdk.sessionConfig(sessionId);
+                await sdk.updateSessionConfig(sessionId, {
+                    agentId: nextAgentId,
+                    modelId: current.modelId ?? null,
+                    modelName: current.modelName ?? null,
+                    reasoningEffort: current.reasoningEffort ?? "default",
+                    toolConfirmations: current.toolConfirmations,
+                });
+            } catch (cause) {
+                setError(String(cause));
+            }
+        });
+        configSaveChainRef.current = run.catch(() => {});
+    }, [sdk]);
+
     const handleModelChange = useCallback((nextModelId: number | null, nextModelName: string | null) => {
         applyModelSettings({modelId: nextModelId, modelName: nextModelName});
     }, [applyModelSettings]);
@@ -574,6 +600,8 @@ export default function AgentApp() {
                     <ChatThread
                         sdk={sdk}
                         agent={currentAgent}
+                        agents={agents}
+                        onAgentChange={handleComposerAgentChange}
                         error={error}
                         onDismissError={dismissError}
                         onBranch={handleBranch}

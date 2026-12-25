@@ -914,3 +914,29 @@ test("回复底部元数据按模型与耗时拼接，流式与历史耗时一�
     }], "la", "stop", undefined, new Date(240000));
     assert.equal(liveDone[0].durationMs, 239000);
 });
+
+test("附件内联 mention formatter 与粘贴文件名分配可稳定往返", async () => {
+    const {attachmentFormatter, allocatePastedLabel, isInlineAttachmentLabel, displayAttachmentMention} =
+        await import("../../main/js/src/app/attachmentMentions");
+    const item = {id: "pasted-image-1.png", type: "attachment", label: "pasted-image-1.png"};
+    assert.equal(attachmentFormatter.serialize(item), "@pasted-image-1.png");
+    const text = "bug 粘贴图片 另外 @pasted-image-1.png 看看";
+    const parsed = attachmentFormatter.parse(text);
+    assert.deepEqual(parsed, [
+        {kind: "text", text: "bug 粘贴图片 另外 "},
+        {kind: "mention", type: "attachment", id: "pasted-image-1.png", label: "pasted-image-1.png"},
+        {kind: "text", text: " 看看"},
+    ]);
+    const rebuilt = parsed.map(part => part.kind === "text" ? part.text : attachmentFormatter.serialize(part)).join("");
+    assert.equal(rebuilt, text);
+
+    const used = new Set<string>(["pasted-image-1.png"]);
+    const png = new File(["abc"], "image.png", {type: "image/png"});
+    const a1 = allocatePastedLabel(png, 1, used);
+    assert.equal(a1.label, "pasted-image-2.png");
+    const a2 = allocatePastedLabel(png, 1, used);
+    assert.equal(a2.label, "pasted-image-3.png");
+    assert.ok(isInlineAttachmentLabel(a1.label));
+    assert.ok(!isInlineAttachmentLabel("photo.png"));
+    assert.equal(displayAttachmentMention("pasted-image-2.png"), "@pasted-image-2.png");
+});

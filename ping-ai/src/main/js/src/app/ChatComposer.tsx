@@ -5,13 +5,19 @@ import {
     useAuiState,
 } from "@assistant-ui/react";
 import type {Attachment} from "@assistant-ui/react";
-import type {ModelConfigView, ProviderCatalogGroup, SessionManager} from "../sdk";
+import type {AgentConfigView, ModelConfigView, ProviderCatalogGroup, SessionManager} from "../sdk";
 import {ArrowUpIcon, CloseIcon, PlusIcon, StopIcon} from "./icons";
 import {formatFileSize} from "./MessageAttachments";
 import ModelPicker from "./ModelPicker";
+import AgentSelect from "./AgentSelect";
+import AttachmentRichInput from "./AttachmentRichInput";
+import {isInlineAttachmentLabel} from "./attachmentMentions";
 
 type Props = {
     sdk: SessionManager;
+    agents: AgentConfigView[];
+    agentId: number | null;
+    onAgentChange: (agentId: number) => void;
     models: ModelConfigView[];
     defaultModelId: number | null;
     modelId: number | null;
@@ -39,6 +45,9 @@ function useIsMobile(): boolean {
 
 export default function ChatComposer({
     sdk,
+    agents,
+    agentId,
+    onAgentChange,
     models,
     defaultModelId,
     modelId,
@@ -87,23 +96,16 @@ export default function ChatComposer({
                             addFiles(event.dataTransfer.files);
                         }
                     }}
-                    onPaste={event => {
-                        const files = event.clipboardData?.files;
-                        if (files && files.length > 0) {
-                            event.preventDefault();
-                            addFiles(files);
-                        }
-                    }}
                     className={`flex flex-col rounded-[16px] border px-2.5 pb-2 pt-2.5 shadow-[var(--card-shadow)] transition-colors duration-150 sm:rounded-[18px] sm:px-3.5 sm:pt-3 ${
                         dragging
                             ? "border-[var(--fg)] bg-[var(--fill-soft)]"
                             : "border-[var(--border)] bg-[var(--bg-surface)] focus-within:border-[var(--ring)]"
                     }`}
                 >
-                    {attachments.length > 0 && (
+                    {attachments.some(item => !isInlineAttachmentLabel(item.name)) && (
                         <div className="mb-2 flex flex-wrap gap-2 px-0.5">
                             <ComposerPrimitive.Attachments>
-                                {({attachment}) => (
+                                {({attachment}) => isInlineAttachmentLabel(attachment.name) ? <></> : (
                                     <DraftAttachmentChip
                                         key={attachment.id}
                                         attachment={attachment}
@@ -115,14 +117,8 @@ export default function ChatComposer({
                             </ComposerPrimitive.Attachments>
                         </div>
                     )}
-                    <ComposerPrimitive.Input
-                        className="max-h-56 min-h-[40px] w-full resize-none bg-transparent px-1 text-[15px] leading-[23px] text-[var(--fg)] outline-none placeholder:text-[var(--fg-muted)] sm:min-h-[52px] sm:text-[14px] sm:leading-[22px]"
-                        minRows={mobile ? 1 : 2}
-                        maxRows={10}
-                        submitOnEnter={!mobile}
-                        cancelOnEscape
-                        enterKeyHint={mobile ? "enter" : "send"}
-                        autoComplete="off"
+                    <AttachmentRichInput
+                        mobile={mobile}
                         placeholder={dragging ? "松开即可添加文件..." : "给 Agent 发消息..."}
                     />
                     <div className="mt-1 flex items-center justify-between gap-1.5">
@@ -135,6 +131,11 @@ export default function ChatComposer({
                             >
                                 <PlusIcon className="h-4 w-4"/>
                             </ComposerPrimitive.AddAttachment>
+                            <AgentSelect
+                                agents={agents}
+                                value={agentId}
+                                onChange={onAgentChange}
+                            />
                             <ModelPicker
                                 catalog={catalog}
                                 fetchCatalog={fetchCatalog}
@@ -155,21 +156,19 @@ export default function ChatComposer({
                         <div className="flex shrink-0 items-center">
                             {running ? (
                                 <ComposerPrimitive.Cancel
-                                    className="inline-flex h-9 items-center justify-center gap-1 rounded-full bg-[var(--contrast-bg)] px-4 text-[12px] font-medium text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95 sm:text-[13px]"
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95"
                                     aria-label="停止生成"
                                     title="停止生成"
                                 >
-                                    停止
-                                    <StopIcon className="h-3 w-3"/>
+                                    <StopIcon className="h-3.5 w-3.5"/>
                                 </ComposerPrimitive.Cancel>
                             ) : (
                                 <ComposerPrimitive.Send
-                                    className="inline-flex h-9 items-center justify-center gap-1 rounded-full bg-[var(--contrast-bg)] px-4 text-[12px] font-medium text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95 sm:text-[13px]"
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95"
                                     aria-label="发送"
                                     title="发送"
                                 >
-                                    发送
-                                    <ArrowUpIcon className="h-3.5 w-3.5"/>
+                                    <ArrowUpIcon className="h-4 w-4"/>
                                 </ComposerPrimitive.Send>
                             )}
                         </div>

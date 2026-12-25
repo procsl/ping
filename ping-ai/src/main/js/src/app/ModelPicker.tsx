@@ -20,14 +20,12 @@ import {
     ChevronDownIcon,
     FileTextIcon,
     ImageIcon,
-    SparkIcon,
     ToolIcon,
     VideoIcon,
 } from "./icons";
 import {
     EFFORT_BUTTON_LABELS,
     EFFORT_FULL_LABELS,
-    effortShortCn,
     formatContextWindow,
     modelCapabilityFlags,
     modelEffortLevels,
@@ -429,49 +427,41 @@ export default function ModelPicker({
         })();
     const effortLevels = ["default", ...modelEffortLevels(effortTargetModel)];
 
+    const providerLabel = useMemo(() => {
+        const cfgId = modelId ?? defaultModelId;
+        if (cfgId === null) {
+            return "";
+        }
+        return groups.find(g => g.configId === cfgId)?.providerName
+            ?? models.find(m => m.id === cfgId)?.name
+            ?? "";
+    }, [defaultModelId, groups, modelId, models]);
+    const effortTag = reasoningEffort !== "default"
+        ? (EFFORT_BUTTON_LABELS[reasoningEffort] ?? reasoningEffort)
+        : "";
+
     return (
-        <div ref={rootRef} className="flex min-w-0 items-center gap-1">
+        <div ref={rootRef} className="flex min-w-0 flex-1 items-center">
             <button
                 type="button"
-                aria-label="选择供应商和模型"
+                aria-label="选择模型与思考等级"
                 aria-haspopup="listbox"
                 aria-expanded={open}
-                title={
-                    modelId === null
-                        ? "跟随 Agent 默认模型，点击选择供应商与模型"
-                        : "切换会话模型"
-                }
-                onClick={() => (open ? close() : openPopover())}
-                className={`inline-flex h-8 min-w-0 max-w-[150px] shrink items-center gap-1 rounded-[6px] px-1.5 text-[11px] transition-colors sm:max-w-[240px] sm:px-2 sm:text-[12px] ${
+                title="选择供应商、模型与思考等级"
+                onClick={() => open ? close() : openPopover()}
+                className={`inline-flex h-8 min-w-0 max-w-[210px] flex-1 items-center gap-1.5 rounded-[6px] px-1.5 text-[11px] transition-colors sm:max-w-[360px] sm:px-2 sm:text-[12px] ${
                     open
                         ? "bg-[var(--fill-soft)] text-[var(--fg)]"
                         : "text-[var(--fg)] hover:bg-[var(--fill-soft)]"
                 }`}
             >
                 <span className="truncate">
-                    {splitModelLabel(triggerLabel).main}
-                    {splitModelLabel(triggerLabel).suffix && (
-                        <span className="text-[var(--fg-muted)]"> · {splitModelLabel(triggerLabel).suffix}</span>
-                    )}
+                    {providerLabel ? `${providerLabel} / ` : ""}{triggerLabel}
                 </span>
-                <ChevronDownIcon
-                    className={`h-3 w-3 shrink-0 text-[var(--fg-faint)] transition-transform ${open ? "rotate-180" : ""}`}
-                />
-            </button>
-            <button
-                type="button"
-                aria-label="选择思考等级"
-                aria-expanded={open}
-                title="思考等级（在模型弹层底部调整）"
-                onClick={() => (open ? close() : openPopover())}
-                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[11px] transition-colors sm:px-2 sm:text-[12px] ${
-                    open
-                        ? "bg-[var(--fill-soft)] text-[var(--fg)]"
-                        : "text-[var(--fg-muted)] hover:bg-[var(--fill-soft)] hover:text-[var(--fg)]"
-                }`}
-            >
-                <SparkIcon className="h-3 w-3 shrink-0 text-[var(--fg-faint)]" />
-                <span>思考 {effortShortCn(reasoningEffort)}</span>
+                {effortTag && (
+                    <span className="shrink-0 text-[var(--fg-muted)]">{effortTag}</span>
+                )}
+                <ChevronDownIcon className={`h-3 w-3 shrink-0 text-[var(--fg-faint)] transition-transform ${open ? "rotate-180" : ""}`}/>
             </button>
 
             <Popover
