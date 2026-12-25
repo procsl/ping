@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -56,7 +57,9 @@ public class SessionController {
         @RequestBody(required = false) CreateSession body) {
         String title = body == null || body.title() == null || body.title().isBlank()
             ? "新会话" : body.title().trim();
-        Session session = sessions.createSession(title);
+        Long agentId = body == null ? null : body.agentId();
+        Map<String, Boolean> toolConfirmations = body == null ? null : body.toolConfirmations();
+        Session session = sessions.createSession(title, agentId, toolConfirmations);
         return ResponseEntity.status(HttpStatus.CREATED).body(view(session));
     }
 
@@ -95,6 +98,19 @@ public class SessionController {
     @GetMapping("/{sessionId}/state")
     public SessionManager.SessionState state(@PathVariable String sessionId) {
         return sessions.state(sessionId);
+    }
+
+    @GetMapping("/{sessionId}/config")
+    public SessionManager.SessionConfig config(@PathVariable String sessionId) {
+        return sessions.sessionConfig(sessionId);
+    }
+
+    @PutMapping("/{sessionId}/config")
+    public SessionManager.SessionConfig updateConfig(@PathVariable String sessionId,
+                                                     @RequestBody(required = false) SessionConfigRequest body) {
+        return sessions.updateSessionConfig(sessionId,
+            body == null ? null : body.agentId(),
+            body == null ? null : body.toolConfirmations());
     }
 
     @GetMapping("/{sessionId}/messages")
@@ -199,6 +215,7 @@ public class SessionController {
         return new SessionView(
             session.id(),
             title(session),
+            sessions.sessionAgentId(session.id()),
             session.createdAt(),
             session.expiresAt());
     }
@@ -211,13 +228,18 @@ public class SessionController {
         return title == null ? "新会话" : title.toString();
     }
 
-    public record CreateSession(String title) {
+    public record CreateSession(String title, Long agentId,
+                                Map<String, Boolean> toolConfirmations) {
+    }
+
+    public record SessionConfigRequest(Long agentId,
+                                       Map<String, Boolean> toolConfirmations) {
     }
 
     public record MessageOperation(Integer userMessageIndex) {
     }
 
-    public record SessionView(String id, String title,
+    public record SessionView(String id, String title, Long agentId,
                               Instant createdAt, Instant expiresAt) {
     }
 

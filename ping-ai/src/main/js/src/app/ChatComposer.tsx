@@ -5,6 +5,7 @@ import { SendIcon, SparklesIcon, StopIcon } from "./icons";
 
 type Props = {
     sdk: SessionManager;
+    agentName: string;
 };
 
 const MOBILE_QUERY = "(max-width: 767px)";
@@ -21,7 +22,7 @@ function useIsMobile(): boolean {
     );
 }
 
-export default function ChatComposer({sdk}: Props) {
+export default function ChatComposer({sdk, agentName}: Props) {
     const running = useSyncExternalStore(
         sdk.subscribe,
         () => sdk.getSnapshot().running,
@@ -47,7 +48,7 @@ export default function ChatComposer({sdk}: Props) {
                             <span className="flex h-4 w-4 items-center justify-center rounded-[4px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)]">
                                 <SparklesIcon className="h-2.5 w-2.5"/>
                             </span>
-                            WorkBuddy · 混元
+                            {agentName}
                         </div>
                         <div className="ml-auto flex items-center gap-2">
                             {running ? (

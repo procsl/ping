@@ -3,7 +3,6 @@ package cn.procsl.ping.boot.ai.config;
 import cn.procsl.ping.boot.ai.core.ToolErrors;
 import cn.procsl.ping.boot.ai.domain.JpaSessionRepository;
 import org.springaicommunity.session.turn.TurnService;
-import org.springframework.ai.model.tool.ToolCallConfirmationPolicy;
 import org.springframework.ai.session.DefaultSessionService;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
@@ -28,11 +27,6 @@ public class RuntimeConfig {
     @Bean
     public TurnService turnService(SessionService sessions) {
         return new TurnService(Objects.requireNonNull(sessions, "sessionService 不能为空"));
-    }
-
-    @Bean
-    public ToolCallConfirmationPolicy agentToolConfirmationPolicy() {
-        return (toolCall, toolMetadata) -> true;
     }
 
     @Bean

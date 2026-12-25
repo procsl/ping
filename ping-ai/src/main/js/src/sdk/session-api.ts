@@ -2,6 +2,8 @@ import {createJsonRequester, type HttpClientOptions} from "./http";
 import {parsePendingApproval} from "./protocol";
 import type {
     MessageView,
+    SessionConfigInput,
+    SessionConfigView,
     SessionPage,
     SessionState,
     SessionView,
@@ -10,7 +12,13 @@ import type {
 export interface SessionApi {
     findSessions(offset?: number, limit?: number): Promise<SessionPage>;
 
-    createSession(title: string): Promise<SessionView>;
+    createSession(title: string, agentId?: number | null,
+                  toolConfirmations?: Record<string, boolean> | null): Promise<SessionView>;
+
+    findSessionConfig(sessionId: string): Promise<SessionConfigView>;
+
+    updateSessionConfig(sessionId: string,
+                        input: SessionConfigInput): Promise<SessionConfigView>;
 
     findSession(sessionId: string): Promise<SessionView>;
 
@@ -41,12 +49,32 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
                 items: wire.items.map(toSessionView),
             };
         },
-        async createSession(title) {
+        async createSession(title, agentId, toolConfirmations) {
             const wire = await request<WireSession>(SESSION_ROOT, {
                 method: "POST",
-                body: JSON.stringify({title}),
+                body: JSON.stringify({
+                    title,
+                    agent_id: agentId ?? null,
+                    tool_confirmations: toolConfirmations ?? null,
+                }),
             });
             return toSessionView(wire);
+        },
+        async findSessionConfig(sessionId) {
+            const wire = await request<WireSessionConfig>(
+                `${sessionPath(sessionId)}/config`);
+            return toSessionConfigView(wire);
+        },
+        async updateSessionConfig(sessionId, input) {
+            const wire = await request<WireSessionConfig>(
+                `${sessionPath(sessionId)}/config`, {
+                    method: "PUT",
+                    body: JSON.stringify({
+                        agent_id: input.agentId,
+                        tool_confirmations: input.toolConfirmations,
+                    }),
+                });
+            return toSessionConfigView(wire);
         },
         async findSession(sessionId) {
             const wire = await request<WireSession>(sessionPath(sessionId));
@@ -85,6 +113,7 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
 type WireSession = {
     id: string;
     title: string;
+    agent_id?: number | null;
     created_at: string;
     expires_at: string | null;
 };
@@ -92,6 +121,11 @@ type WireSession = {
 type WireSessionPage = {
     total: number;
     items: WireSession[];
+};
+
+type WireSessionConfig = {
+    agent_id?: number | null;
+    tool_confirmations?: Record<string, boolean>;
 };
 
 type WireSessionState = {
@@ -133,8 +167,16 @@ function toSessionView(wire: WireSession): SessionView {
     return {
         id: wire.id,
         title: wire.title,
+        agentId: wire.agent_id ?? null,
         createdAt: wire.created_at,
         expiresAt: wire.expires_at ?? null,
+    };
+}
+
+function toSessionConfigView(wire: WireSessionConfig): SessionConfigView {
+    return {
+        agentId: wire.agent_id ?? null,
+        toolConfirmations: wire.tool_confirmations ?? {},
     };
 }
 

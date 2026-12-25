@@ -5,16 +5,22 @@ import {
 } from "@assistant-ui/react";
 import type { AppendMessage } from "@assistant-ui/react";
 import {
+    createConfigApi,
     createSessionApi,
     createSessionManager,
     toThreadMessage,
+    type AgentConfigView,
+    type ModelConfigView,
     type SessionView,
 } from "../sdk";
 import { WebSocketChannel } from "../channel/websocketChannel";
 import SessionSidebar from "./SessionSidebar";
 import ChatThread from "./ChatThread";
 import ConfirmDialog from "./ConfirmDialog";
-import { MenuIcon, SparklesIcon, TrashIcon } from "./icons";
+import ConfigDialog from "./ConfigDialog";
+import SessionConfigDialog from "./SessionConfigDialog";
+import AgentAvatar from "./AgentAvatar";
+import { MenuIcon, SettingsIcon, TrashIcon } from "./icons";
 
 function wsUrl(): string {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -34,14 +40,23 @@ function extractText(content: AppendMessage["content"]): string {
 }
 
 export default function AgentApp() {
+    const sessionApi = useMemo(() => createSessionApi(), []);
     const sdk = useMemo(() => createSessionManager({
-        api: createSessionApi(),
+        api: sessionApi,
         channel: new WebSocketChannel(wsUrl()),
-    }), []);
+    }), [sessionApi]);
+    const configApi = useMemo(() => createConfigApi(), []);
     const snapshot = useSyncExternalStore(sdk.subscribe, sdk.getSnapshot);
     const [sessions, setSessions] = useState<SessionView[]>([]);
+    const [agents, setAgents] = useState<AgentConfigView[]>([]);
+    const [models, setModels] = useState<ModelConfigView[]>([]);
+    const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
+    const [draftConfirmations, setDraftConfirmations] =
+        useState<Record<string, boolean> | null>(null);
     const [currentId, setCurrentId] = useState<string | null>(null);
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [configOpen, setConfigOpen] = useState(false);
+    const [sessionConfigOpen, setSessionConfigOpen] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<{id: string; title: string} | null>(null);
     const [error, setError] = useState("");
     const currentIdRef = useRef<string | null>(null);
@@ -63,6 +78,29 @@ export default function AgentApp() {
         return page.items;
     }, [sdk]);
 
+    const loadConfig = useCallback(async (): Promise<void> => {
+        const [nextAgents, nextModels] = await Promise.all([
+            configApi.findAgents(),
+            configApi.findModels(),
+        ]);
+        setAgents(nextAgents);
+        setModels(nextModels);
+        setSelectedAgentId(previous => {
+            if (previous !== null && nextAgents.some(agent => agent.id === previous)) {
+                return previous;
+            }
+            const stored = Number(localStorage.getItem("ping-ai-agent") ?? "");
+            const selected = nextAgents.find(agent => agent.id === stored)
+                ?? nextAgents.find(agent => agent.defaultAgent)
+                ?? nextAgents[0];
+            return selected?.id ?? null;
+        });
+    }, [configApi]);
+
+    useEffect(() => {
+        void loadConfig().catch(e => setError(String(e)));
+    }, [loadConfig]);
+
     useEffect(() => {
         void loadSessions()
             .then(items => {
@@ -72,6 +110,10 @@ export default function AgentApp() {
                     return;
                 }
                 remember(selected.id);
+                if (selected.agentId !== null) {
+                    setSelectedAgentId(selected.agentId);
+                    localStorage.setItem("ping-ai-agent", String(selected.agentId));
+                }
                 void sdk.loadSession(selected.id).catch(e => setError(String(e)));
             })
             .catch(e => setError(String(e)));
@@ -82,10 +124,15 @@ export default function AgentApp() {
         if (creatingRef.current) {
             return creatingRef.current;
         }
-        const creating = sdk.createSession("新会话")
+        const creating = sdk.createSession("新会话", selectedAgentId, draftConfirmations)
             .then(created => {
                 setSessions(previous => [created, ...previous]);
                 remember(created.id);
+                if (created.agentId !== null) {
+                    setSelectedAgentId(created.agentId);
+                    localStorage.setItem("ping-ai-agent", String(created.agentId));
+                }
+                setDraftConfirmations(null);
                 setSidebarOpen(false);
                 sdk.clearSession();
                 return created;
@@ -94,10 +141,15 @@ export default function AgentApp() {
             });
         creatingRef.current = creating;
         return creating;
-    }, [remember, sdk]);
+    }, [draftConfirmations, remember, sdk, selectedAgentId]);
 
     const selectSession = useCallback(async (id: string) => {
         remember(id);
+        const session = sessions.find(item => item.id === id);
+        if (session?.agentId !== undefined && session.agentId !== null) {
+            setSelectedAgentId(session.agentId);
+            localStorage.setItem("ping-ai-agent", String(session.agentId));
+        }
         setSidebarOpen(false);
         setError("");
         try {
@@ -105,6 +157,13 @@ export default function AgentApp() {
         } catch (e) {
             setError(String(e));
         }
+    }, [remember, sessions, sdk]);
+
+    const selectAgent = useCallback((id: number) => {
+        setSelectedAgentId(id);
+        localStorage.setItem("ping-ai-agent", String(id));
+        remember(null);
+        sdk.clearSession();
     }, [remember, sdk]);
 
     const deleteSession = useCallback(async (id: string) => {
@@ -197,18 +256,46 @@ export default function AgentApp() {
 
     const currentTitle = sessions.find(session => session.id === currentId)?.title
         ?? "新会话";
+    const currentSession = sessions.find(session => session.id === currentId) ?? null;
+    const activeAgentId = currentSession?.agentId ?? selectedAgentId;
+    const currentAgent = agents.find(agent => agent.id === activeAgentId)
+        ?? agents.find(agent => agent.defaultAgent)
+        ?? agents[0]
+        ?? null;
+    const currentModel = models.find(model => model.id === currentAgent?.modelId) ?? null;
+    const handleSessionConfigSaved = (agentId: number | null,
+                                     toolConfirmations: Record<string, boolean>) => {
+        if (currentId) {
+            setSessions(previous => previous.map(session =>
+                session.id === currentId ? {...session, agentId} : session));
+            if (agentId !== null) {
+                setSelectedAgentId(agentId);
+                localStorage.setItem("ping-ai-agent", String(agentId));
+            }
+            return;
+        }
+        if (agentId !== null) {
+            setSelectedAgentId(agentId);
+            localStorage.setItem("ping-ai-agent", String(agentId));
+        }
+        setDraftConfirmations(toolConfirmations);
+    };
 
     return (
         <AssistantRuntimeProvider runtime={runtime}>
             <div className="app-shell flex overflow-hidden bg-[var(--bg-deep)] text-[var(--fg)] md:p-2">
                 <SessionSidebar
                     sessions={sessions}
+                    agent={currentAgent}
+                    agents={agents}
                     currentId={currentId}
                     open={sidebarOpen}
                     onClose={closeSidebar}
                     onSelect={handleSelect}
                     onCreate={handleCreate}
                     onDelete={handleDelete}
+                    onSelectAgent={selectAgent}
+                    onOpenSettings={() => setConfigOpen(true)}
                 />
 
                 <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-surface)] md:rounded-[10px] md:border md:border-[var(--border)]">
@@ -240,17 +327,32 @@ export default function AgentApp() {
                                 </div>
                             </div>
 
-                            <div className="hidden items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] px-2 py-1 text-[11px] text-[var(--fg-muted)] sm:flex">
-                                <span className="flex h-4 w-4 items-center justify-center rounded-[4px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)]">
-                                    <SparklesIcon className="h-2.5 w-2.5"/>
-                                </span>
-                                WorkBuddy · 混元
+                            <div className="flex items-center gap-1">
+                                <div className="hidden items-center gap-1.5 rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] px-2 py-1 text-[11px] text-[var(--fg-muted)] sm:flex">
+                                    <span className="flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-[4px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)]">
+                                        <AgentAvatar agent={currentAgent} iconClassName="h-2.5 w-2.5"/>
+                                    </span>
+                                    <span className="max-w-[140px] truncate">
+                                        {currentAgent?.name ?? "Ping Agent"}
+                                        {currentModel ? ` · ${currentModel.name}` : ""}
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    aria-label="打开会话配置"
+                                    title="会话配置"
+                                    onClick={() => setSessionConfigOpen(true)}
+                                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 sm:h-8 sm:w-8"
+                                >
+                                    <SettingsIcon className="h-4 w-4"/>
+                                </button>
                             </div>
                         </header>
                     </div>
 
                     <ChatThread
                         sdk={sdk}
+                        agent={currentAgent}
                         error={error}
                         onDismissError={dismissError}
                         onBranch={handleBranch}
@@ -258,6 +360,26 @@ export default function AgentApp() {
                     />
                 </main>
             </div>
+            <ConfigDialog
+                open={configOpen}
+                api={configApi}
+                agents={agents}
+                models={models}
+                onClose={() => setConfigOpen(false)}
+                onReload={loadConfig}
+            />
+            <SessionConfigDialog
+                open={sessionConfigOpen}
+                session={currentSession}
+                agents={agents}
+                models={models}
+                configApi={configApi}
+                sessionApi={sessionApi}
+                initialAgentId={selectedAgentId}
+                initialToolConfirmations={draftConfirmations}
+                onClose={() => setSessionConfigOpen(false)}
+                onSaved={handleSessionConfigSaved}
+            />
             <ConfirmDialog
                 open={deleteTarget !== null}
                 title="删除会话"

@@ -1,0 +1,164 @@
+package cn.procsl.ping.boot.ai.core;
+
+import cn.procsl.ping.boot.ai.domain.AgentConfig;
+import cn.procsl.ping.boot.ai.domain.ModelConfig;
+import org.springaicommunity.session.turn.advisor.TurnAdvisors;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.model.tool.ToolCallConfirmationPolicy;
+import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.openai.OpenAiChatModel;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.session.SessionService;
+import org.springframework.ai.session.compaction.TurnCountTrigger;
+import org.springframework.ai.session.compaction.WindowCompactionStrategy;
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentHashMap;
+
+/** 按 Agent 绑定的模型、系统提示词与工具确认设置装配 ChatClient，并缓存动态模型实例。 */
+@Component
+public class ChatClientFactory {
+
+    public static final String DEFAULT_SYSTEM_PROMPT =
+        "你是一个简洁的工具型 Agent，需要时调用工具，回答使用中文。";
+
+    private final ChatModel defaultModel;
+    private final ModelConfigService models;
+    private final SessionService sessions;
+    private final ToolCallingManagerProvider managerProvider;
+    private final ToolCallingManager fixedManager;
+    private final List<ToolCallback> toolCallbacks;
+    private final Map<ModelKey, ChatModel> modelCache = new ConcurrentHashMap<>();
+
+    @Autowired
+    public ChatClientFactory(ChatModel defaultModel, ModelConfigService models,
+                             SessionService sessions, ToolRegistry registry,
+                             ToolCallingManagerProvider managerProvider) {
+        this.defaultModel = Objects.requireNonNull(defaultModel, "chatModel 不能为空");
+        this.models = models;
+        this.sessions = Objects.requireNonNull(sessions, "sessionService 不能为空");
+        this.managerProvider = Objects.requireNonNull(managerProvider,
+            "toolCallingManagerProvider 不能为空");
+        this.fixedManager = null;
+        this.toolCallbacks = Objects.requireNonNull(registry, "toolRegistry 不能为空").callbacks();
+    }
+
+    public ChatClientFactory(ChatModel defaultModel, ModelConfigService models,
+                             SessionService sessions, ToolCallingManager fixedManager,
+                             List<ToolCallbackProvider> providers) {
+        this.defaultModel = Objects.requireNonNull(defaultModel, "chatModel 不能为空");
+        this.models = models;
+        this.sessions = Objects.requireNonNull(sessions, "sessionService 不能为空");
+        this.managerProvider = null;
+        this.fixedManager = Objects.requireNonNull(fixedManager, "tools 不能为空");
+        this.toolCallbacks = callbacks(providers);
+    }
+
+    public ChatClient create(AgentConfig agent) {
+        return create(agent, Map.of(), null);
+    }
+
+    public ChatClient create(AgentConfig agent, Map<String, Boolean> toolConfirmations) {
+        return create(agent, toolConfirmations, null);
+    }
+
+    public ChatClient create(AgentConfig agent, Map<String, Boolean> toolConfirmations,
+                             Queue<StreamEvent> toolEvents) {
+        ToolCallingManager manager = toolCallingManager(toolConfirmations, toolEvents);
+        return ChatClient.builder(resolveModel(agent))
+            .defaultSystem(systemPrompt(agent))
+            .defaultTools(toolCallbacks.toArray())
+            .defaultAdvisors(TurnAdvisors.builder(sessions)
+                .toolCallingManager(manager)
+                .sessionAdvisors(session -> session.compaction(
+                    new TurnCountTrigger(20),
+                    WindowCompactionStrategy.builder().lastTurns(10).build()))
+                .build())
+            .defaultAdvisors(ToolCallingAdvisor.builder()
+                .toolCallingManager(manager)
+                .build())
+            .build();
+    }
+
+    private ToolCallingManager toolCallingManager(Map<String, Boolean> confirmations,
+                                                  Queue<StreamEvent> toolEvents) {
+        if (fixedManager != null) {
+            return fixedManager;
+        }
+        ToolCallingManager manager = managerProvider.create(confirmationPolicy(confirmations));
+        return toolEvents == null ? manager : new ToolEventManager(manager, toolEvents);
+    }
+
+    static ToolCallConfirmationPolicy confirmationPolicy(Map<String, Boolean> confirmations) {
+        return (toolCall, toolMetadata) -> {
+            Boolean configured = confirmations == null
+                ? null : confirmations.get(toolCall.name());
+            if (configured != null) {
+                return configured;
+            }
+            return toolMetadata != null && toolMetadata.requiresConfirmation();
+        };
+    }
+
+    private static String systemPrompt(AgentConfig agent) {
+        if (agent == null || agent.getSystemPrompt() == null
+            || agent.getSystemPrompt().isBlank()) {
+            return DEFAULT_SYSTEM_PROMPT;
+        }
+        return agent.getSystemPrompt();
+    }
+
+    private ChatModel resolveModel(AgentConfig agent) {
+        Long modelId = agent == null ? null : agent.getModelId();
+        ModelConfig config = models == null || modelId == null
+            ? null : models.findOrNull(modelId);
+        if (config == null) {
+            return defaultModel;
+        }
+        ModelKey key = new ModelKey(config.getId(), config.getUpdatedAt(),
+            config.getBaseUrl(), config.getApiKey(), config.getModel(), config.getTemperature());
+        modelCache.keySet().removeIf(existing -> Objects.equals(existing.id(), key.id())
+            && !existing.equals(key));
+        return modelCache.computeIfAbsent(key, ignored -> buildModel(config));
+    }
+
+    private ChatModel buildModel(ModelConfig config) {
+        OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder();
+        builder.baseUrl(config.getBaseUrl());
+        builder.apiKey(config.getApiKey() == null ? "" : config.getApiKey());
+        builder.model(config.getModel());
+        builder.temperature(config.getTemperature());
+        OpenAiChatOptions options = builder.build();
+        return OpenAiChatModel.builder()
+            .options(options)
+            .toolCallingManager(fixedManager)
+            .build();
+    }
+
+    private static List<ToolCallback> callbacks(List<ToolCallbackProvider> providers) {
+        List<ToolCallback> callbacks = new ArrayList<>();
+        if (providers != null) {
+            for (ToolCallbackProvider provider : providers) {
+                callbacks.addAll(List.of(provider.getToolCallbacks()));
+            }
+        }
+        callbacks.addAll(List.of(ToolCallbacks.from(new TimeTool())));
+        return List.copyOf(callbacks);
+    }
+
+    private record ModelKey(Long id, Instant updatedAt, String baseUrl,
+                            String apiKey, String model, Double temperature) {
+    }
+}

@@ -53,9 +53,74 @@ export type SessionSnapshot = {
 export type SessionView = {
     id: string;
     title: string;
+    agentId: number | null;
     createdAt: string;
     expiresAt: string | null;
 };
+
+export type ModelConfigView = {
+    id: number;
+    name: string;
+    baseUrl: string;
+    model: string;
+    temperature: number | null;
+    apiKeyMasked: string;
+    hasApiKey: boolean;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type ModelConfigInput = {
+    name: string;
+    baseUrl: string;
+    apiKey?: string;
+    model: string;
+    temperature?: number | null;
+};
+
+export type ProviderModelView = {
+    id: string;
+    name: string;
+};
+
+export type ProviderModelsInput = {
+    baseUrl: string;
+    apiKey?: string;
+    configId?: number | null;
+};
+
+export type AgentConfigView = {
+    id: number;
+    name: string;
+    avatar: string;
+    systemPrompt: string;
+    modelId: number | null;
+    defaultAgent: boolean;
+    createdAt: string;
+    updatedAt: string;
+};
+
+export type AgentConfigInput = {
+    name: string;
+    avatar: string;
+    systemPrompt: string;
+    modelId?: number | null;
+    defaultAgent: boolean;
+};
+
+export type ToolConfigView = {
+    name: string;
+    description: string;
+    defaultRequiresConfirmation: boolean;
+    requiresConfirmation: boolean;
+};
+
+export type SessionConfigView = {
+    agentId: number | null;
+    toolConfirmations: Record<string, boolean>;
+};
+
+export type SessionConfigInput = SessionConfigView;
 
 export type SessionPage = {
     total: number;

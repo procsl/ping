@@ -1,22 +1,27 @@
 import { memo, useState } from "react";
-import type { SessionView } from "../sdk";
+import type { AgentConfigView, SessionView } from "../sdk";
 import {
     CloseIcon,
     MessageIcon,
     PlusIcon,
     SearchIcon,
-    SparklesIcon,
+    SettingsIcon,
     TrashIcon,
 } from "./icons";
+import AgentAvatar from "./AgentAvatar";
 
 type Props = {
     sessions: SessionView[];
+    agent: AgentConfigView | null;
+    agents: AgentConfigView[];
     currentId: string | null;
     open: boolean;
     onClose: () => void;
     onSelect: (id: string) => void;
     onCreate: () => void;
     onDelete: (id: string) => void;
+    onSelectAgent: (id: number) => void;
+    onOpenSettings: () => void;
 };
 
 type SessionGroup = {
@@ -58,12 +63,16 @@ function groupSessions(sessions: SessionView[]): SessionGroup[] {
 
 function SessionSidebar({
     sessions,
+    agent,
+    agents,
     currentId,
     open,
     onClose,
     onSelect,
     onCreate,
     onDelete,
+    onSelectAgent,
+    onOpenSettings,
 }: Props) {
     const [query, setQuery] = useState("");
     const keyword = query.trim().toLowerCase();
@@ -76,15 +85,15 @@ function SessionSidebar({
     const content = (
         <>
             <div className="flex items-center gap-2.5 px-2 pb-3 pt-2">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)]">
-                    <SparklesIcon className="h-3.5 w-3.5"/>
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--fg-muted)]">
+                    <AgentAvatar agent={agent} iconClassName="h-3.5 w-3.5"/>
                 </div>
                 <div className="min-w-0 flex-1">
                     <div className="truncate text-[13px] font-medium leading-5 text-[var(--fg)]">
-                        Ping Agent
+                        {agent?.name ?? "Ping Agent"}
                     </div>
                     <div className="truncate text-[11px] leading-4 text-[var(--fg-muted)]">
-                        WorkBuddy 混元工作台
+                        Agent 工作台
                     </div>
                 </div>
                 <button
@@ -175,18 +184,44 @@ function SessionSidebar({
 
             <div className="mt-auto border-t border-[var(--border)] p-2">
                 <div className="flex items-center gap-2 px-1.5 py-1">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] bg-[var(--fill-soft)] text-[var(--fg-muted)]">
-                        <SparklesIcon className="h-3 w-3"/>
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-[var(--border)] bg-[var(--fill-soft)] text-[var(--fg-muted)]">
+                        <AgentAvatar agent={agent} iconClassName="h-3 w-3"/>
                     </span>
                     <div className="min-w-0 flex-1">
-                        <div className="truncate text-[11px] font-medium text-[var(--fg)]">
-                            WorkBuddy 混元
-                        </div>
+                        {agents.length > 1 ? (
+                            <select
+                                aria-label="选择 Agent"
+                                value={agent?.id ?? ""}
+                                onChange={event => onSelectAgent(Number(event.target.value))}
+                                className="w-full truncate rounded-[4px] bg-transparent text-[11px] font-medium text-[var(--fg)] outline-none"
+                            >
+                                {agents.map(item => (
+                                    <option key={item.id} value={item.id}>
+                                        {item.name}
+                                    </option>
+                                ))}
+                            </select>
+                        ) : (
+                            <div className="truncate text-[11px] font-medium text-[var(--fg)]">
+                                {agent?.name ?? "未配置 Agent"}
+                            </div>
+                        )}
                         <div className="truncate text-[10px] text-[var(--fg-muted)]">
-                            流式输出 · 工具审批
+                            新建会话使用当前 Agent
                         </div>
                     </div>
-                    <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--fg-faint)]"/>
+                    <button
+                        type="button"
+                        aria-label="打开全局配置"
+                        title="全局配置：模型、Agent、工具确认"
+                        onClick={() => {
+                            onClose();
+                            onOpenSettings();
+                        }}
+                        className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95"
+                    >
+                        <SettingsIcon className="h-3.5 w-3.5"/>
+                    </button>
                 </div>
             </div>
         </>

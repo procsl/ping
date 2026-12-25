@@ -68,8 +68,9 @@ export class SessionManager {
         return this.api.findSessions(offset, limit);
     }
 
-    createSession(title = "新会话"): Promise<SessionView> {
-        return this.api.createSession(title);
+    createSession(title = "新会话", agentId?: number | null,
+                  toolConfirmations?: Record<string, boolean> | null): Promise<SessionView> {
+        return this.api.createSession(title, agentId, toolConfirmations);
     }
 
     findSession(sessionId: string): Promise<SessionView> {

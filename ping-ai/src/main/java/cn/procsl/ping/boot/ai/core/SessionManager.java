@@ -5,14 +5,13 @@ import org.springaicommunity.session.turn.ToolConfirmationQuestion;
 import org.springaicommunity.session.turn.TurnInProgressException;
 import org.springaicommunity.session.turn.TurnNoLongerRunsException;
 import org.springaicommunity.session.turn.TurnParkedException;
+import cn.procsl.ping.boot.ai.domain.AgentConfig;
 import org.springaicommunity.session.turn.TurnService;
 import org.springaicommunity.session.turn.TurnStatus;
-import org.springaicommunity.session.turn.advisor.TurnAdvisors;
 import org.springaicommunity.session.turn.advisor.TurnStatusAdvisor;
 import org.springaicommunity.session.turn.advisor.TurnStoppedException;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.ChatClientResponse;
-import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -29,13 +28,11 @@ import org.springframework.ai.session.EventFilter;
 import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionEvent;
+import org.springframework.ai.session.SessionRepository;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.session.advisor.SessionAdvisors;
-import org.springframework.ai.session.compaction.TurnCountTrigger;
-import org.springframework.ai.session.compaction.WindowCompactionStrategy;
-import org.springframework.ai.support.ToolCallbacks;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
@@ -68,10 +65,9 @@ public class SessionManager {
     private static final String COMPLETION_TOKENS = "completion_tokens";
     private static final String TOTAL_TOKENS = "total_tokens";
 
-    private static final String SYSTEM_PROMPT =
-        "你是一个简洁的工具型 Agent，需要时调用工具，回答使用中文。";
     private static final String AGENT_METADATA = "agent";
     private static final String AGENT_METADATA_VALUE = "true";
+    public static final String AGENT_ID_METADATA = "agent_id";
     private static final String TITLE_METADATA = "title";
     private static final List<CauseMapping> TURN_ERRORS = List.of(
         new CauseMapping(TurnInProgressException.class, "AGENT_BUSY", "会话正在运行中"),
@@ -82,35 +78,147 @@ public class SessionManager {
 
     private final SessionService sessions;
     private final TurnService turns;
-    private final ChatClient chatClient;
+    private final ChatClientFactory chatClients;
+    private final AgentConfigService agentConfigs;
+    private final ToolSettingService toolSettings;
+    private final SessionRepository sessionRepository;
     private final Map<String, Sinks.Empty<Void>> cancellations = new ConcurrentHashMap<>();
 
     public SessionManager(ChatModel chatModel, SessionService sessions, TurnService turns,
                           ToolCallingManager tools, List<ToolCallbackProvider> providers) {
+        this(sessions, turns,
+            new ChatClientFactory(chatModel, null, sessions, tools, providers),
+            null, null, null);
+    }
+
+    @Autowired
+    public SessionManager(SessionService sessions, TurnService turns,
+                          ChatClientFactory chatClients, AgentConfigService agentConfigs,
+                          ToolSettingService toolSettings, SessionRepository sessionRepository) {
         this.sessions = Objects.requireNonNull(sessions, "sessionService 不能为空");
         this.turns = Objects.requireNonNull(turns, "turnService 不能为空");
-        ToolCallingManager toolCallingManager = Objects.requireNonNull(tools, "tools 不能为空");
-        this.chatClient = ChatClient.builder(Objects.requireNonNull(chatModel, "chatModel 不能为空"))
-            .defaultSystem(SYSTEM_PROMPT)
-            .defaultTools(callbacks(providers).toArray())
-            .defaultAdvisors(TurnAdvisors.builder(this.sessions)
-                .toolCallingManager(toolCallingManager)
-                .sessionAdvisors(session -> session.compaction(
-                    new TurnCountTrigger(20),
-                    WindowCompactionStrategy.builder().lastTurns(10).build()))
-                .build())
-            .defaultAdvisors(ToolCallingAdvisor.builder()
-                .toolCallingManager(toolCallingManager)
-                .build())
-            .build();
+        this.chatClients = Objects.requireNonNull(chatClients, "chatClientFactory 不能为空");
+        this.agentConfigs = agentConfigs;
+        this.toolSettings = toolSettings;
+        this.sessionRepository = sessionRepository;
     }
 
     public Session createSession(String title) {
+        return createSession(title, null, null);
+    }
+
+    public Session createSession(String title, Long agentId) {
+        return createSession(title, agentId, null);
+    }
+
+    public Session createSession(String title, Long agentId,
+                                 Map<String, Boolean> toolConfirmations) {
         String sessionTitle = title == null || title.isBlank() ? "新会话" : title.trim();
+        AgentConfig agent = resolveCreateAgent(agentId);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put(AGENT_METADATA, AGENT_METADATA_VALUE);
+        metadata.put(TITLE_METADATA, sessionTitle);
+        if (agent != null) {
+            metadata.put(AGENT_ID_METADATA, String.valueOf(agent.getId()));
+        }
+        if (toolConfirmations != null && toolSettings != null) {
+            Map<String, Boolean> normalized =
+                toolSettings.normalizeSessionConfirmations(toolConfirmations);
+            if (!normalized.isEmpty()) {
+                metadata.put(ToolSettingService.TOOL_CONFIRMATIONS_METADATA, normalized);
+            }
+        }
         return sessions.create(CreateSessionRequest.builder()
-            .metadata(Map.of(AGENT_METADATA, AGENT_METADATA_VALUE,
-                TITLE_METADATA, sessionTitle))
+            .metadata(metadata)
             .build());
+    }
+
+    private AgentConfig resolveCreateAgent(Long agentId) {
+        if (agentConfigs == null) {
+            return null;
+        }
+        if (agentId == null) {
+            return agentConfigs.findDefault();
+        }
+        AgentConfig agent = agentConfigs.findOrNull(agentId);
+        if (agent == null) {
+            throw new ServiceException(404, "AGENT_NOT_FOUND", "Agent 配置不存在: " + agentId);
+        }
+        return agent;
+    }
+
+    public Long sessionAgentId(String sessionId) {
+        return agentId(requireSession(sessionId));
+    }
+
+    private static Long agentId(Session session) {
+        if (session.metadata() == null) {
+            return null;
+        }
+        Object value = session.metadata().get(AGENT_ID_METADATA);
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.valueOf(value.toString());
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
+    private AgentConfig resolveAgent(Session session) {
+        if (agentConfigs == null || session == null) {
+            return null;
+        }
+        Long agentId = agentId(session);
+        AgentConfig agent = agentId == null ? null : agentConfigs.findOrNull(agentId);
+        return agent != null ? agent : agentConfigs.findDefault();
+    }
+
+    public SessionConfig sessionConfig(String sessionId) {
+        Session session = requireSession(sessionId);
+        Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
+            : toolSettings.effectiveSessionConfirmations(session.metadata());
+        return new SessionConfig(agentId(session), confirmations);
+    }
+
+    public SessionConfig updateSessionConfig(String sessionId, Long agentId,
+                                             Map<String, Boolean> toolConfirmations) {
+        Session session = requireSession(sessionId);
+        requireSessionIdle(sessionId);
+        if (agentId != null && (agentConfigs == null || agentConfigs.findOrNull(agentId) == null)) {
+            throw new ServiceException(404, "AGENT_NOT_FOUND", "Agent 配置不存在: " + agentId);
+        }
+        Map<String, Object> metadata = session.metadata() == null
+            ? new LinkedHashMap<>() : new LinkedHashMap<>(session.metadata());
+        if (agentId == null) {
+            metadata.remove(AGENT_ID_METADATA);
+        } else {
+            metadata.put(AGENT_ID_METADATA, String.valueOf(agentId));
+        }
+        if (toolConfirmations != null && toolSettings != null) {
+            Map<String, Boolean> normalized =
+                toolSettings.normalizeSessionConfirmations(toolConfirmations);
+            if (normalized.isEmpty()) {
+                metadata.remove(ToolSettingService.TOOL_CONFIRMATIONS_METADATA);
+            } else {
+                metadata.put(ToolSettingService.TOOL_CONFIRMATIONS_METADATA, normalized);
+            }
+        }
+        if (sessionRepository == null) {
+            throw new IllegalStateException("sessionRepository 不能为空");
+        }
+        Session updated = Session.builder()
+            .id(session.id())
+            .createdAt(session.createdAt())
+            .expiresAt(session.expiresAt())
+            .metadata(metadata)
+            .build();
+        sessionRepository.save(updated);
+        return sessionConfig(sessionId);
     }
 
     public Page findAgentSessions(int offset, int limit) {
@@ -193,7 +301,11 @@ public class SessionManager {
         Session source = requireSession(sessionId);
         requireSessionIdle(sessionId);
         List<SessionEvent> prefix = prefixEvents(sessionId, userMessageIndex, true);
-        Session branch = createSession(branchTitle(source));
+        AgentConfig sourceAgent = resolveAgent(source);
+        Map<String, Boolean> sourceConfirmations = toolSettings == null ? null
+            : toolSettings.sessionOverrides(source.metadata());
+        Session branch = createSession(branchTitle(source),
+            sourceAgent == null ? null : sourceAgent.getId(), sourceConfirmations);
         copyEvents(branch.id(), prefix);
         return branch;
     }
@@ -445,6 +557,15 @@ public class SessionManager {
         String sessionId, String text, ToolCallDecisions resumeDecisions,
         List<AssistantMessage.ToolCall> pendingCalls, boolean newTurn,
         Queue<StreamEvent> toolEvents) {
+        ChatClient chatClient;
+        if (sessionRepository == null) {
+            chatClient = chatClients.create(null, Map.of(), toolEvents);
+        } else {
+            Session session = requireSession(sessionId);
+            Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
+                : toolSettings.effectiveSessionConfirmations(session.metadata());
+            chatClient = chatClients.create(resolveAgent(session), confirmations, toolEvents);
+        }
         ChatClient.ChatClientRequestSpec spec = chatClient.prompt();
         if (newTurn) {
             spec.user(text);
@@ -676,17 +797,6 @@ public class SessionManager {
         }
     }
 
-    private static List<ToolCallback> callbacks(List<ToolCallbackProvider> providers) {
-        List<ToolCallback> callbacks = new ArrayList<>();
-        if (providers != null) {
-            for (ToolCallbackProvider provider : providers) {
-                callbacks.addAll(List.of(provider.getToolCallbacks()));
-            }
-        }
-        callbacks.addAll(List.of(ToolCallbacks.from(new TimeTool())));
-        return List.copyOf(callbacks);
-    }
-
     private static final class StreamState {
         private final AtomicReference<ChatResponse> paused = new AtomicReference<>();
         private final AtomicReference<String> finishReason = new AtomicReference<>();
@@ -713,6 +823,9 @@ public class SessionManager {
 
     public record SessionState(String status, String stopReason,
                                PendingApproval pendingApproval) {
+    }
+
+    public record SessionConfig(Long agentId, Map<String, Boolean> toolConfirmations) {
     }
 
     public record Usage(Integer promptTokens, Integer completionTokens, Integer totalTokens) {

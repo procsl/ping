@@ -91,12 +91,16 @@ final class EventMapper {
 
     private static void appendToolCalls(AssistantMessage output, List<StreamEvent> events) {
         for (AssistantMessage.ToolCall call : output.getToolCalls()) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("id", nullToEmpty(call.id()));
-            payload.put("name", nullToEmpty(call.name()));
-            payload.put("arguments", nullToEmpty(call.arguments()));
-            events.add(StreamEvent.of(TOOL_CALL, payload));
+            events.add(toolCall(call));
         }
+    }
+
+    static StreamEvent toolCall(AssistantMessage.ToolCall call) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", nullToEmpty(call.id()));
+        payload.put("name", nullToEmpty(call.name()));
+        payload.put("arguments", nullToEmpty(call.arguments()));
+        return StreamEvent.of(TOOL_CALL, payload);
     }
 
     private static void appendUsage(ChatResponse response, List<StreamEvent> events) {

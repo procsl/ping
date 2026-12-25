@@ -22,7 +22,8 @@ import SmoothDetails from "./SmoothDetails";
 import TurnRail from "./TurnRail";
 import {copyText} from "./clipboard";
 import {useSmoothAutoScroll} from "./useSmoothAutoScroll";
-import type { SessionManager } from "../sdk";
+import type { AgentConfigView, SessionManager } from "../sdk";
+import AgentAvatar from "./AgentAvatar";
 import {
     AlertIcon,
     ArrowDownIcon,
@@ -34,7 +35,6 @@ import {
     CodeIcon,
     CopyIcon,
     ListIcon,
-    SparklesIcon,
     SparkIcon,
     ToolIcon,
     UndoIcon,
@@ -42,6 +42,7 @@ import {
 
 type Props = {
     sdk: SessionManager;
+    agent: AgentConfigView | null;
     error: string;
     onDismissError: () => void;
     onBranch: (messageId: string) => void;
@@ -50,6 +51,7 @@ type Props = {
 
 function ChatThread({
     sdk,
+    agent,
     error,
     onDismissError,
     onBranch,
@@ -123,8 +125,8 @@ function ChatThread({
         />
     ), [onBranch, rewindToInput, sdk]);
     const assistantMessageComponent = useCallback(
-        () => <AssistantMessage sdk={sdk}/>,
-        [sdk],
+        () => <AssistantMessage sdk={sdk} agent={agent}/>,
+        [agent, sdk],
     );
     const messageComponents = useMemo(() => ({
         UserMessage: userMessageComponent,
@@ -141,7 +143,7 @@ function ChatThread({
                 >
                     <div className="mx-auto flex min-h-full w-full max-w-[720px] flex-col px-4 py-5 sm:px-6 sm:py-6">
                         <ThreadPrimitive.Empty>
-                            <EmptyState/>
+                            <EmptyState agent={agent}/>
                         </ThreadPrimitive.Empty>
 
                         <ThreadPrimitive.Messages components={messageComponents}/>
@@ -189,7 +191,7 @@ function ChatThread({
                         回到底部
                     </button>
                 )}
-                <ChatComposer sdk={sdk}/>
+                <ChatComposer sdk={sdk} agentName={agent?.name ?? "Ping Agent"}/>
             </div>
         </ThreadPrimitive.Root>
     );
@@ -217,19 +219,19 @@ function ErrorBanner({error, onDismiss}: {
     );
 }
 
-function EmptyState() {
+function EmptyState({agent}: {agent: AgentConfigView | null}) {
     return (
         <div className="flex flex-1 flex-col items-center justify-center py-6 text-center sm:py-10 md:py-14">
             <div className="hero-rise relative mb-4" style={{animationDelay: "30ms"}}>
-                <div className="flex h-11 w-11 items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg)] shadow-[var(--shadow)] sm:h-12 sm:w-12">
-                    <SparklesIcon className="h-5 w-5"/>
+                <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg)] shadow-[var(--shadow)] sm:h-12 sm:w-12">
+                    <AgentAvatar agent={agent} iconClassName="h-5 w-5"/>
                 </div>
             </div>
             <div
                 className="hero-rise mb-2 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--fg-muted)]"
                 style={{animationDelay: "80ms"}}
             >
-                Ping Agent
+                {agent?.name ?? "Ping Agent"}
             </div>
             <h2
                 className="hero-rise mb-2 text-[20px] font-medium tracking-tight text-[var(--fg)] sm:text-[24px]"
@@ -452,7 +454,10 @@ function summarizeTurnTitle(text: string): string {
     return normalized.length <= 80 ? normalized : `${normalized.slice(0, 80)}…`;
 }
 
-function AssistantMessage({sdk}: {sdk: SessionManager}) {
+function AssistantMessage({sdk, agent}: {
+    sdk: SessionManager;
+    agent: AgentConfigView | null;
+}) {
     const message = useMessage();
     const meta = useSyncExternalStore(
         sdk.subscribe,
@@ -467,12 +472,11 @@ function AssistantMessage({sdk}: {sdk: SessionManager}) {
 
     return (
         <MessagePrimitive.Root className="animate-message-in flex justify-start gap-2.5 py-3 sm:gap-3 sm:py-2.5">
-            <AssistantAvatar/>
+            <AssistantAvatar agent={agent}/>
             <div className="min-w-0 flex-1 space-y-2 sm:space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
-                    <span className="text-[13px] font-medium text-[var(--fg)] sm:text-[12px]">Agent</span>
-                    <span className="rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--fg-muted)]">
-                        WorkBuddy
+                    <span className="text-[13px] font-medium text-[var(--fg)] sm:text-[12px]">
+                        {agent?.name ?? "Agent"}
                     </span>
                     {streaming && (
                         <span className="inline-flex items-center gap-1 text-[10px] text-[var(--fg-muted)]">
@@ -520,10 +524,10 @@ function ErrorMessage({message}: {message: {id: string; text: string}}) {
     );
 }
 
-function AssistantAvatar() {
+function AssistantAvatar({agent}: {agent: AgentConfigView | null}) {
     return (
-        <div className="relative mt-0.5 hidden h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)] sm:flex">
-            <SparklesIcon className="h-3 w-3"/>
+        <div className="relative mt-0.5 hidden h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)] sm:flex">
+            <AgentAvatar agent={agent} iconClassName="h-3 w-3"/>
         </div>
     );
 }

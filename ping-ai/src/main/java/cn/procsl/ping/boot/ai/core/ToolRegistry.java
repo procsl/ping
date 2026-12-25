@@ -1,0 +1,50 @@
+package cn.procsl.ping.boot.ai.core;
+
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.metadata.ToolMetadata;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** 应用内可用工具的统一注册表。 */
+@Component
+public class ToolRegistry {
+
+    private final List<ToolCallback> callbacks;
+
+    public ToolRegistry(List<ToolCallbackProvider> providers) {
+        List<ToolCallback> registered = new ArrayList<>();
+        if (providers != null) {
+            for (ToolCallbackProvider provider : providers) {
+                registered.addAll(List.of(provider.getToolCallbacks()));
+            }
+        }
+        registered.addAll(List.of(ToolCallbacks.from(new TimeTool())));
+        this.callbacks = List.copyOf(registered);
+    }
+
+    public List<ToolCallback> callbacks() {
+        return callbacks;
+    }
+
+    public List<ToolDescriptor> descriptors() {
+        return callbacks.stream().map(ToolRegistry::describe).toList();
+    }
+
+    private static ToolDescriptor describe(ToolCallback callback) {
+        ToolDefinition definition = callback.getToolDefinition();
+        ToolMetadata metadata = callback.getToolMetadata();
+        return new ToolDescriptor(
+            definition.name(),
+            definition.description(),
+            metadata != null && metadata.requiresConfirmation());
+    }
+
+    public record ToolDescriptor(String name, String description,
+                                 boolean defaultRequiresConfirmation) {
+    }
+}

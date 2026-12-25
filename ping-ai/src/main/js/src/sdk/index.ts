@@ -9,6 +9,11 @@ export {
     type SessionApiOptions,
 } from "./session-api";
 export {
+    createConfigApi,
+    type ConfigApi,
+    type ConfigApiOptions,
+} from "./config-api";
+export {
     createJsonRequester,
     SessionApiError,
     type FetchLike,
@@ -18,10 +23,18 @@ export {
 export {toThreadMessage} from "./assistant-ui";
 export type {Channel, ChannelResponse} from "./channel";
 export type {
+    AgentConfigInput,
+    AgentConfigView,
     ApprovalToolCall,
     ChatMessage,
     MessageView,
+    ModelConfigInput,
+    ModelConfigView,
     PendingApproval,
+    ProviderModelView,
+    ProviderModelsInput,
+    SessionConfigInput,
+    SessionConfigView,
     SessionPage,
     SessionSnapshot,
     SessionState,
@@ -29,6 +42,7 @@ export type {
     StreamEvent,
     ToolCall,
     ToolCallView,
+    ToolConfigView,
     ToolResult,
     Usage,
 } from "./types";
