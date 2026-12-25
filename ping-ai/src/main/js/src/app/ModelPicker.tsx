@@ -38,6 +38,7 @@ import {
 import { EmptyHint, IconButton, Popover, SearchInput } from "./ui";
 
 type Props = {
+    catalog: ProviderCatalogGroup[] | null;
     fetchCatalog: (refresh?: boolean) => Promise<ProviderCatalogGroup[]>;
     models: ModelConfigView[];
     defaultModelId: number | null;
@@ -68,6 +69,7 @@ function modelKey(
 }
 
 export default function ModelPicker({
+    catalog,
     fetchCatalog,
     models,
     defaultModelId,
@@ -79,7 +81,6 @@ export default function ModelPicker({
 }: Props) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
-    const [catalog, setCatalog] = useState<ProviderCatalogGroup[] | null>(null);
     const [loading, setLoading] = useState(false);
     const [catalogError, setCatalogError] = useState("");
     const [activeKey, setActiveKey] = useState<string>(DEFAULT_KEY);
@@ -101,8 +102,7 @@ export default function ModelPicker({
             setLoading(true);
             setCatalogError("");
             try {
-                const result = await fetchCatalog(refresh);
-                setCatalog(result);
+                await fetchCatalog(refresh);
             } catch (cause) {
                 setCatalogError(
                     cause instanceof Error ? cause.message : String(cause),
@@ -442,7 +442,7 @@ export default function ModelPicker({
                         : "切换会话模型"
                 }
                 onClick={() => (open ? close() : openPopover())}
-                className={`inline-flex h-8 max-w-[210px] items-center gap-1 rounded-[6px] px-2 text-[12px] transition-colors sm:max-w-[260px] ${
+                className={`inline-flex h-8 min-w-0 max-w-[150px] shrink items-center gap-1 rounded-[6px] px-1.5 text-[11px] transition-colors sm:max-w-[240px] sm:px-2 sm:text-[12px] ${
                     open
                         ? "bg-[var(--fill-soft)] text-[var(--fg)]"
                         : "text-[var(--fg)] hover:bg-[var(--fill-soft)]"
@@ -464,7 +464,7 @@ export default function ModelPicker({
                 aria-expanded={open}
                 title="思考等级（在模型弹层底部调整）"
                 onClick={() => (open ? close() : openPopover())}
-                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] px-2 text-[12px] transition-colors ${
+                className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[11px] transition-colors sm:px-2 sm:text-[12px] ${
                     open
                         ? "bg-[var(--fill-soft)] text-[var(--fg)]"
                         : "text-[var(--fg-muted)] hover:bg-[var(--fill-soft)] hover:text-[var(--fg)]"

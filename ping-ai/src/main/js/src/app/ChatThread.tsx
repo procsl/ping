@@ -53,6 +53,7 @@ type Props = {
     onBranch: (messageId: string) => void;
     onRewind: (messageId: string) => Promise<void>;
     models: ModelConfigView[];
+    catalog: ProviderCatalogGroup[] | null;
     defaultModelId: number | null;
     modelId: number | null;
     modelName: string | null;
@@ -71,6 +72,7 @@ function ChatThread({
     onBranch,
     onRewind,
     models,
+    catalog,
     defaultModelId,
     modelId,
     modelName,
@@ -232,7 +234,7 @@ function ChatThread({
                 )}
                 <ChatComposer
                     sdk={sdk}
-                    agentName={agent?.name ?? "Ping Agent"}
+                    catalog={catalog}
                     models={models}
                     defaultModelId={defaultModelId}
                     modelId={modelId}
@@ -444,21 +446,21 @@ function UserMessage({
                         label={copied ? "已复制" : "复制消息"}
                         onClick={() => void copy()}
                     >
-                        <CopyIcon className="h-4 w-4"/>
+                        <CopyIcon className="h-3.5 w-3.5"/>
                     </MessageActionButton>
                     <MessageActionButton
                         label="从此条消息创建新会话"
                         disabled={busy}
                         onClick={() => onBranch(meta.id)}
                     >
-                        <BranchIcon className="h-4 w-4"/>
+                        <BranchIcon className="h-3.5 w-3.5"/>
                     </MessageActionButton>
                     <MessageActionButton
                         label="撤销到这条消息"
                         disabled={busy}
                         onClick={rewind}
                     >
-                        <UndoIcon className="h-4 w-4"/>
+                        <UndoIcon className="h-3.5 w-3.5"/>
                     </MessageActionButton>
                     <span className="ml-1.5 whitespace-nowrap text-[10px] text-[var(--fg-faint)] sm:ml-1">
                         {formatMessageTime(meta.createdAt)}
@@ -471,7 +473,7 @@ function UserMessage({
                 description="此后的消息将被删除，这条消息的内容会回填到输入框。"
                 confirmLabel="撤销并回填"
                 tone="danger"
-                icon={<UndoIcon className="h-4 w-4"/>}
+                icon={<UndoIcon className="h-3.5 w-3.5"/>}
                 onConfirm={confirmRewind}
                 onCancel={() => setRewindOpen(false)}
             />
@@ -497,7 +499,7 @@ function MessageActionButton({
             title={label}
             disabled={disabled}
             onClick={onClick}
-            className="flex h-11 w-11 items-center justify-center rounded-[8px] text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 disabled:pointer-events-none disabled:opacity-35 sm:rounded-[6px] md:h-7 md:w-7"
+            className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] active:scale-95 disabled:pointer-events-none disabled:opacity-35"
         >
             {children}
         </button>
@@ -543,63 +545,66 @@ function AssistantMessage({sdk, agent, modelLabel}: {
     }
 
     return (
-        <MessagePrimitive.Root className="animate-message-in flex justify-start gap-2.5 py-3 sm:gap-3 sm:py-2.5">
-            <AssistantAvatar agent={agent}/>
-            <div className="min-w-0 flex-1 space-y-2 sm:space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
-                    <span className="text-[13px] font-medium text-[var(--fg)] sm:text-[12px]">
-                        {agent?.name ?? "Agent"}
+        <MessagePrimitive.Root className="animate-message-in flex flex-col gap-2 py-3 sm:gap-1.5 sm:py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+                <AssistantAvatar agent={agent}/>
+                <span className="text-[13px] font-medium leading-5 text-[var(--fg)] sm:text-[12px]">
+                    {agent?.name ?? "Agent"}
+                </span>
+                {streaming && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-muted)]">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--fg-muted)]"/>
+                        {empty ? "正在思考" : "正在回复"}
                     </span>
-                    {streaming && (
-                        <span className="inline-flex items-center gap-1 text-[10px] text-[var(--fg-muted)]">
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--fg-muted)]"/>
-                            {empty ? "正在思考" : "正在回复"}
-                        </span>
-                    )}
-                    {meta?.status === "incomplete" && (
-                        <span className="rounded-[4px] border border-[var(--border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--fg-muted)]">
-                            已中断
-                        </span>
-                    )}
-                </div>
+                )}
+                {meta?.status === "incomplete" && (
+                    <span className="ui-badge">
+                        已中断
+                    </span>
+                )}
+            </div>
 
-                <div className="space-y-2 sm:space-y-1.5">
-                    <MessagePrimitive.Parts>
-                        {({part}) => {
-                            if (part.type === "text") {
-                                return part.text ? (
-                                    <AssistantText
-                                        text={part.text}
-                                        status={part.status ?? {type: "complete"}}
-                                    />
-                                ) : <></>;
-                            }
-                            if (part.type === "reasoning") {
-                                return part.text ? (
-                                    <ReasoningPart text={part.text} status={part.status}/>
-                                ) : <></>;
-                            }
-                            if (part.type === "tool-call") {
-                                return (
-                                    <ToolPart
-                                        toolCallId={part.toolCallId}
-                                        toolName={part.toolName}
-                                        argsText={part.argsText}
-                                        result={part.result}
-                                        isError={part.isError}
-                                    />
-                                );
-                            }
-                            return null;
-                        }}
-                    </MessagePrimitive.Parts>
+            <div className="min-w-0 space-y-2 sm:space-y-1.5">
+                <MessagePrimitive.Parts>
+                    {({part}) => {
+                        if (part.type === "text") {
+                            return part.text ? (
+                                <AssistantText
+                                    text={part.text}
+                                    status={part.status ?? {type: "complete"}}
+                                />
+                            ) : <></>;
+                        }
+                        if (part.type === "reasoning") {
+                            return part.text ? (
+                                <ReasoningPart text={part.text} status={part.status}/>
+                            ) : <></>;
+                        }
+                        if (part.type === "tool-call") {
+                            return (
+                                <ToolPart
+                                    toolCallId={part.toolCallId}
+                                    toolName={part.toolName}
+                                    argsText={part.argsText}
+                                    result={part.result}
+                                    isError={part.isError}
+                                />
+                            );
+                        }
+                        return null;
+                    }}
+                </MessagePrimitive.Parts>
 
-                    {streaming && empty && <TypingIndicator/>}
+                {streaming && empty && <TypingIndicator/>}
 
-                    {!streaming && meta && meta.text.trim() ? (
-                        <AssistantFooter text={meta.text} durationMs={meta.durationMs} usage={meta.usage} modelLabel={modelLabel}/>
-                    ) : null}
-                </div>
+                {!streaming && meta && meta.text.trim() ? (
+                    <AssistantFooter
+                        text={meta.text}
+                        durationMs={meta.durationMs}
+                        usage={meta.usage}
+                        modelLabel={modelLabel}
+                    />
+                ) : null}
             </div>
         </MessagePrimitive.Root>
     );
@@ -610,18 +615,18 @@ function ErrorMessage({message, agent}: {
     agent: AgentConfigView | null;
 }) {
     return (
-        <MessagePrimitive.Root className="animate-message-in flex justify-start gap-2.5 py-3 sm:gap-3 sm:py-2.5">
-            <AssistantAvatar agent={agent}/>
-            <div className="min-w-0 flex-1 space-y-2 sm:space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
-                    <span className="text-[13px] font-medium text-[var(--fg)] sm:text-[12px]">{agent?.name ?? "Agent"}</span>
-                    <span className="ui-badge border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]">
-                        回复失败
-                    </span>
-                </div>
-                <div className="rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-3 text-[12px] leading-5 text-[var(--danger-fg)] sm:rounded-[8px] sm:px-3 sm:py-2.5">
-                    <div className="whitespace-pre-wrap break-words">{message.text}</div>
-                </div>
+        <MessagePrimitive.Root className="animate-message-in flex flex-col gap-2 py-3 sm:gap-1.5 sm:py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+                <AssistantAvatar agent={agent}/>
+                <span className="text-[13px] font-medium leading-5 text-[var(--fg)] sm:text-[12px]">
+                    {agent?.name ?? "Agent"}
+                </span>
+                <span className="ui-badge border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]">
+                    回复失败
+                </span>
+            </div>
+            <div className="rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-3 text-[12px] leading-5 text-[var(--danger-fg)] sm:px-3 sm:py-2.5">
+                <div className="whitespace-pre-wrap break-words">{message.text}</div>
             </div>
         </MessagePrimitive.Root>
     );
@@ -629,7 +634,7 @@ function ErrorMessage({message, agent}: {
 
 function AssistantAvatar({agent}: {agent: AgentConfigView | null}) {
     return (
-        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)]">
+        <div className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)]">
             <AgentAvatar agent={agent}/>
         </div>
     );

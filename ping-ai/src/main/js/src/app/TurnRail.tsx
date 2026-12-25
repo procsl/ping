@@ -612,6 +612,10 @@ export default function TurnRail({turns, viewportRef, onSelectTurn}: Props) {
         });
     }
 
+    if (compact) {
+        return null;
+    }
+
     const activeEntry = turns[activeIndex];
     const ariaActiveId = activeEntry ? `turn-wheel-option-${activeEntry.id}` : undefined;
 

@@ -57,7 +57,7 @@ export default function AgentApp() {
     const [sessions, setSessions] = useState<SessionView[]>([]);
     const [agents, setAgents] = useState<AgentConfigView[]>([]);
     const [models, setModels] = useState<ModelConfigView[]>([]);
-    const [catalogGroups, setCatalogGroups] = useState<ProviderCatalogGroup[]>([]);
+    const [catalogGroups, setCatalogGroups] = useState<ProviderCatalogGroup[] | null>(null);
     const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
     const [selectedModelId, setSelectedModelId] = useState<number | null>(() => {
         const stored = localStorage.getItem("ping-ai-model");
@@ -459,7 +459,11 @@ export default function AgentApp() {
     }, [applyModelSettings]);
 
     const fetchCatalog = useCallback(
-        (refresh?: boolean) => configApi.fetchModelCatalog(refresh),
+        async (refresh?: boolean) => {
+            const groups = await configApi.fetchModelCatalog(refresh);
+            setCatalogGroups(groups);
+            return groups;
+        },
         [configApi],
     );
 
@@ -575,6 +579,7 @@ export default function AgentApp() {
                         onBranch={handleBranch}
                         onRewind={rewindToMessage}
                         models={models}
+                        catalog={catalogGroups}
                         defaultModelId={currentAgent?.modelId ?? null}
                         modelId={selectedModelId}
                         modelName={selectedModelName}

@@ -133,7 +133,7 @@ export function resolveModelDisplayLabel(opts: {
     modelName?: string | null;
     defaultModelId?: number | null;
     models: ModelConfigView[];
-    groups?: ProviderCatalogGroup[];
+    groups?: ProviderCatalogGroup[] | null;
 }): string {
     const groups = opts.groups ?? [];
     if (opts.modelId !== null) {
