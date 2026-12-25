@@ -6,7 +6,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
+import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.messages.part.ToolCallPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.session.Session;
 import org.springframework.http.HttpStatus;
@@ -24,6 +27,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -128,12 +132,12 @@ public class SessionController {
                     ? "模型执行失败" : item.errorCode();
             }
             return new MessageView(item.id(), "error", message, null,
-                List.of(), false, List.of(), item.timestamp(), null);
+                List.of(), false, List.of(), List.of(), item.timestamp(), null);
         }
         if (item.isUsage()) {
             SessionManager.Usage usage = item.usage();
             return new MessageView(item.id(), "usage", "", null,
-                List.of(), false, List.of(), item.timestamp(),
+                List.of(), false, List.of(), List.of(), item.timestamp(),
                 new UsageView(usage.promptTokens(), usage.completionTokens(),
                     usage.totalTokens()));
         }
@@ -150,6 +154,7 @@ public class SessionController {
             toolCalls(message),
             interrupted(message),
             toolResults(message),
+            parts(message),
             item.timestamp(),
             null);
     }
@@ -194,6 +199,25 @@ public class SessionController {
         return assistant.getToolCalls().stream()
             .map(call -> new ToolCallView(call.id(), call.name(), call.arguments()))
             .toList();
+    }
+
+    private static List<MessagePartView> parts(Message message) {
+        if (!(message instanceof AssistantMessage assistant)) {
+            return List.of();
+        }
+        List<MessagePartView> parts = new ArrayList<>();
+        for (MessagePart part : assistant.getParts()) {
+            if (part instanceof TextPart text && text.text() != null && !text.text().isEmpty()) {
+                parts.add(new MessagePartView("text", text.text(), null, null, null));
+            } else if (part instanceof ReasoningPart reasoning && reasoning.text() != null) {
+                parts.add(new MessagePartView("reasoning", reasoning.text(), null, null, null));
+            } else if (part instanceof ToolCallPart tool) {
+                AssistantMessage.ToolCall call = tool.toolCall();
+                parts.add(new MessagePartView("tool_call", null, call.id(), call.name(),
+                    call.arguments()));
+            }
+        }
+        return parts;
     }
 
     private static List<ToolResultView> toolResults(Message message) {
@@ -248,8 +272,13 @@ public class SessionController {
 
     public record MessageView(String id, String type, String text, String reasoning,
                               List<ToolCallView> toolCalls, boolean interrupted,
-                              List<ToolResultView> toolResults, Instant createdAt,
+                              List<ToolResultView> toolResults,
+                              List<MessagePartView> parts, Instant createdAt,
                               UsageView usage) {
+    }
+
+    public record MessagePartView(String type, String text, String id,
+                                  String name, String arguments) {
     }
 
     public record UsageView(Integer promptTokens, Integer completionTokens,

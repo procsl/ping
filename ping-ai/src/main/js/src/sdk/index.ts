@@ -27,6 +27,8 @@ export type {
     AgentConfigView,
     ApprovalToolCall,
     ChatMessage,
+    ChatMessagePart,
+    MessagePartView,
     MessageView,
     ModelConfigInput,
     ModelConfigView,

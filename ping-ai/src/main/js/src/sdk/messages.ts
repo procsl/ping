@@ -1,4 +1,4 @@
-import type {ChatMessage, ToolCall, ToolResult, Usage} from "./types";
+import type {ChatMessage, ChatMessagePart, ToolCall, ToolResult, Usage} from "./types";
 
 export function appendDelta(messages: ChatMessage[],
                             assistantId: string,
@@ -7,22 +7,36 @@ export function appendDelta(messages: ChatMessage[],
     if (!delta) {
         return messages;
     }
-    return updateMessage(messages, assistantId, message => ({
-        ...message,
-        [field]: message[field] + delta,
-    }));
+    return updateMessage(messages, assistantId, message => {
+        const parts = message.parts ?? [];
+        const last = parts.at(-1);
+        const nextParts: ChatMessagePart[] = last && last.type === field
+            ? [...parts.slice(0, -1), {type: field, text: last.text + delta}]
+            : [...parts, {type: field, text: delta}];
+        if (field === "text") {
+            return {...message, text: message.text + delta, parts: nextParts};
+        }
+        return {...message, reasoning: message.reasoning + delta, parts: nextParts};
+    });
 }
 
 export function addToolCall(messages: ChatMessage[],
                             assistantId: string,
                             tool: ToolCall): ChatMessage[] {
-    return updateMessage(messages, assistantId, message => ({
-        ...message,
-        tools: [
-            ...message.tools.filter(item => item.id !== tool.id),
-            tool,
-        ],
-    }));
+    return updateMessage(messages, assistantId, message => {
+        const parts = message.parts ?? [];
+        const exists = message.tools.some(item => item.id === tool.id);
+        const hasPart = exists && parts.some(part =>
+            part.type === "tool" && part.toolId === tool.id);
+        return {
+            ...message,
+            tools: [
+                ...message.tools.filter(item => item.id !== tool.id),
+                tool,
+            ],
+            parts: hasPart ? parts : [...parts, {type: "tool", toolId: tool.id}],
+        };
+    });
 }
 
 export function applyToolResult(messages: ChatMessage[],
@@ -63,7 +77,8 @@ export function failMessage(messages: ChatMessage[],
     if (!target) {
         return messages;
     }
-    if (!target.text && !target.reasoning && target.tools.length === 0) {
+    if (!target.text && !target.reasoning && target.tools.length === 0
+        && (target.parts?.length ?? 0) === 0) {
         return messages.filter(message => message.id !== assistantId);
     }
     return updateMessage(messages, assistantId, message => ({

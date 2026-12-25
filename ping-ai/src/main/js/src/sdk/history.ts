@@ -1,129 +1,172 @@
 import {mergeUsage} from "./messages";
-import type {ChatMessage, MessageView, ToolCall, ToolResultView, Usage} from "./types";
-
-type PendingHistory = {
-    reasoning: string;
-    tools: ToolCall[];
-};
+import type {
+    ChatMessage,
+    ChatMessagePart,
+    MessagePartView,
+    MessageView,
+    ToolCall,
+    ToolResultView,
+    Usage,
+} from "./types";
 
 export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage[] {
     const messages: ChatMessage[] = [];
-    const pending: PendingHistory = {reasoning: "", tools: []};
-    let index = 0;
-    let turnUsage: Usage | undefined;
-    let lastAssistantIndex = -1;
+    let currentAssistant: ChatMessage | null = null;
+    let pendingUsage: Usage | undefined;
+    let messageIndex = 0;
+    let toolIndex = 0;
 
-    const flushUsage = () => {
-        if (turnUsage && lastAssistantIndex >= 0
-            && messages[lastAssistantIndex]?.role === "assistant") {
-            messages[lastAssistantIndex] = {
-                ...messages[lastAssistantIndex],
-                usage: turnUsage,
-            };
+    const applyPendingUsage = () => {
+        if (!pendingUsage) {
+            return;
         }
-        turnUsage = undefined;
+        const target = currentAssistant ?? lastAssistant(messages);
+        if (target) {
+            target.usage = mergeUsage(target.usage, pendingUsage);
+        }
+        pendingUsage = undefined;
     };
 
     for (const item of items) {
         if (item.type === "user") {
-            flushUsage();
-            lastAssistantIndex = -1;
-            messages.push(userHistoryMessage(item, index++, now));
-            resetPending(pending);
+            applyPendingUsage();
+            currentAssistant = null;
+            messages.push(userHistoryMessage(item, messageIndex++, now));
             continue;
         }
         if (item.type === "usage") {
             if (item.usage) {
-                turnUsage = mergeUsage(turnUsage, item.usage);
+                pendingUsage = mergeUsage(pendingUsage, item.usage);
+                if (currentAssistant) {
+                    applyPendingUsage();
+                }
             }
             continue;
         }
         if (item.type === "assistant") {
-            const before = index;
-            index = appendAssistant(messages, item, pending, index, now);
-            if (index > before) {
-                lastAssistantIndex = messages.length - 1;
+            if (!currentAssistant) {
+                currentAssistant = {
+                    id: messageId(item, messageIndex++),
+                    role: "assistant",
+                    text: "",
+                    reasoning: "",
+                    tools: [],
+                    parts: [],
+                    status: item.interrupted ? "incomplete" : "complete",
+                    createdAt: messageDate(item.createdAt, now),
+                    usage: pendingUsage,
+                };
+                pendingUsage = undefined;
+                messages.push(currentAssistant);
             }
+            appendAssistantParts(currentAssistant, item, () => `history-tool-${toolIndex++}`);
             continue;
         }
         if (item.type === "tool") {
-            attachToolResults(messages, pending, item.toolResults ?? []);
+            const target = currentAssistant ?? lastAssistant(messages);
+            if (target) {
+                attachToolResults(target, item.toolResults ?? []);
+            }
             continue;
         }
         if (item.type === "error") {
-            const before = index;
-            index = appendPending(messages, pending, index, now);
-            if (index > before) {
-                lastAssistantIndex = messages.length - 1;
-            }
-            messages.push(errorHistoryMessage(item, index++, now));
+            applyPendingUsage();
+            messages.push(errorHistoryMessage(item, messageIndex++, now));
+            currentAssistant = null;
         }
     }
-    const before = index;
-    index = appendPending(messages, pending, index, now);
-    if (index > before) {
-        lastAssistantIndex = messages.length - 1;
-    }
-    flushUsage();
+    applyPendingUsage();
     return messages;
 }
 
 function userHistoryMessage(item: MessageView,
                             index: number,
                             now: () => Date): ChatMessage {
+    const text = item.text ?? "";
     return {
         id: messageId(item, index),
         role: "user",
-        text: item.text ?? "",
+        text,
         reasoning: "",
         tools: [],
+        parts: text ? [{type: "text", text}] : [],
         status: "complete",
         createdAt: messageDate(item.createdAt, now),
     };
 }
 
-function appendAssistant(messages: ChatMessage[],
-                         item: MessageView,
-                         pending: PendingHistory,
-                         index: number,
-                         now: () => Date): number {
-    const reasoning = item.reasoning ?? "";
-    const tools = historyTools(item);
-    if (!item.text && (reasoning || tools.length > 0)) {
-        pending.reasoning += reasoning;
-        pending.tools.push(...tools);
-        return index;
+function appendAssistantParts(message: ChatMessage,
+                              item: MessageView,
+                              nextToolId: () => string): void {
+    const parts = item.parts && item.parts.length > 0
+        ? item.parts : legacyParts(item);
+    for (const part of parts) {
+        if (part.type === "text") {
+            if (!part.text) {
+                continue;
+            }
+            appendOrderedPart(message, {type: "text", text: part.text});
+            message.text += part.text;
+        } else if (part.type === "reasoning") {
+            if (!part.text) {
+                continue;
+            }
+            appendOrderedPart(message, {type: "reasoning", text: part.text});
+            message.reasoning += part.text;
+        } else if (part.type === "tool_call") {
+            const tool: ToolCall = {
+                id: part.id && part.id.length > 0 ? part.id : nextToolId(),
+                name: part.name ?? "unknown",
+                arguments: part.arguments ?? "{}",
+            };
+            message.tools.push(tool);
+            message.parts.push({type: "tool", toolId: tool.id});
+        }
     }
-    messages.push({
-        id: messageId(item, index),
-        role: "assistant",
-        text: item.text ?? "",
-        reasoning: pending.reasoning + reasoning,
-        tools: [...pending.tools, ...tools],
-        status: item.interrupted ? "incomplete" : "complete",
-        createdAt: messageDate(item.createdAt, now),
-    });
-    resetPending(pending);
-    return index + 1;
+    if (item.interrupted) {
+        message.status = "incomplete";
+    }
 }
 
-function appendPending(messages: ChatMessage[],
-                       pending: PendingHistory,
-                       index: number,
-                       now: () => Date): number {
-    if (!pending.reasoning && pending.tools.length === 0) {
-        return index;
+function legacyParts(item: MessageView): MessagePartView[] {
+    const parts: MessagePartView[] = [];
+    if (item.reasoning) {
+        parts.push({type: "reasoning", text: item.reasoning});
     }
-    messages.push({
-        id: `history-${index}`,
-        role: "assistant",
-        text: "",
-        reasoning: pending.reasoning,
-        tools: pending.tools,
-        status: "incomplete",
-        createdAt: now(),
-    });
-    return index + 1;
+    for (const tool of item.toolCalls ?? []) {
+        parts.push({
+            type: "tool_call",
+            id: tool.id,
+            name: tool.name,
+            arguments: tool.arguments,
+        });
+    }
+    if (item.text) {
+        parts.push({type: "text", text: item.text});
+    }
+    return parts;
+}
+
+function appendOrderedPart(message: ChatMessage, part: ChatMessagePart): void {
+    const last = message.parts.at(-1);
+    if ((part.type === "text" || part.type === "reasoning")
+        && last && last.type === part.type) {
+        message.parts[message.parts.length - 1] = {
+            type: part.type,
+            text: last.text + part.text,
+        };
+        return;
+    }
+    message.parts.push(part);
+}
+
+function lastAssistant(messages: ChatMessage[]): ChatMessage | null {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        if (messages[index].role === "assistant") {
+            return messages[index];
+        }
+    }
+    return null;
 }
 
 function errorHistoryMessage(item: MessageView,
@@ -135,30 +178,17 @@ function errorHistoryMessage(item: MessageView,
         text: item.text || "模型执行失败",
         reasoning: "",
         tools: [],
+        parts: [],
         status: "incomplete",
         createdAt: messageDate(item.createdAt, now),
     };
 }
 
-function attachToolResults(messages: ChatMessage[],
-                           pending: PendingHistory,
-                           results: ToolResultView[]): void {
+function attachToolResults(message: ChatMessage, results: ToolResultView[]): void {
     for (const result of results) {
-        const pendingTool = pending.tools.find(tool => matchesTool(tool, result));
-        if (pendingTool) {
-            applyToolResult(pendingTool, result);
-            continue;
-        }
-        for (let index = messages.length - 1; index >= 0; index--) {
-            const message = messages[index];
-            if (message.role !== "assistant") {
-                continue;
-            }
-            const tool = message.tools.find(item => matchesTool(item, result));
-            if (tool) {
-                applyToolResult(tool, result);
-                break;
-            }
+        const tool = message.tools.find(item => matchesTool(item, result));
+        if (tool) {
+            applyToolResult(tool, result);
         }
     }
 }
@@ -179,14 +209,6 @@ function applyToolResult(tool: ToolCall, result: ToolResultView): void {
     }
 }
 
-function historyTools(item: MessageView): ToolCall[] {
-    return (item.toolCalls ?? []).map((tool, index) => ({
-        id: tool.id ?? `history-tool-${index}`,
-        name: tool.name ?? "unknown",
-        arguments: tool.arguments ?? "{}",
-    }));
-}
-
 function messageId(item: MessageView, index: number): string {
     return item.id ?? `history-${index}`;
 }
@@ -197,9 +219,4 @@ function messageDate(value: string | undefined, now: () => Date): Date {
     }
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? now() : date;
-}
-
-function resetPending(pending: PendingHistory): void {
-    pending.reasoning = "";
-    pending.tools = [];
 }

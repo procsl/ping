@@ -19,12 +19,18 @@ export type Usage = {
     totalTokens?: number;
 };
 
+export type ChatMessagePart =
+    | { type: "text"; text: string }
+    | { type: "reasoning"; text: string }
+    | { type: "tool"; toolId: string };
+
 export type ChatMessage = {
     id: string;
     role: "user" | "assistant" | "error";
     text: string;
     reasoning: string;
     tools: ToolCall[];
+    parts: ChatMessagePart[];
     usage?: Usage;
     status: "running" | "complete" | "incomplete";
     createdAt: Date;
@@ -146,6 +152,11 @@ export type ToolResultView = {
     isError?: boolean;
 };
 
+export type MessagePartView =
+    | { type: "text"; text: string }
+    | { type: "reasoning"; text: string }
+    | { type: "tool_call"; id?: string; name?: string; arguments?: string };
+
 export type MessageView = {
     id?: string;
     type: string;
@@ -154,6 +165,7 @@ export type MessageView = {
     interrupted?: boolean;
     toolCalls?: ToolCallView[];
     toolResults?: ToolResultView[];
+    parts?: MessagePartView[];
     createdAt?: string;
     usage?: Usage;
 };

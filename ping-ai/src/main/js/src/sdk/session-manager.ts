@@ -286,6 +286,7 @@ export class SessionManager {
             text,
             reasoning: "",
             tools: [],
+            parts: [{type: "text", text}],
             status: "complete",
             createdAt: this.now(),
         };
@@ -298,6 +299,7 @@ export class SessionManager {
             text: "",
             reasoning: "",
             tools: [],
+            parts: [],
             status: "running",
             createdAt: this.now(),
         };
@@ -310,6 +312,7 @@ export class SessionManager {
             text,
             reasoning: "",
             tools: [],
+            parts: [],
             status: "incomplete",
             createdAt: this.now(),
         };

@@ -1,6 +1,7 @@
 import {createJsonRequester, type HttpClientOptions} from "./http";
 import {parsePendingApproval} from "./protocol";
 import type {
+    MessagePartView,
     MessageView,
     SessionConfigInput,
     SessionConfigView,
@@ -151,6 +152,13 @@ type WireMessageView = {
         result?: string;
         is_error?: boolean;
     }>;
+    parts?: Array<{
+        type: string;
+        text?: string | null;
+        id?: string | null;
+        name?: string | null;
+        arguments?: string | null;
+    }>;
     created_at?: string;
     usage?: {
         prompt_tokens?: number;
@@ -206,6 +214,7 @@ function toMessageView(wire: WireMessageView): MessageView {
             result: result.result,
             isError: result.is_error === true,
         })),
+        parts: wire.parts?.map(toMessagePart).filter((part): part is MessagePartView => part !== null),
         createdAt: wire.created_at,
         usage: wire.usage
             ? {
@@ -215,4 +224,28 @@ function toMessageView(wire: WireMessageView): MessageView {
             }
             : undefined,
     };
+}
+
+function toMessagePart(wire: {
+    type: string;
+    text?: string | null;
+    id?: string | null;
+    name?: string | null;
+    arguments?: string | null;
+}): MessagePartView | null {
+    if (wire.type === "text" && typeof wire.text === "string") {
+        return {type: "text", text: wire.text};
+    }
+    if (wire.type === "reasoning" && typeof wire.text === "string") {
+        return {type: "reasoning", text: wire.text};
+    }
+    if (wire.type === "tool_call") {
+        return {
+            type: "tool_call",
+            id: wire.id ?? undefined,
+            name: wire.name ?? undefined,
+            arguments: wire.arguments ?? undefined,
+        };
+    }
+    return null;
 }
