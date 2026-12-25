@@ -25,7 +25,7 @@ export default function AnsiOutput({
         }
     }, [normalized]);
     const boxClass = error
-        ? "border-red-200/70 bg-red-50/70 text-red-700"
+        ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]"
         : "border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)]";
     return (
         <div className="relative">

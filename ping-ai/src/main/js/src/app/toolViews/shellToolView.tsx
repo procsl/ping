@@ -70,9 +70,9 @@ export function createShellToolView(context: ToolViewContext): ToolView {
     const truncated = parsed.output.includes(TRUNCATED_MARKER);
     const failed = parsed.exitCode !== "" && parsed.exitCode !== "0" && !timedOut;
     const badgeClass = timedOut
-        ? "border-amber-200 bg-amber-50 text-amber-700"
+        ? "border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-fg)]"
         : failed
-            ? "border-red-200 bg-red-50 text-red-600"
+            ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]"
             : "border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)]";
     return {
         icon,

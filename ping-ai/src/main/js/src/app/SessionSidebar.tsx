@@ -115,7 +115,7 @@ function SessionSidebar({
                 新建会话
             </button>
 
-            <div className="mx-2 mt-2 flex h-9 shrink-0 items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--fg-muted)] transition-colors focus-within:border-[#bdbdbd]">
+            <div className="mx-2 mt-2 flex h-9 shrink-0 items-center gap-2 rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 text-[var(--fg-muted)] transition-colors focus-within:border-[var(--ring)]">
                 <SearchIcon className="h-3.5 w-3.5 shrink-0"/>
                 <input
                     value={query}
@@ -296,7 +296,7 @@ function SessionItem({
                 type="button"
                 aria-label="删除会话"
                 onClick={onDelete}
-                className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill)] hover:text-red-600 active:scale-95 md:h-7 md:w-7 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
+                className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--danger-fg)] active:scale-95 md:h-7 md:w-7 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
             >
                 <TrashIcon className="h-3.5 w-3.5"/>
             </button>

@@ -64,7 +64,7 @@ const EMPTY_MODEL: ModelDraft = {
     apiKey: "",
 };
 
-const INPUT_CLASS = "h-10 w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] px-3 text-base text-[var(--fg)] outline-none transition-colors placeholder:text-[var(--fg-faint)] focus:border-[#bdbdbd] sm:h-8 sm:text-[12px]";
+const INPUT_CLASS = "h-10 w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] px-3 text-base text-[var(--fg)] outline-none transition-colors placeholder:text-[var(--fg-faint)] focus:border-[var(--ring)] sm:h-8 sm:text-[12px]";
 const LABEL_CLASS = "mb-1.5 block text-[11px] font-medium text-[var(--fg-muted)]";
 const PRIMARY_BUTTON = "inline-flex h-10 items-center justify-center rounded-[8px] bg-[var(--contrast-bg)] px-4 text-[13px] font-medium text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-[0.99] disabled:opacity-50 sm:h-8 sm:text-[12px]";
 const SECONDARY_BUTTON = "inline-flex h-10 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[var(--bg-surface)] px-3 text-[13px] font-medium text-[var(--fg)] transition-colors hover:bg-[var(--fill-soft)] active:scale-[0.99] sm:h-8 sm:text-[12px]";
@@ -345,7 +345,7 @@ export default function ConfigDialog({
     return createPortal(
         <>
             <div
-                className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(23,23,23,0.22)] backdrop-blur-[2px] sm:items-center sm:p-4"
+                className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--overlay-bg)] backdrop-blur-[2px] sm:items-center sm:p-4"
                 role="dialog"
                 aria-modal="true"
                 aria-label="配置"
@@ -390,7 +390,7 @@ export default function ConfigDialog({
 
                     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
                         {error && (
-                            <div className="mb-3 rounded-[8px] border border-red-200/80 bg-red-50/80 px-3 py-2.5 text-[12px] leading-5 text-red-700">
+                            <div className="mb-3 rounded-[8px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2.5 text-[12px] leading-5 text-[var(--danger-fg)]">
                                 {error}
                             </div>
                         )}
@@ -551,7 +551,7 @@ export default function ConfigDialog({
                                                     <button
                                                         type="button"
                                                         aria-label="删除 Agent"
-                                                        className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill-soft)] hover:text-red-600 active:scale-95 sm:h-8 sm:w-8"
+                                                        className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--danger-fg)] active:scale-95 sm:h-8 sm:w-8"
                                                         onClick={() => setDeleteTarget({
                                                             type: "agents",
                                                             id: agent.id,
@@ -742,7 +742,7 @@ export default function ConfigDialog({
                                                     <button
                                                         type="button"
                                                         aria-label="删除模型"
-                                                        className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill-soft)] hover:text-red-600 active:scale-95 sm:h-8 sm:w-8"
+                                                        className="flex h-10 w-10 items-center justify-center rounded-[8px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--danger-fg)] active:scale-95 sm:h-8 sm:w-8"
                                                         onClick={() => setDeleteTarget({
                                                             type: "models",
                                                             id: model.id,

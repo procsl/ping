@@ -113,7 +113,7 @@ export function createGrepToolView(context: ToolViewContext): ToolView {
                     )}
                 />
                 {parsed.truncated && (
-                    <div className="text-[10px] leading-4 text-amber-700">
+                    <div className="text-[10px] leading-4 text-[var(--warning-fg)]">
                         结果超过 100 条，建议使用更精确的模式或过滤条件
                     </div>
                 )}

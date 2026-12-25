@@ -112,10 +112,10 @@ export default function ChatComposer({
                             addFiles(files);
                         }
                     }}
-                    className={`flex flex-col rounded-[18px] border px-4 pb-2 pt-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] transition-colors duration-150 ${
+                    className={`flex flex-col rounded-[18px] border px-4 pb-2 pt-3.5 shadow-[var(--card-shadow)] transition-colors duration-150 ${
                         dragging
                             ? "border-[var(--fg)] bg-[var(--fill-soft)]"
-                            : "border-[var(--border)] bg-[var(--bg-surface)] focus-within:border-[#c4c4c4]"
+                            : "border-[var(--border)] bg-[var(--bg-surface)] focus-within:border-[var(--ring)]"
                     }`}
                 >
                     {attachments.length > 0 && (
@@ -237,7 +237,7 @@ function DraftAttachmentChip({attachment, onRemove}: {
             title={failed && attachment.status.type === "incomplete" ? attachment.status.message : attachment.name}
             className={`flex max-w-[230px] items-center gap-2 rounded-[8px] border px-2 py-1.5 ${
                 failed
-                    ? "border-red-200 bg-red-50/70 text-red-700"
+                    ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]"
                     : "border-[var(--border)] bg-[var(--bg-surface)] text-[var(--fg)]"
             }`}
         >

@@ -163,7 +163,7 @@ export default function SessionConfigDialog({
 
     return createPortal(
         <div
-            className="fixed inset-0 z-50 flex items-end justify-center bg-[rgba(23,23,23,0.22)] backdrop-blur-[2px] sm:items-center sm:p-4"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--overlay-bg)] backdrop-blur-[2px] sm:items-center sm:p-4"
             role="dialog"
             aria-modal="true"
             aria-label={session ? "会话配置" : "新会话配置"}
@@ -206,7 +206,7 @@ export default function SessionConfigDialog({
                     ) : (
                         <div className="space-y-5">
                             {error && (
-                                <div className="rounded-[8px] border border-red-200/80 bg-red-50/80 px-3 py-2.5 text-[12px] leading-5 text-red-700">
+                                <div className="rounded-[8px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3 py-2.5 text-[12px] leading-5 text-[var(--danger-fg)]">
                                     {error}
                                 </div>
                             )}
@@ -228,7 +228,7 @@ export default function SessionConfigDialog({
                                                     onClick={() => setSelectedAgentId(agent.id)}
                                                     className={`flex w-full items-center gap-3 rounded-[10px] border p-3 text-left transition-colors ${
                                                         selected
-                                                            ? "border-[#bdbdbd] bg-[var(--fill-soft)]"
+                                                            ? "border-[var(--ring)] bg-[var(--fill-soft)]"
                                                             : "border-[var(--border)] bg-[var(--bg-deep)] hover:bg-[var(--fill-soft)]"
                                                     }`}
                                                 >

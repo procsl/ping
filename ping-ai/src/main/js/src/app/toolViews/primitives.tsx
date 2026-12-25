@@ -57,12 +57,12 @@ export function CodeBlock({children, error = false, className = ""}: {
             minHeight={32}
             className={`rounded-[8px] border sm:rounded-[6px] ${
                 error
-                    ? "border-red-200/70 bg-red-50/70"
+                    ? "border-[var(--danger-border)] bg-[var(--danger-bg)]"
                     : "border-[var(--border)] bg-[var(--bg-deep)]"
             } ${className}`}
         >
             <pre className={`whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-[12px] leading-[20px] sm:px-2.5 sm:py-2 sm:text-[11px] sm:leading-5 ${
-                error ? "text-red-700" : "text-[var(--fg-muted)]"
+                error ? "text-[var(--danger-fg)]" : "text-[var(--fg-muted)]"
             }`}>
                 {children}
             </pre>

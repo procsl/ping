@@ -23,6 +23,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import ConfigDialog from "./ConfigDialog";
 import SessionConfigDialog from "./SessionConfigDialog";
 import AgentAvatar from "./AgentAvatar";
+import ThemeSwitcher from "./ThemeSwitcher";
 import { MenuIcon, SettingsIcon, TrashIcon } from "./icons";
 
 function wsUrl(): string {
@@ -455,7 +456,7 @@ export default function AgentApp() {
                                     </h1>
                                     {statusLabel && (
                                         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-deep)] px-1.5 py-0.5 text-[10px] text-[var(--fg-muted)]">
-                                            <span className={`h-1.5 w-1.5 rounded-full ${snapshot.running || snapshot.reconnecting ? "animate-pulse bg-[var(--fg)]" : "bg-amber-500"}`}/>
+                                            <span className={`h-1.5 w-1.5 rounded-full ${snapshot.running || snapshot.reconnecting ? "animate-pulse bg-[var(--fg)]" : "bg-[var(--warning)]"}`}/>
                                             {statusLabel}
                                         </span>
                                     )}
@@ -475,6 +476,7 @@ export default function AgentApp() {
                                         {currentModel ? ` · ${currentModel.name}` : ""}
                                     </span>
                                 </div>
+                                <ThemeSwitcher/>
                                 <button
                                     type="button"
                                     aria-label="打开会话配置"

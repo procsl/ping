@@ -1,22 +1,143 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  color-scheme: light;
   --bg-deep: #fafafa;
   --bg-surface: #fcfcfc;
   --border: #e5e5e5;
-  --fill-soft: rgba(23, 23, 23, 0.035);
-  --fill: rgba(23, 23, 23, 0.065);
   --fg: #171717;
   --fg-muted: #6f6f6f;
-  --fg-faint: #a3a3a3;
   --contrast-bg: #171717;
   --contrast-fg: #fafafa;
-  --shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
-  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --accent: #2f6f68;
+  --fg-faint: color-mix(in oklab, var(--fg-muted) 62%, var(--bg-surface));
+  --fill-soft: color-mix(in oklab, var(--fg) 4%, transparent);
+  --fill: color-mix(in oklab, var(--fg) 8%, transparent);
+  --shadow: 0 8px 24px color-mix(in oklab, var(--fg) 10%, transparent);
+  --card-shadow: 0 2px 10px color-mix(in oklab, var(--fg) 5%, transparent);
+  --scrollbar-thumb: color-mix(in oklab, var(--fg) 16%, transparent);
+  --scrollbar-thumb-hover: color-mix(in oklab, var(--fg) 30%, transparent);
+  --ring: var(--accent);
+  --danger: #dc2626;
+  --warning: #d97706;
+  --success: #16a34a;
+  --danger-bg: color-mix(in oklab, var(--danger) 10%, var(--bg-surface));
+  --danger-bg-strong: color-mix(in oklab, var(--danger) 18%, var(--bg-surface));
+  --danger-border: color-mix(in oklab, var(--danger) 28%, var(--bg-surface));
+  --danger-fg: color-mix(in oklab, var(--danger) 80%, var(--fg));
+  --danger-solid: #dc2626;
+  --danger-solid-hover: #b91c1c;
+  --danger-solid-fg: #ffffff;
+  --warning-bg: color-mix(in oklab, var(--warning) 12%, var(--bg-surface));
+  --warning-bg-strong: color-mix(in oklab, var(--warning) 20%, var(--bg-surface));
+  --warning-border: color-mix(in oklab, var(--warning) 32%, var(--bg-surface));
+  --warning-fg: color-mix(in oklab, var(--warning) 72%, var(--fg));
+  --success-bg: color-mix(in oklab, var(--success) 12%, var(--bg-surface));
+  --success-bg-strong: color-mix(in oklab, var(--success) 20%, var(--bg-surface));
+  --success-border: color-mix(in oklab, var(--success) 32%, var(--bg-surface));
+  --success-fg: color-mix(in oklab, var(--success) 75%, var(--fg));
+  --overlay-bg: rgba(23, 23, 23, 0.24);
+    color-scheme: light;
 }
-
+:root[data-theme="catppuccin"] {
+  --bg-deep: #eff1f5;
+  --bg-surface: #ffffff;
+  --border: #bcc0cc;
+  --fg: #4c4f69;
+  --fg-muted: #6c6f85;
+  --contrast-bg: #8839ef;
+  --contrast-fg: #ffffff;
+  --accent: #8839ef;
+}
+:root[data-theme="ocean-breeze"] {
+  --bg-deep: #f0f8ff;
+  --bg-surface: #ffffff;
+  --border: #e5e7eb;
+  --fg: #374151;
+  --fg-muted: #6b7280;
+  --contrast-bg: #22c55e;
+  --contrast-fg: #ffffff;
+  --accent: #22c55e;
+}
+:root[data-theme="t3-chat"] {
+  --bg-deep: #faf5fa;
+  --bg-surface: #faf5fa;
+  --border: #efbdeb;
+  --fg: #501854;
+  --fg-muted: #834588;
+  --contrast-bg: #a84370;
+  --contrast-fg: #ffffff;
+  --accent: #db2777;
+}
+:root[data-theme="amber-minimal"] {
+  --bg-deep: #ffffff;
+  --bg-surface: #ffffff;
+  --border: #e5e7eb;
+  --fg: #262626;
+  --fg-muted: #6b7280;
+  --contrast-bg: #f59e0b;
+  --contrast-fg: #000000;
+  --accent: #f59e0b;
+}
+.dark {
+  --bg-deep: #0e0e10;
+  --bg-surface: #17181b;
+  --border: #2a2b31;
+  --fg: #f4f4f5;
+  --fg-muted: #a1a1aa;
+  --contrast-bg: #f4f4f5;
+  --contrast-fg: #18181b;
+  --accent: #5eead4;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --danger: #f87171;
+  --warning: #fbbf24;
+  --success: #4ade80;
+  --danger-solid: #dc2626;
+  --danger-solid-hover: #ef4444;
+  --overlay-bg: rgba(0, 0, 0, 0.58);
+    color-scheme: dark;
+}
+.dark[data-theme="catppuccin"] {
+  --bg-deep: #181825;
+  --bg-surface: #1e1e2e;
+  --border: #313244;
+  --fg: #cdd6f4;
+  --fg-muted: #a6adc8;
+  --contrast-bg: #cba6f7;
+  --contrast-fg: #1e1e2e;
+  --accent: #cba6f7;
+}
+.dark[data-theme="ocean-breeze"] {
+  --bg-deep: #0f172a;
+  --bg-surface: #1e293b;
+  --border: #4b5563;
+  --fg: #d1d5db;
+  --fg-muted: #6b7280;
+  --contrast-bg: #34d399;
+  --contrast-fg: #0f172a;
+  --accent: #34d399;
+}
+.dark[data-theme="t3-chat"] {
+  --bg-deep: #221d27;
+  --bg-surface: #2c2632;
+  --border: #3b3237;
+  --fg: #d2c4de;
+  --fg-muted: #c2b6cf;
+  --contrast-bg: #a3004c;
+  --contrast-fg: #efc0d8;
+  --accent: #db2777;
+}
+.dark[data-theme="amber-minimal"] {
+  --bg-deep: #171717;
+  --bg-surface: #262626;
+  --border: #404040;
+  --fg: #e5e5e5;
+  --fg-muted: #a3a3a3;
+  --contrast-bg: #f59e0b;
+  --contrast-fg: #000000;
+  --accent: #f59e0b;
+}
 * {
   -webkit-tap-highlight-color: transparent;
 }
@@ -52,7 +173,7 @@ body {
 }
 
 ::selection {
-  background: rgba(23, 23, 23, 0.1);
+  background: color-mix(in oklab, var(--fg) 12%, transparent);
 }
 
 textarea,
@@ -80,7 +201,7 @@ a {
 
 .scrollbar-thin {
   scrollbar-width: thin;
-  scrollbar-color: #d4d4d4 transparent;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .scrollbar-thin::-webkit-scrollbar {
@@ -94,11 +215,11 @@ a {
 
 .scrollbar-thin::-webkit-scrollbar-thumb {
   border-radius: 9999px;
-  background: #d4d4d4;
+  background: var(--scrollbar-thumb);
 }
 
 .scrollbar-thin::-webkit-scrollbar-thumb:hover {
-  background: #a3a3a3;
+  background: var(--scrollbar-thumb-hover);
 }
 
 .no-scrollbar {
@@ -156,8 +277,8 @@ a {
   background: linear-gradient(
     to left,
     var(--bg-surface) 0%,
-    rgba(252, 252, 252, 0.95) 58%,
-    rgba(252, 252, 252, 0) 100%
+    color-mix(in oklab, var(--bg-surface) 95%, transparent) 58%,
+    color-mix(in oklab, var(--bg-surface) 0%, transparent) 100%
   );
   opacity: 0;
   pointer-events: none;
@@ -198,21 +319,21 @@ a {
 }
 
 .turn-wheel-row[data-role="active"] .turn-wheel-label {
-  color: #2f655f;
+  color: var(--accent);
   font-weight: 500;
 }
 
 .turn-wheel-row[data-role="prev"] .turn-wheel-label {
-  color: #bdbdbd;
+  color: color-mix(in oklab, var(--fg-muted) 55%, var(--bg-surface));
 }
 
 .turn-wheel-row[data-role="next"] .turn-wheel-label {
-  color: #e1e1e1;
+  color: color-mix(in oklab, var(--fg-muted) 30%, var(--bg-surface));
 }
 
 .turn-wheel-tick {
   width: 14px;
-  background: #cfcfcf;
+  background: color-mix(in oklab, var(--fg) 18%, var(--bg-surface));
   transition:
     width 220ms var(--ease-spring),
     background-color 160ms ease,
@@ -223,19 +344,19 @@ a {
 
 .turn-wheel-row[data-role="active"] .turn-wheel-tick {
   width: 24px;
-  background: #2f6f68;
-  box-shadow: 0 0 5px rgba(47, 111, 104, 0.45);
+  background: var(--accent);
+  box-shadow: 0 0 6px color-mix(in oklab, var(--accent) 40%, transparent);
 }
 
 .turn-wheel-row[data-role="prev"] .turn-wheel-tick {
   width: 18px;
-  background: #c6c6c6;
+  background: color-mix(in oklab, var(--fg) 25%, var(--bg-surface));
 }
 
 .turn-wheel-row[data-role="next"] .turn-wheel-tick {
   width: 14px;
-  background: #171717;
-  opacity: 0.8;
+  background: var(--fg);
+  opacity: 0.75;
 }
 
 .turn-wheel-row[data-role="ghost"] .turn-wheel-tick {
@@ -244,8 +365,8 @@ a {
 
 .turn-wheel:focus-visible .turn-wheel-row[data-role="active"] .turn-wheel-tick {
   box-shadow:
-    0 0 0 2px rgba(47, 111, 104, 0.35),
-    0 0 5px rgba(47, 111, 104, 0.45);
+    0 0 0 2px color-mix(in oklab, var(--accent) 35%, transparent),
+    0 0 6px color-mix(in oklab, var(--accent) 40%, transparent);
 }
 
 .typing-dot {
@@ -424,7 +545,7 @@ a {
 .markdown-body a {
   color: var(--fg);
   text-decoration: underline;
-  text-decoration-color: rgba(23, 23, 23, 0.35);
+  text-decoration-color: color-mix(in oklab, var(--fg) 35%, transparent);
   text-underline-offset: 3px;
 }
 
@@ -510,6 +631,22 @@ a {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
   line-height: 1.65;
+}
+
+html:not(.dark) .shiki,
+html:not(.dark) .shiki span {
+  color: var(--shiki-light);
+  font-style: var(--shiki-light-font-style, normal);
+  font-weight: var(--shiki-light-font-weight, inherit);
+  text-decoration: var(--shiki-light-text-decoration, none);
+}
+
+html.dark .shiki,
+html.dark .shiki span {
+  color: var(--shiki-dark);
+  font-style: var(--shiki-dark-font-style, normal);
+  font-weight: var(--shiki-dark-font-weight, inherit);
+  text-decoration: var(--shiki-dark-text-decoration, none);
 }
 
 .code-block pre code {
@@ -706,7 +843,23 @@ a {
     font-size: 12px;
   }
 
-  .code-block pre code {
+  html:not(.dark) .shiki,
+html:not(.dark) .shiki span {
+  color: var(--shiki-light);
+  font-style: var(--shiki-light-font-style, normal);
+  font-weight: var(--shiki-light-font-weight, inherit);
+  text-decoration: var(--shiki-light-text-decoration, none);
+}
+
+html.dark .shiki,
+html.dark .shiki span {
+  color: var(--shiki-dark);
+  font-style: var(--shiki-dark-font-style, normal);
+  font-weight: var(--shiki-dark-font-weight, inherit);
+  text-decoration: var(--shiki-dark-text-decoration, none);
+}
+
+.code-block pre code {
     font-size: 1em;
   }
 

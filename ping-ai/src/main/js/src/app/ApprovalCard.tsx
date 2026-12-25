@@ -31,7 +31,7 @@ export default function ApprovalCard({sdk, approval}: Props) {
     return (
         <div className="animate-message-in my-3 overflow-hidden rounded-[10px] border border-[var(--border)] bg-[var(--bg-surface)] sm:my-4">
             <div className="flex items-start gap-2.5 border-b border-[var(--border)] bg-[var(--bg-deep)] px-3.5 py-3 sm:gap-3 sm:px-4">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-amber-200/80 bg-amber-50 text-amber-700 sm:h-9 sm:w-9">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-fg)] sm:h-9 sm:w-9">
                     <ShieldIcon className="h-4 w-4"/>
                 </div>
                 <div className="min-w-0 flex-1">
@@ -69,7 +69,7 @@ export default function ApprovalCard({sdk, approval}: Props) {
                         onChange={event => setDenialMessage(event.target.value)}
                         rows={2}
                         placeholder="告诉 Agent 拒绝原因（可选）"
-                        className="w-full resize-none rounded-[8px] border border-red-200/80 bg-[var(--bg-deep)] px-3 py-2 text-base leading-5 text-[var(--fg)] outline-none placeholder:text-[var(--fg-faint)] focus:border-red-300 sm:text-[12px]"
+                        className="w-full resize-none rounded-[8px] border border-[var(--danger-border)] bg-[var(--bg-deep)] px-3 py-2 text-base leading-5 text-[var(--fg)] outline-none placeholder:text-[var(--fg-faint)] focus:border-[var(--danger-border)] sm:text-[12px]"
                     />
                 )}
             </div>
@@ -121,7 +121,7 @@ function ToolApprovalRow({
         <div className={`rounded-[8px] border p-3 transition-colors duration-150 ${
             !awaitingDecision || allowed
                 ? "border-[var(--border)] bg-[var(--bg-deep)]"
-                : "border-red-200/80 bg-red-50/40"
+                : "border-[var(--danger-border)] bg-[var(--danger-bg)]"
         }`}>
             <div className="flex flex-wrap items-center gap-2.5">
                 <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--fg-muted)]">
@@ -163,7 +163,7 @@ function ToolApprovalRow({
                             onClick={onDeny}
                             className={`inline-flex h-10 items-center gap-1 rounded-[5px] px-3 text-[12px] font-medium transition-colors duration-150 active:scale-95 sm:h-7 sm:px-2 sm:text-[11px] ${
                                 !allowed
-                                    ? "bg-red-600 text-white"
+                                    ? "bg-[var(--danger-solid)] text-white"
                                     : "text-[var(--fg-muted)] hover:bg-[var(--fill-soft)]"
                             }`}
                         >

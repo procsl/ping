@@ -128,7 +128,7 @@ export default function SearchableModelSelect({models, value, onChange}: Props) 
                 aria-autocomplete="list"
                 aria-label="搜索并选择模型"
                 autoComplete="off"
-                className="h-10 w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] pl-9 pr-9 text-base text-[var(--fg)] outline-none transition-colors placeholder:text-[var(--fg-faint)] focus:border-[#bdbdbd] sm:h-8 sm:text-[12px]"
+                className="h-10 w-full rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] pl-9 pr-9 text-base text-[var(--fg)] outline-none transition-colors placeholder:text-[var(--fg-faint)] focus:border-[var(--ring)] sm:h-8 sm:text-[12px]"
                 value={display}
                 placeholder={models.length > 0 ? "输入关键字搜索模型" : "请先拉取模型列表"}
                 onFocus={openList}

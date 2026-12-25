@@ -1,10 +1,26 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="default">
 <head>
     <meta charset="UTF-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"/>
-    <meta name="theme-color" content="#f6f6f3"/>
+    <meta name="theme-color" content="#fafafa"/>
     <title>Ping AI</title>
+    <script>
+        (function () {
+            try {
+                var mode = localStorage.getItem("ping-ai-theme-mode") || "system";
+                var dark = mode === "dark" || (mode !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+                var root = document.documentElement;
+                root.classList.remove("light", "dark");
+                root.classList.add(dark ? "dark" : "light");
+                root.style.colorScheme = dark ? "dark" : "light";
+                var palettes = ["default", "catppuccin", "ocean-breeze", "t3-chat", "amber-minimal"];
+                var stored = localStorage.getItem("ping-ai-theme-palette");
+                root.setAttribute("data-theme", palettes.indexOf(stored) >= 0 ? stored : "default");
+            } catch (error) {
+            }
+        })();
+    </script>
 </head>
 <body>
 <div id="root"></div>

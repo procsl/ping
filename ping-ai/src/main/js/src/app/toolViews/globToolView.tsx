@@ -73,7 +73,7 @@ export function createGlobToolView(context: ToolViewContext): ToolView {
                     />
                 )}
                 {truncated && (
-                    <div className="text-[10px] leading-4 text-amber-700">
+                    <div className="text-[10px] leading-4 text-[var(--warning-fg)]">
                         结果超过 100 条，建议使用更精确的路径或模式
                     </div>
                 )}

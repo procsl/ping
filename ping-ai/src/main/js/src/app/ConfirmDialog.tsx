@@ -86,7 +86,7 @@ export default function ConfirmDialog({
 
     return createPortal(
         <div
-            className="confirm-overlay fixed inset-0 z-50 flex items-center justify-center bg-[rgba(23,23,23,0.22)] p-4 backdrop-blur-[2px]"
+            className="confirm-overlay fixed inset-0 z-50 flex items-center justify-center bg-[var(--overlay-bg)] p-4 backdrop-blur-[2px]"
             onClick={event => {
                 if (event.target === event.currentTarget) {
                     onCancel();
@@ -104,7 +104,7 @@ export default function ConfirmDialog({
                 <div className="flex items-start gap-3 px-4 pb-4 pt-5 sm:px-5">
                     <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] border ${
                         danger
-                            ? "border-red-200/80 bg-red-50 text-red-600"
+                            ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]"
                             : "border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg)]"
                     }`}>
                         {icon ?? <AlertIcon className="h-4 w-4"/>}
@@ -138,7 +138,7 @@ export default function ConfirmDialog({
                         onClick={onConfirm}
                         className={`inline-flex h-10 items-center justify-center rounded-[8px] px-4 text-[13px] font-medium transition-colors duration-150 active:scale-[0.99] sm:h-8 sm:text-[12px] ${
                             danger
-                                ? "bg-red-600 text-white hover:bg-red-700"
+                                ? "bg-[var(--danger-solid)] text-white hover:bg-[var(--danger-solid-hover)]"
                                 : "bg-[var(--contrast-bg)] text-[var(--contrast-fg)] hover:opacity-85"
                         }`}
                     >

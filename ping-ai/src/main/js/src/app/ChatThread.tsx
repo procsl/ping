@@ -243,14 +243,14 @@ function ErrorBanner({error, onDismiss}: {
     onDismiss: () => void;
 }) {
     return (
-        <div className="animate-message-in flex items-center gap-2.5 rounded-[10px] border border-red-200/80 bg-red-50/80 px-3.5 py-2.5 text-[12px] leading-5 text-red-700 sm:rounded-[8px] sm:px-3 sm:py-2">
-            <AlertIcon className="h-3.5 w-3.5 shrink-0 text-red-500"/>
+        <div className="animate-message-in flex items-center gap-2.5 rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-2.5 text-[12px] leading-5 text-[var(--danger-fg)] sm:rounded-[8px] sm:px-3 sm:py-2">
+            <AlertIcon className="h-3.5 w-3.5 shrink-0 text-[var(--danger-fg)]"/>
             <span className="min-w-0 flex-1 break-words">{error}</span>
             <button
                 type="button"
                 aria-label="关闭错误提示"
                 onClick={onDismiss}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] text-red-400 transition-colors hover:bg-red-100 hover:text-red-600 sm:h-7 sm:w-7"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] text-[var(--danger-fg)] transition-colors hover:bg-[var(--danger-bg-strong)] hover:text-[var(--danger-fg)] sm:h-7 sm:w-7"
             >
                 <CloseIcon className="h-3.5 w-3.5"/>
             </button>
@@ -588,17 +588,17 @@ function AssistantMessage({sdk, agent}: {
 function ErrorMessage({message}: {message: {id: string; text: string}}) {
     return (
         <MessagePrimitive.Root className="animate-message-in flex justify-start gap-2.5 py-3 sm:gap-3 sm:py-2.5">
-            <div className="mt-0.5 hidden h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-red-200/80 bg-red-50 text-red-500 sm:flex">
+            <div className="mt-0.5 hidden h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)] sm:flex">
                 <AlertIcon className="h-3.5 w-3.5"/>
             </div>
             <div className="min-w-0 flex-1 space-y-2 sm:space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2 sm:gap-1.5">
                     <span className="text-[13px] font-medium text-[var(--fg)] sm:text-[12px]">Agent</span>
-                    <span className="rounded-[4px] border border-red-200/70 px-1.5 py-0.5 text-[10px] leading-none text-red-600">
+                    <span className="rounded-[4px] border border-[var(--danger-border)] px-1.5 py-0.5 text-[10px] leading-none text-[var(--danger-fg)]">
                         回复失败
                     </span>
                 </div>
-                <div className="rounded-[10px] border border-red-200/80 bg-red-50/70 px-3.5 py-3 text-[12px] leading-5 text-red-700 sm:rounded-[8px] sm:px-3 sm:py-2.5">
+                <div className="rounded-[10px] border border-[var(--danger-border)] bg-[var(--danger-bg)] px-3.5 py-3 text-[12px] leading-5 text-[var(--danger-fg)] sm:rounded-[8px] sm:px-3 sm:py-2.5">
                     <div className="whitespace-pre-wrap break-words">{message.text}</div>
                 </div>
             </div>
@@ -743,7 +743,7 @@ function ToolPart(props: {
     }), [args, hasResult, isError, props.argsText, props.result, resultText, toolName]);
     const statusLabel = isError ? "执行失败" : hasResult ? "已返回" : "等待结果";
     const statusClass = isError
-        ? "bg-red-50 text-red-600 ring-red-200/70"
+        ? "bg-[var(--danger-bg)] text-[var(--danger-fg)] ring-[var(--danger-border)]"
         : "bg-[var(--fill-soft)] text-[var(--fg-muted)] ring-[var(--border)]";
     const statusIcon = isError
         ? <CloseIcon className="h-3 w-3"/>

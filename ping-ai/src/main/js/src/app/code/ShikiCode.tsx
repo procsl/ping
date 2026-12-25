@@ -22,12 +22,14 @@ async function createHighlighter(): Promise<HighlighterCore> {
     const [
         core,
         engine,
-        theme,
+        lightTheme,
+        darkTheme,
         ...languages
     ] = await Promise.all([
         import("shiki/core"),
         import("shiki/engine/javascript"),
         import("shiki/themes/github-light.mjs"),
+        import("shiki/themes/github-dark.mjs"),
         import("shiki/langs/java.mjs"),
         import("shiki/langs/typescript.mjs"),
         import("shiki/langs/tsx.mjs"),
@@ -48,7 +50,7 @@ async function createHighlighter(): Promise<HighlighterCore> {
         import("shiki/langs/diff.mjs"),
     ]);
     return core.createHighlighterCore({
-        themes: [theme.default],
+        themes: [lightTheme.default, darkTheme.default],
         langs: languages.map(item => item.default),
         engine: engine.createJavaScriptRegexEngine(),
     });
@@ -67,7 +69,8 @@ async function highlight(code: string, language: string): Promise<string | null>
         const highlighter = await highlighterPromise;
         const raw = highlighter.codeToHtml(code, {
             lang: language,
-            theme: "github-light",
+            themes: {light: "github-light", dark: "github-dark"},
+            defaultColor: false,
         });
         const html = raw.replace(/<\/span>\n(?=<span class="line">)/g, "</span>");
         if (htmlCache.size > 80) {
