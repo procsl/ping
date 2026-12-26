@@ -18,13 +18,13 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Sinks;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** 按 Agent 绑定的模型、系统提示词与工具确认设置装配 ChatClient，并缓存动态模型实例。 */
@@ -76,14 +76,14 @@ public class ChatClientFactory {
     }
 
     public ChatClient create(AgentConfig agent, Map<String, Boolean> toolConfirmations,
-                             Queue<StreamEvent> toolEvents) {
+                             Sinks.Many<StreamEvent> toolEvents) {
         return create(agent, null, null, toolConfirmations, toolEvents);
     }
 
     public ChatClient create(AgentConfig agent, Long modelIdOverride,
                              String reasoningEffort,
                              Map<String, Boolean> toolConfirmations,
-                             Queue<StreamEvent> toolEvents) {
+                             Sinks.Many<StreamEvent> toolEvents) {
         return create(agent, modelIdOverride, null, reasoningEffort, toolConfirmations, toolEvents);
     }
 
@@ -91,7 +91,7 @@ public class ChatClientFactory {
                              String modelNameOverride,
                              String reasoningEffort,
                              Map<String, Boolean> toolConfirmations,
-                             Queue<StreamEvent> toolEvents) {
+                             Sinks.Many<StreamEvent> toolEvents) {
         ToolCallingManager manager = toolCallingManager(toolConfirmations, toolEvents);
         return ChatClient.builder(resolveModel(agent, modelIdOverride, modelNameOverride, reasoningEffort))
             .defaultSystem(systemPrompt(agent))
@@ -109,11 +109,9 @@ public class ChatClientFactory {
     }
 
     private ToolCallingManager toolCallingManager(Map<String, Boolean> confirmations,
-                                                  Queue<StreamEvent> toolEvents) {
-        if (fixedManager != null) {
-            return fixedManager;
-        }
-        ToolCallingManager manager = managerProvider.create(confirmationPolicy(confirmations));
+                                                   Sinks.Many<StreamEvent> toolEvents) {
+        ToolCallingManager manager = fixedManager != null
+            ? fixedManager : managerProvider.create(confirmationPolicy(confirmations));
         return toolEvents == null ? manager : new ToolEventManager(manager, toolEvents);
     }
 

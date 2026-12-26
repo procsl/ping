@@ -6,24 +6,25 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
-import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallDecisions;
 import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.chat.prompt.Prompt;
+import reactor.core.publisher.Sinks;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
-import java.util.Queue;
 
-/** 自动执行工具时补充发出工具调用与结果事件。 */
+/** 实时发出工具调用与结果事件的工具执行包装器。 */
 final class ToolEventManager implements ToolCallingManager {
 
     private final ToolCallingManager delegate;
-    private final Queue<StreamEvent> events;
+    private final Sinks.Many<StreamEvent> events;
 
-    ToolEventManager(ToolCallingManager delegate, Queue<StreamEvent> events) {
+    ToolEventManager(ToolCallingManager delegate, Sinks.Many<StreamEvent> events) {
         this.delegate = Objects.requireNonNull(delegate, "delegate 不能为空");
         this.events = Objects.requireNonNull(events, "events 不能为空");
     }
@@ -35,8 +36,8 @@ final class ToolEventManager implements ToolCallingManager {
 
     @Override
     public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse chatResponse) {
-        ToolExecutionResult result = delegate.executeToolCalls(prompt, chatResponse);
         emitCalls(chatResponse);
+        ToolExecutionResult result = delegate.executeToolCalls(prompt, chatResponse);
         emitResults(result);
         return result;
     }
@@ -44,7 +45,9 @@ final class ToolEventManager implements ToolCallingManager {
     @Override
     public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse chatResponse,
                                                 ToolCallDecisions decisions) {
-        return delegate.executeToolCalls(prompt, chatResponse, decisions);
+        ToolExecutionResult result = delegate.executeToolCalls(prompt, chatResponse, decisions);
+        emitResults(result);
+        return result;
     }
 
     private void emitCalls(ChatResponse chatResponse) {
@@ -57,7 +60,7 @@ final class ToolEventManager implements ToolCallingManager {
                 continue;
             }
             for (AssistantMessage.ToolCall call : output.getToolCalls()) {
-                events.add(EventMapper.toolCall(call));
+                emit(EventMapper.toolCall(call));
             }
         }
     }
@@ -75,7 +78,11 @@ final class ToolEventManager implements ToolCallingManager {
             return;
         }
         for (ToolResultPart part : toolResponse.getResults()) {
-            events.add(EventMapper.toolResult(part));
+            emit(EventMapper.toolResult(part));
         }
+    }
+
+    private void emit(StreamEvent event) {
+        events.emitNext(event, Sinks.EmitFailureHandler.busyLooping(Duration.ofSeconds(1)));
     }
 }

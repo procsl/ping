@@ -50,10 +50,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
@@ -649,8 +647,7 @@ public class SessionManager {
         }
         ToolConfirmationQuestion question = ToolConfirmationQuestion.from(pending);
         ToolCallDecisions decisionSet = toDecisions(question, decisions);
-        List<AssistantMessage.ToolCall> pendingCalls = pendingCalls(sessionId);
-        return execute(TurnInvocation.resume(sessionId, decisionSet, pendingCalls));
+        return execute(TurnInvocation.resume(sessionId, decisionSet));
     }
 
     private static void requireQuestionId(String questionId) {
@@ -808,22 +805,22 @@ public class SessionManager {
 
     private Flux<StreamEvent> stream(TurnInvocation invocation) {
         String sessionId = invocation.sessionId();
-        Queue<StreamEvent> toolEvents = new ConcurrentLinkedQueue<>();
+        Sinks.Many<StreamEvent> toolEvents = Sinks.many().multicast().onBackpressureBuffer();
         StreamState state = new StreamState();
         ChatClient.ChatClientRequestSpec spec = buildRequest(invocation, toolEvents);
-        return spec.stream().chatClientResponse()
-            .concatMapIterable(response -> mapChunk(response, toolEvents, state))
+        Flux<StreamEvent> modelEvents = spec.stream().chatClientResponse()
+            .concatMapIterable(response -> mapChunk(response, state))
+            .doFinally(signal -> toolEvents.tryEmitComplete());
+        return Flux.merge(toolEvents.asFlux(), modelEvents)
             .doOnNext(event -> recordUsage(sessionId, event))
-            .concatWith(Flux.defer(() ->
-                Flux.fromIterable(tailEvents(sessionId, toolEvents, state))));
+            .concatWith(Flux.defer(() -> Flux.fromIterable(tailEvents(sessionId, state))));
     }
 
     private ChatClient.ChatClientRequestSpec buildRequest(
-        TurnInvocation invocation, Queue<StreamEvent> toolEvents) {
+        TurnInvocation invocation, Sinks.Many<StreamEvent> toolEvents) {
         String sessionId = invocation.sessionId();
         String text = invocation.text();
         ToolCallDecisions resumeDecisions = invocation.resumeDecisions();
-        List<AssistantMessage.ToolCall> pendingCalls = invocation.pendingCalls();
         boolean newTurn = invocation.newTurn();
         List<String> fileIds = invocation.fileIds();
         List<String> modelFileIds = invocation.modelFileIds();
@@ -856,16 +853,11 @@ public class SessionManager {
             spec.advisors(TurnStatusAdvisor.decisions(sessionId, resumeDecisions));
         }
         PartialReplyAdvisor partialReply = new PartialReplyAdvisor(sessions, sessionId);
-        ToolResultEventAdvisor toolResultAdvisor = pendingCalls.isEmpty()
-            ? null : new ToolResultEventAdvisor(pendingCalls, toolEvents);
         spec.advisors(advisors -> {
             advisors.advisors(partialReply);
             advisors.advisors(new SteerInjectionAdvisor(() -> admitSteers(sessionId, toolEvents)));
             if (mediaFiles != null) {
                 advisors.advisors(new MediaHydrationAdvisor(mediaFiles, inputModalitiesOf(sessionId)));
-            }
-            if (toolResultAdvisor != null) {
-                advisors.advisors(toolResultAdvisor);
             }
         });
         return spec;
@@ -1057,7 +1049,7 @@ public class SessionManager {
         }
     }
 
-    private List<Message> admitSteers(String sessionId, Queue<StreamEvent> toolEvents) {
+    private List<Message> admitSteers(String sessionId, Sinks.Many<StreamEvent> toolEvents) {
         try {
             return doAdmitSteers(sessionId, toolEvents);
         } catch (RuntimeException error) {
@@ -1066,7 +1058,7 @@ public class SessionManager {
         }
     }
 
-    private List<Message> doAdmitSteers(String sessionId, Queue<StreamEvent> toolEvents) {
+    private List<Message> doAdmitSteers(String sessionId, Sinks.Many<StreamEvent> toolEvents) {
         List<InboxItem> admitted = new ArrayList<>();
         List<UserMessage> messages = new ArrayList<>();
         synchronized (inboxLock(sessionId)) {
@@ -1110,7 +1102,7 @@ public class SessionManager {
             saveInboxSnapshot(sessionId, next);
         }
         if (toolEvents != null) {
-            toolEvents.offer(StreamEvent.of("inbox.changed", Map.of("count", admitted.size())));
+            emitToolEvent(toolEvents, StreamEvent.of("inbox.changed", Map.of("count", admitted.size())));
             for (InboxItem item : admitted) {
                 Map<String, Object> payload = new LinkedHashMap<>(item.toMap());
                 payload.put("attachments", mediaFiles == null ? List.of()
@@ -1123,7 +1115,7 @@ public class SessionManager {
                             m.put("size", f.size());
                             return m;
                         }).toList());
-                toolEvents.offer(StreamEvent.of("inbox.steered", Map.of("item", payload)));
+                emitToolEvent(toolEvents, StreamEvent.of("inbox.steered", Map.of("item", payload)));
             }
         }
         return List.copyOf(messages);
@@ -1263,11 +1255,8 @@ public class SessionManager {
         return modalities == null ? null : Set.copyOf(modalities);
     }
 
-    private static List<StreamEvent> mapChunk(ChatClientResponse response,
-                                              Queue<StreamEvent> toolEvents,
-                                              StreamState state) {
+    private static List<StreamEvent> mapChunk(ChatClientResponse response, StreamState state) {
         List<StreamEvent> events = new ArrayList<>();
-        drain(toolEvents, events);
         ChatResponse chat = response.chatResponse();
         if (chat == null) {
             return events;
@@ -1293,10 +1282,8 @@ public class SessionManager {
         state.finishReason.set(reason);
     }
 
-    private List<StreamEvent> tailEvents(String sessionId, Queue<StreamEvent> toolEvents,
-                                         StreamState state) {
+    private List<StreamEvent> tailEvents(String sessionId, StreamState state) {
         List<StreamEvent> tail = new ArrayList<>();
-        drain(toolEvents, tail);
         if (state.paused.get() == null) {
             tail.add(EventMapper.done(state.finishReason.get()));
         } else {
@@ -1343,17 +1330,6 @@ public class SessionManager {
         if (sessionId == null || sessionId.isBlank()) {
             throw new ServiceException(400, "INVALID_ARGUMENT", "sessionId 不能为空");
         }
-    }
-
-    private List<AssistantMessage.ToolCall> pendingCalls(String sessionId) {
-        List<Message> messages = sessions.getActiveMessages(sessionId);
-        for (int index = messages.size() - 1; index >= 0; index--) {
-            if (messages.get(index) instanceof AssistantMessage assistant
-                && assistant.hasToolCalls()) {
-                return assistant.getToolCalls();
-            }
-        }
-        throw new ServiceException(409, "APPROVAL_EXPIRED", "缺少待审批的工具调用: " + sessionId);
     }
 
     private static ToolCallDecisions toDecisions(ToolConfirmationQuestion question,
@@ -1468,11 +1444,8 @@ public class SessionManager {
         return null;
     }
 
-    private static void drain(Queue<StreamEvent> source, List<StreamEvent> target) {
-        StreamEvent event;
-        while ((event = source.poll()) != null) {
-            target.add(event);
-        }
+    private static void emitToolEvent(Sinks.Many<StreamEvent> sink, StreamEvent event) {
+        sink.emitNext(event, Sinks.EmitFailureHandler.busyLooping(Duration.ofSeconds(1)));
     }
 
     private static final class StreamState {
@@ -1485,19 +1458,16 @@ public class SessionManager {
 
     private record TurnInvocation(String sessionId, String text,
                                   ToolCallDecisions resumeDecisions,
-                                  List<AssistantMessage.ToolCall> pendingCalls,
                                   List<String> fileIds, List<String> modelFileIds,
                                   boolean newTurn) {
 
         static TurnInvocation start(String sessionId, String text,
                                     List<String> fileIds, List<String> modelFileIds) {
-            return new TurnInvocation(sessionId, text, null, List.of(), fileIds, modelFileIds, true);
+            return new TurnInvocation(sessionId, text, null, fileIds, modelFileIds, true);
         }
 
-        static TurnInvocation resume(String sessionId, ToolCallDecisions resumeDecisions,
-                                     List<AssistantMessage.ToolCall> pendingCalls) {
-            return new TurnInvocation(sessionId, null, resumeDecisions, pendingCalls,
-                List.of(), List.of(), false);
+        static TurnInvocation resume(String sessionId, ToolCallDecisions resumeDecisions) {
+            return new TurnInvocation(sessionId, null, resumeDecisions, List.of(), List.of(), false);
         }
     }
 

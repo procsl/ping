@@ -40,7 +40,6 @@ final class EventMapper {
         }
         List<StreamEvent> events = new ArrayList<>();
         appendDeltas(output, events);
-        appendToolCalls(output, events);
         appendUsage(response, events);
         return events;
     }
@@ -87,12 +86,6 @@ final class EventMapper {
             return null;
         }
         return reasoningDelta(value);
-    }
-
-    private static void appendToolCalls(AssistantMessage output, List<StreamEvent> events) {
-        for (AssistantMessage.ToolCall call : output.getToolCalls()) {
-            events.add(toolCall(call));
-        }
     }
 
     static StreamEvent toolCall(AssistantMessage.ToolCall call) {

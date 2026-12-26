@@ -182,7 +182,7 @@ export function TraceToolLeaf(part: ToolCallMessagePartProps) {
                 } ${running ? "animate-pulse" : ""}`}>
                     {title}
                 </span>
-                {!running && !isError && info.text && (
+                {!isError && info.text && (
                     <span className="shrink-0 max-w-[45%] truncate text-[14px] leading-5 text-[var(--fg-muted)]">
                         {info.text}
                     </span>
@@ -248,7 +248,7 @@ export function TraceToolLeaf(part: ToolCallMessagePartProps) {
                         } ${running ? "animate-pulse" : ""}`}>
                             {title}
                         </span>
-                        {!open && !running && info.text && (
+                        {!open && info.text && (
                             <span className={`min-w-0 truncate font-sans text-[13px] leading-5 ${
                                 isError ? "text-[var(--danger-fg)]" : "text-[var(--fg-muted)]"
                             }`}>
@@ -323,7 +323,7 @@ export function TraceToolLeaf(part: ToolCallMessagePartProps) {
                     } ${running ? "animate-pulse" : ""}`}>
                         {title}
                     </span>
-                    {!running && info.text && (
+                    {info.text && (
                         <span className={`shrink-0 max-w-[45%] truncate font-sans text-[14px] leading-5 ${
                             isError ? "text-[var(--danger-fg)]" : "text-[var(--fg-muted)]"
                         }`}>

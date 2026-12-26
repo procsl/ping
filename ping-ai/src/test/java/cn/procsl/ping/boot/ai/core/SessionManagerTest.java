@@ -42,6 +42,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -213,6 +214,77 @@ class SessionManagerTest {
             .orElseThrow();
         assertEquals("用户拒绝", response.getResponses().get(0).responseData());
         assertEquals(StopReason.END_TURN, turns.status("1").stopReason());
+    }
+
+    @Test
+    @DisplayName("工具仍在阻塞执行时已实时收到 llm.tool_call")
+    void emitsToolCallWhileToolStillExecuting() throws Exception {
+        ScriptedChatModel model = new ScriptedChatModel();
+        model.then(toolCall("call-auto", "blockTool", "{}"));
+        model.then(text("阻塞工具已完成"));
+        BlockingTool tool = new BlockingTool();
+        ToolCallingManager manager = ToolCallingManager.builder()
+            .toolCallConfirmationPolicy((toolCall, toolMetadata) -> false)
+            .toolExecutionExceptionProcessor(ToolErrors::format)
+            .maxTotalToolCalls(5)
+            .build();
+        SessionManager agent = new SessionManager(model, sessions, turns, manager,
+            List.of(ToolCallbackProvider.from(ToolCallbacks.from(tool))));
+
+        List<StreamEvent> received = new CopyOnWriteArrayList<>();
+        CountDownLatch toolCallReceived = new CountDownLatch(1);
+        Disposable subscription = agent.chat("1", "执行阻塞工具")
+            .doOnNext(event -> {
+                received.add(event);
+                if ("llm.tool_call".equals(event.type())) {
+                    toolCallReceived.countDown();
+                }
+            })
+            .subscribe();
+
+        try {
+            assertTrue(tool.started.await(3, TimeUnit.SECONDS), "工具应开始执行");
+            assertTrue(toolCallReceived.await(2, TimeUnit.SECONDS),
+                "工具尚未放行前就应收到 llm.tool_call");
+            assertEquals(1, tool.release.getCount(), "收到 tool_call 时工具应仍在执行");
+            tool.release.countDown();
+            awaitStatus(status -> status.stopReason() == StopReason.END_TURN);
+            int callIndex = indexOfType(received, "llm.tool_call");
+            int resultIndex = indexOfType(received, "llm.tool_result");
+            assertTrue(callIndex >= 0 && resultIndex > callIndex,
+                "事件顺序应为 tool_call 在前、tool_result 在后: " + received);
+        } finally {
+            tool.release.countDown();
+            subscription.dispose();
+        }
+    }
+
+    private static int indexOfType(List<StreamEvent> events, String type) {
+        for (int i = 0; i < events.size(); i++) {
+            if (type.equals(events.get(i).type())) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static final class BlockingTool {
+        private final CountDownLatch started = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+
+        @Tool(description = "阻塞直到测试放行的工具")
+        public String blockTool() {
+            started.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("测试工具放行超时");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("测试工具被中断");
+            }
+            return "阻塞完成";
+        }
     }
 
     @Test
