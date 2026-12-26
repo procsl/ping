@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
 
+import cn.procsl.ping.boot.ai.domain.AiFile;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.util.StringUtils;
@@ -62,15 +63,24 @@ public class ReadTool {
         return read(path, null, offset, limit);
     }
 
+    public String read(String path, String filePath, Integer offset, Integer limit) {
+        return read(path, filePath, null, offset, limit);
+    }
+
     @Tool(name = "read",
-        description = "读取文件内容、目录列表或多模态文件（图片/PDF/音频）。path 传文件或目录路径（绝对路径或相对工作区根目录）；文本按行号返回，单页最多 2000 行与 50 KiB，单行超 2000 字符截断；目录返回非递归列表；PNG/JPEG/WebP/GIF/BMP 图片、PDF 和 MP3/WAV 音频会作为媒体内容提供给模型。",
+        description = "读取文件内容、目录列表或多模态文件（图片/PDF/音频）。path 传文件或目录路径（绝对路径或相对工作区根目录）或附件地址 /v1/ai/files/{fileId}；也可用 file_id 直接读取用户上传的附件；文本按行号返回，单页最多 2000 行与 50 KiB；图片、PDF 和 MP3/WAV 音频会作为媒体内容提供给模型。",
         requiresConfirmation = false,
         resultConverter = PlainTextToolResultConverter.class)
     public String read(
-        @ToolParam(description = "要读取的文件或目录路径，建议绝对路径，相对路径基于工作区根目录", required = false) String path,
+        @ToolParam(description = "要读取的文件或目录路径（绝对路径或相对工作区根目录），或附件地址 /v1/ai/files/{fileId}", required = false) String path,
         @ToolParam(description = "兼容参数：文件路径别名，优先使用 path", required = false) String filePath,
+        @ToolParam(description = "已上传附件的 file_id（用户附件索引中的 file_id），传此参数时直接读取对应附件", required = false) String file_id,
         @ToolParam(description = "起始行号（从 0 开始），默认 0", required = false) Integer offset,
         @ToolParam(description = "最多读取行数，默认 2000", required = false) Integer limit) {
+        String fromUrl = fileIdFromUrl(path);
+        if (StringUtils.hasText(file_id) || fromUrl != null) {
+            return readStoredFile(StringUtils.hasText(file_id) ? file_id.trim() : fromUrl);
+        }
         String target = StringUtils.hasText(path) ? path.trim() : filePath;
         if (!StringUtils.hasText(target)) {
             throw new IllegalArgumentException("path 不能为空");
@@ -201,8 +211,57 @@ public class ReadTool {
             throw new IllegalArgumentException("当前未配置媒体存储，无法读取媒体文件: " + file);
         }
         MediaFileService.FileInfo info = mediaFiles.store(fileName, contentType, bytes);
-        String url = "/v1/ai/files/" + info.id();
-        String tag = "<media file_id=\"" + xmlAttr(info.id()) + "\" name=\"" + xmlAttr(fileName)
+        return mediaBlock(info.id(), fileName, contentType, bytes, info.size());
+    }
+
+    private String readStoredFile(String id) {
+        if (mediaFiles == null) {
+            throw new IllegalArgumentException("当前未配置媒体存储，无法按 file_id 读取附件: " + id);
+        }
+        AiFile file = mediaFiles.find(id);
+        byte[] bytes = file.getData();
+        long size = bytes == null ? 0 : bytes.length;
+        if (size == 0) {
+            throw new IllegalArgumentException("附件内容为空: " + id);
+        }
+        if (size > mediaFiles.maxFileSize()) {
+            throw new IllegalArgumentException("附件过大（最大 " + (mediaFiles.maxFileSize() / 1024 / 1024) + "MB）: " + id);
+        }
+        String contentType = file.getContentType();
+        boolean image = contentType != null && contentType.startsWith("image/") && hasImageMagic(bytes);
+        boolean documentOrAudio = "application/pdf".equals(contentType)
+            || "audio/mp3".equals(contentType) || "audio/wav".equals(contentType);
+        if (!image && !documentOrAudio) {
+            throw new IllegalArgumentException("附件类型不支持直接媒体读取: " + contentType);
+        }
+        String fileName = file.getFileName() == null || file.getFileName().isBlank()
+            ? file.getId() : file.getFileName();
+        return mediaBlock(file.getId(), fileName, contentType, bytes, size);
+    }
+
+    private static String fileIdFromUrl(String path) {
+        if (path == null) {
+            return null;
+        }
+        String value = path.trim();
+        String prefix = "/v1/ai/files/";
+        if (!value.startsWith(prefix)) {
+            return null;
+        }
+        String rest = value.substring(prefix.length());
+        int end = rest.length();
+        int query = rest.indexOf('?');
+        if (query >= 0) end = query;
+        int slash = rest.indexOf('/');
+        if (slash >= 0 && slash < end) end = slash;
+        String id = rest.substring(0, end).trim();
+        return id.isEmpty() ? null : id;
+    }
+
+    private static String mediaBlock(String fileId, String fileName, String contentType,
+                                     byte[] bytes, long size) {
+        String url = "/v1/ai/files/" + fileId;
+        String tag = "<media file_id=\"" + xmlAttr(fileId) + "\" name=\"" + xmlAttr(fileName)
             + "\" content_type=\"" + xmlAttr(contentType) + "\" url=\"" + xmlAttr(url) + "\"/>";
         String message;
         if (contentType.startsWith("image/")) {
@@ -210,12 +269,11 @@ public class ReadTool {
             message = "已读取图片 " + fileName + (dims.isEmpty() ? "" : "（" + dims + "）")
                 + "，图像内容将随工具结果提供给模型。";
         } else if ("application/pdf".equals(contentType)) {
-            message = "已读取 PDF " + fileName + "（" + info.size() + " 字节），文档内容将提供给支持 PDF 输入的模型。";
+            message = "已读取 PDF " + fileName + "（" + size + " 字节），文档内容将提供给支持 PDF 输入的模型。";
         } else if ("audio/mp3".equals(contentType) || "audio/wav".equals(contentType)) {
             message = "已读取音频 " + fileName + "（" + contentType + "），音频内容将提供给支持音频输入的模型。";
         } else {
-            message = "已保存媒体文件 " + fileName + "（" + contentType + "，预览地址 " + url
-                + "）。若模型不支持该媒体格式或音/视频直传，可转换为 MP3/WAV 或画面帧图片后再读取。";
+            message = "已保存媒体文件 " + fileName + "（" + contentType + "，预览地址 " + url + "）。";
         }
         return tag + "\n" + message;
     }

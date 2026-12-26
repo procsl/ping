@@ -30,6 +30,10 @@ export function readAttachmentModelMeta(value: unknown, fallbackId: string): Att
     };
 }
 
+export function hasUploadingAttachment(attachments: readonly {status: {type: string}}[]): boolean {
+    return attachments.some(item => item.status.type === "running");
+}
+
 export function createLocalId(): string {
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
         return crypto.randomUUID();

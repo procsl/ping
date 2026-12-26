@@ -49,7 +49,9 @@ public class MediaFileService {
     private static final long DEFAULT_MAX_FILE_SIZE = 20L * 1024 * 1024;
 
     private static final int MAX_IMAGE_DIMENSION = 2000;
-    private static final int MAX_IMAGE_BASE64_BYTES = 5 * 1024 * 1024;
+    private static final long MAX_IMAGE_BASE64_BYTES = 4L * 1024 * 1024;
+    private static final int[] IMAGE_EDGE_LADDER = {2000, 1568, 1280, 960, 720};
+    private static final float[] JPEG_QUALITY_LADDER = {0.85f, 0.72f, 0.6f};
     private static final int MAX_TEXT_FILE_CHARS = 100_000;
     private static final int MAX_TEXT_FILE_LINES = 2000;
 
@@ -188,6 +190,7 @@ public class MediaFileService {
         List<String> notes = new ArrayList<>();
         Set<String> seenIds = new LinkedHashSet<>();
         int derivedImageCount = 0;
+        List<String> imageRefs = new ArrayList<>();
         Set<String> originalIds = new HashSet<>(cleanIds(fileIds));
         for (String id : modelIds) {
             if (!seenIds.add(id)) {
@@ -208,6 +211,8 @@ public class MediaFileService {
                         .build());
                     if (!originalIds.contains(id)) {
                         derivedImageCount += 1;
+                    } else {
+                        imageRefs.add(file.getFileName() + "(file_id=" + file.getId() + ")");
                     }
                 } else {
                     notes.add("（图片附件「" + file.getFileName() + "」已上传，但当前模型不支持图片输入，图像数据未发送给模型。）");
@@ -248,6 +253,10 @@ public class MediaFileService {
             } else {
                 notes.add("（附件「" + file.getFileName() + "」类型 " + type + " 不支持直接注入模型。）");
             }
+        }
+        if (!imageRefs.isEmpty()) {
+            notes.add("已随附图片：" + String.join("、", imageRefs)
+                + "（若图像未显示或需重看，可用 read 工具的 file_id 参数读取）。");
         }
         return new ModelPayload(List.copyOf(media), List.copyOf(notes));
     }
@@ -302,75 +311,94 @@ public class MediaFileService {
     private static EncodedMedia normalizeImageForModel(AiFile file) {
         byte[] original = file.getData();
         String type = file.getContentType();
-        if ("image/webp".equals(type)) {
-            return new EncodedMedia(type, file.getFileName(), original);
-        }
-        if ("image/bmp".equals(type)) {
-            EncodedMedia converted = reencodePngOriginalSize(original, file.getFileName(), type);
-            return converted != null ? converted : new EncodedMedia(type, file.getFileName(), original);
-        }
         try {
+            if ("image/webp".equals(type)
+                && base64Size(original) <= MAX_IMAGE_BASE64_BYTES) {
+                return new EncodedMedia(type, file.getFileName(), original);
+            }
             BufferedImage image = ImageIO.read(new ByteArrayInputStream(original));
             if (image == null) {
                 return new EncodedMedia(type, file.getFileName(), original);
             }
             int w = image.getWidth();
             int h = image.getHeight();
-            boolean oversized = w > MAX_IMAGE_DIMENSION || h > MAX_IMAGE_DIMENSION
-                || base64Size(original) > MAX_IMAGE_BASE64_BYTES;
-            if (!oversized) {
+            boolean modelFriendlyFormat = "image/png".equals(type) || "image/jpeg".equals(type);
+            if (modelFriendlyFormat && w <= MAX_IMAGE_DIMENSION && h <= MAX_IMAGE_DIMENSION
+                && base64Size(original) <= MAX_IMAGE_BASE64_BYTES) {
                 return new EncodedMedia(type, file.getFileName(), original);
             }
-            double scale = Math.min(1.0, Math.min(
-                (double) MAX_IMAGE_DIMENSION / w, (double) MAX_IMAGE_DIMENSION / h));
-            int nw = Math.max(1, (int) Math.round(w * scale));
-            int nh = Math.max(1, (int) Math.round(h * scale));
-            BufferedImage scaled = new BufferedImage(nw, nh,
-                "image/jpeg".equals(type) ? BufferedImage.TYPE_INT_RGB : BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g = scaled.createGraphics();
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-                RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            g.drawImage(image, 0, 0, nw, nh, null);
-            g.dispose();
 
-            String targetType = "image/jpeg".equals(type) ? "image/jpeg" : "image/png";
-            byte[] encoded = writeImage(scaled, targetType);
-            if (targetType.equals("image/png") && encoded != null
-                && base64Size(encoded) > MAX_IMAGE_BASE64_BYTES) {
-                BufferedImage rgb = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
-                Graphics2D g2 = rgb.createGraphics();
-                g2.drawImage(scaled, 0, 0, null);
-                g2.dispose();
-                byte[] jpeg = writeJpeg(rgb, 0.85f);
-                if (jpeg != null) {
-                    targetType = "image/jpeg";
-                    encoded = jpeg;
+            EncodedMedia smallest = null;
+            for (int maxEdge : IMAGE_EDGE_LADDER) {
+                double scale = Math.min(1.0, Math.min(
+                    (double) maxEdge / w, (double) maxEdge / h));
+                int nw = Math.max(1, (int) Math.round(w * scale));
+                int nh = Math.max(1, (int) Math.round(h * scale));
+
+                BufferedImage rgba = scaleImage(image, nw, nh, BufferedImage.TYPE_INT_ARGB);
+                byte[] png = writeImage(rgba, "image/png");
+                if (png != null) {
+                    if (smallest == null || png.length < smallest.data().length) {
+                        smallest = new EncodedMedia("image/png",
+                            withExtension(file.getFileName(), ".png"), png);
+                    }
+                    if (base64Size(png) <= MAX_IMAGE_BASE64_BYTES) {
+                        return new EncodedMedia("image/png",
+                            withExtension(file.getFileName(), ".png"), png);
+                    }
+                }
+
+                BufferedImage rgb = toRgbOnWhite(rgba, nw, nh);
+                for (float quality : JPEG_QUALITY_LADDER) {
+                    byte[] jpeg = writeJpeg(rgb, quality);
+                    if (jpeg == null) {
+                        continue;
+                    }
+                    if (smallest == null || jpeg.length < smallest.data().length) {
+                        smallest = new EncodedMedia("image/jpeg",
+                            withExtension(file.getFileName(), ".jpg"), jpeg);
+                    }
+                    if (base64Size(jpeg) <= MAX_IMAGE_BASE64_BYTES) {
+                        return new EncodedMedia("image/jpeg",
+                            withExtension(file.getFileName(), ".jpg"), jpeg);
+                    }
                 }
             }
-            if (encoded == null) {
-                return new EncodedMedia(type, file.getFileName(), original);
-            }
-            String ext = "image/jpeg".equals(targetType) ? ".jpg" : ".png";
-            return new EncodedMedia(targetType, file.getFileName() + ext, encoded);
-        } catch (Exception error) {
+            return smallest != null ? smallest : new EncodedMedia(type, file.getFileName(), original);
+        } catch (java.io.IOException error) {
             return new EncodedMedia(type, file.getFileName(), original);
         }
     }
 
-    private static EncodedMedia reencodePngOriginalSize(byte[] data, String name, String fallbackType) {
-        try {
-            BufferedImage image = ImageIO.read(new ByteArrayInputStream(data));
-            if (image == null) {
-                return null;
-            }
-            byte[] png = writeImage(image, "image/png");
-            return png == null ? null : new EncodedMedia("image/png", name + ".png", png);
-        } catch (Exception error) {
-            return new EncodedMedia(fallbackType, name, data);
-        }
+    private static BufferedImage scaleImage(BufferedImage image, int nw, int nh, int imageType) {
+        BufferedImage scaled = new BufferedImage(nw, nh, imageType);
+        Graphics2D g = scaled.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+            RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+        g.drawImage(image, 0, 0, nw, nh, null);
+        g.dispose();
+        return scaled;
     }
 
-    private static byte[] writeImage(BufferedImage image, String mimeType) throws Exception {
+    private static BufferedImage toRgbOnWhite(BufferedImage source, int w, int h) {
+        BufferedImage rgb = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = rgb.createGraphics();
+        g.setColor(java.awt.Color.WHITE);
+        g.fillRect(0, 0, w, h);
+        g.drawImage(source, 0, 0, null);
+        g.dispose();
+        return rgb;
+    }
+
+    private static String withExtension(String name, String ext) {
+        String clean = name == null || name.isBlank() ? "image" : name;
+        int slash = clean.lastIndexOf('/');
+        int dot = clean.lastIndexOf('.');
+        String base = dot > slash ? clean.substring(0, dot) : clean;
+        return base + ext;
+    }
+
+    private static byte[] writeImage(BufferedImage image, String mimeType) throws java.io.IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         String format = mimeType.equals("image/jpeg") ? "jpeg" : "png";
         ImageWriter writer = ImageIO.getImageWritersByFormatName(format).next();
@@ -383,7 +411,7 @@ public class MediaFileService {
         return out.toByteArray();
     }
 
-    private static byte[] writeJpeg(BufferedImage image, float quality) throws Exception {
+    private static byte[] writeJpeg(BufferedImage image, float quality) throws java.io.IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
         try (ImageOutputStream ios = ImageIO.createImageOutputStream(out)) {

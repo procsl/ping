@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 final class MediaHydrationAdvisor implements BaseAdvisor {
 
     private static final String HYDRATED_FLAG = "ping.ai.media_hydrated";
+    private static final int MAX_REQUEST_IMAGES = 10;
     private static final Pattern MEDIA_TAG_PATTERN = Pattern.compile(
         "<media\\s+[^>]*?file_id=\"([^\"]+)\"[^>]*?/>");
 
@@ -84,12 +85,67 @@ final class MediaHydrationAdvisor implements BaseAdvisor {
             hydrated.add(message);
             index += 1;
         }
-        if (!changed) {
+        List<Message> capped = capHistoricalImages(hydrated);
+        if (!changed && capped == hydrated) {
             return request;
         }
         return request.mutate()
-            .prompt(request.prompt().mutate().messages(hydrated).build())
+            .prompt(request.prompt().mutate().messages(capped).build())
             .build();
+    }
+
+    private static List<Message> capHistoricalImages(List<Message> messages) {
+        int remaining = MAX_REQUEST_IMAGES;
+        Map<Integer, Integer> drops = new LinkedHashMap<>();
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if (!(messages.get(i) instanceof UserMessage user) || user.getMedia().isEmpty()) {
+                continue;
+            }
+            int imageCount = 0;
+            for (Media item : user.getMedia()) {
+                if (isImage(item)) imageCount += 1;
+            }
+            if (imageCount > remaining) {
+                drops.put(i, imageCount - remaining);
+                remaining = 0;
+            } else {
+                remaining -= imageCount;
+            }
+        }
+        if (drops.isEmpty()) {
+            return messages;
+        }
+        List<Message> result = new ArrayList<>(messages.size());
+        for (int i = 0; i < messages.size(); i++) {
+            Integer dropCount = drops.get(i);
+            if (dropCount == null || !(messages.get(i) instanceof UserMessage user)) {
+                result.add(messages.get(i));
+                continue;
+            }
+            List<Media> kept = new ArrayList<>();
+            int imageIndex = 0;
+            for (Media item : user.getMedia()) {
+                if (isImage(item)) {
+                    imageIndex += 1;
+                    if (imageIndex <= dropCount) {
+                        continue;
+                    }
+                }
+                kept.add(item);
+            }
+            String baseText = user.getText() == null ? "" : user.getText();
+            String note = "（为控制单次请求图像数量，省略了 " + dropCount
+                + " 张较早的图片；如需查看可用 read 工具按 file_id 读取。）";
+            result.add(user.mutate().media(kept)
+                .text(baseText.isBlank() ? note : baseText + "\n\n" + note)
+                .build());
+        }
+        return result;
+    }
+
+    private static boolean isImage(Media item) {
+        return item.getMimeType() != null
+            && item.getMimeType().toString().toLowerCase(java.util.Locale.ROOT).startsWith("image/");
     }
 
     private Message hydrateUserMessage(UserMessage userMessage) {

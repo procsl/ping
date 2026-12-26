@@ -1440,3 +1440,31 @@ test("附件元数据读取与 modelFileIds-only 空消息校验与后端一致"
         manager.close();
     }
 });
+
+test("附件上传/预处理未完成时处于 running 状态并禁止发送判断", async () => {
+    const {createMediaAttachmentAdapter, hasUploadingAttachment} =
+        await import("../../main/js/src/sdk/attachment-adapter");
+    let releaseUpload!: (value: unknown) => void;
+    const uploadGate = new Promise(resolve => { releaseUpload = resolve; });
+    const fakeApi = {
+        upload: () => uploadGate,
+        metadata: async () => { throw new Error("unused"); },
+        remove: async () => undefined,
+        url: (id: string) => id,
+    };
+    const adapter = createMediaAttachmentAdapter(fakeApi as never);
+    const gen = adapter.add({file: new File(["png"], "pic.png", {type: "image/png"})} as never);
+
+    const first = await gen.next();
+    assert.equal(first.done, false);
+    const uploadingList = [first.value];
+    assert.equal(uploadingList[0].status.type, "running");
+    assert.equal(hasUploadingAttachment(uploadingList), true);
+
+    releaseUpload({id: "server-file-1", name: "pic.png", contentType: "image/png", size: 3, sha256: "x", createdAt: ""});
+    const second = await gen.next();
+    assert.equal(second.done, false);
+    assert.equal(second.value!.status.type, "requires-action");
+    assert.equal(hasUploadingAttachment([second.value!]), false);
+    await gen.next();
+});

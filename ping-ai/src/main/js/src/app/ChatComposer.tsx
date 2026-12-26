@@ -13,6 +13,7 @@ import ModelPicker from "./ModelPicker";
 import AgentSelect from "./AgentSelect";
 import AttachmentRichInput from "./AttachmentRichInput";
 import {isInlineAttachmentLabel} from "./attachmentMentions";
+import {hasUploadingAttachment} from "../sdk/attachment-adapter";
 import PromptQueueTray from "./PromptQueueTray";
 
 type Props = {
@@ -79,7 +80,7 @@ export default function ChatComposer({
     const draftHasContent = useAuiState(s =>
         s.composer.text.trim().length > 0 || s.composer.attachments.length > 0);
     const attachmentUploading = useAuiState(s =>
-        s.composer.attachments.some(item => item.status.type === "running"));
+        hasUploadingAttachment(s.composer.attachments));
 
     const submitFollowUp = async (mode: "queue" | "steer", first: boolean) => {
         if (submittingFollowUp || attachmentUploading) {
@@ -153,6 +154,7 @@ export default function ChatComposer({
                     <AttachmentRichInput
                         mobile={mobile}
                         busy={running}
+                        attachmentUploading={attachmentUploading}
                         onFollowUpKey={(mode, first) => void submitFollowUp(mode, first)}
                         placeholder={dragging
                             ? "松开即可添加文件..."
@@ -230,13 +232,18 @@ export default function ChatComposer({
                                     </ComposerPrimitive.Cancel>
                                 )
                             ) : (
-                                <ComposerPrimitive.Send
-                                    className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95"
-                                    aria-label="发送"
-                                    title="发送"
+                                <span
+                                    className="inline-flex"
+                                    title={attachmentUploading ? "附件上传/处理中，完成后即可发送" : "发送"}
                                 >
-                                    <ArrowUpIcon className="h-4 w-4"/>
-                                </ComposerPrimitive.Send>
+                                    <ComposerPrimitive.Send
+                                        disabled={attachmentUploading || undefined}
+                                        className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
+                                        aria-label="发送"
+                                    >
+                                        <ArrowUpIcon className="h-4 w-4"/>
+                                    </ComposerPrimitive.Send>
+                                </span>
                             )}
                         </div>
                     </div>
@@ -313,7 +320,7 @@ function DraftAttachmentChip({attachment, onRemove}: {
             <span className="min-w-0 flex-1">
                 <span className="block truncate text-[11px] font-medium leading-4">{attachment.name}</span>
                 <span className="block text-[10px] leading-4 text-[var(--fg-muted)]">
-                    {uploading ? "处理中…" : failed ? "上传失败" : `${kindLabel ? `${kindLabel} · ` : ""}${formatFileSize(size)}`}
+                    {uploading ? "上传/处理中…" : failed ? "上传失败" : `${kindLabel ? `${kindLabel} · ` : ""}${formatFileSize(size)}`}
                 </span>
             </span>
             <button

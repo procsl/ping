@@ -27,10 +27,11 @@ import {
 } from "./attachmentMentions";
 import {AudioIcon, CloseIcon, FileTextIcon, ImageIcon, VideoIcon} from "./icons";
 
-export default function AttachmentRichInput({mobile, placeholder, busy, onFollowUpKey}: {
+export default function AttachmentRichInput({mobile, placeholder, busy, attachmentUploading, onFollowUpKey}: {
     mobile: boolean;
     placeholder?: string;
     busy?: boolean;
+    attachmentUploading?: boolean;
     onFollowUpKey?: (mode: "queue" | "steer", first: boolean) => void;
 }) {
     return (
@@ -38,7 +39,7 @@ export default function AttachmentRichInput({mobile, placeholder, busy, onFollow
             aria-label="消息输入框"
             className="max-h-56 min-h-[40px] w-full overflow-y-auto text-[15px] leading-[24px] text-[var(--fg)] sm:min-h-[52px] sm:text-[14px] sm:leading-[22px]"
             placeholder={placeholder ?? "给 Agent 发消息..."}
-            submitMode={mobile || busy ? "none" : "enter"}
+            submitMode={mobile || busy || attachmentUploading ? "none" : "enter"}
             formatter={attachmentFormatter}
             directiveChip={AttachmentMentionChip}
         >
