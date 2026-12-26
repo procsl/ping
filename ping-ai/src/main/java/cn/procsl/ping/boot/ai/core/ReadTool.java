@@ -63,25 +63,20 @@ public class ReadTool {
         return read(path, null, offset, limit);
     }
 
-    public String read(String path, String filePath, Integer offset, Integer limit) {
-        return read(path, filePath, null, offset, limit);
-    }
-
     @Tool(name = "read",
-        description = "读取文件内容、目录列表或多模态文件（图片/PDF/音频）。path 传文件或目录路径（绝对路径或相对工作区根目录）或附件地址 /v1/ai/files/{fileId}；也可用 file_id 直接读取用户上传的附件；文本按行号返回，单页最多 2000 行与 50 KiB；图片、PDF 和 MP3/WAV 音频会作为媒体内容提供给模型。",
+        description = "读取文件内容、目录列表或多模态文件（图片/PDF/音频）。path 传文件或目录路径（绝对路径或相对工作区根目录）或附件地址 /v1/ai/files/{fileId}；也可用 file_id 直接读取用户上传的附件。文本带行号前缀返回（行号从 1 显示，分页参数 offset 是从 0 开始的行下标），单页最多 2000 行与 50 KiB；图片、PDF 和 MP3/WAV 音频会作为媒体内容提供给模型。",
         requiresConfirmation = false,
         resultConverter = PlainTextToolResultConverter.class)
     public String read(
         @ToolParam(description = "要读取的文件或目录路径（绝对路径或相对工作区根目录），或附件地址 /v1/ai/files/{fileId}", required = false) String path,
-        @ToolParam(description = "兼容参数：文件路径别名，优先使用 path", required = false) String filePath,
         @ToolParam(description = "已上传附件的 file_id（用户附件索引中的 file_id），传此参数时直接读取对应附件", required = false) String file_id,
-        @ToolParam(description = "起始行号（从 0 开始），默认 0", required = false) Integer offset,
+        @ToolParam(description = "起始行下标（从 0 开始，如显示行号 00011 对应下标 10），默认 0", required = false) Integer offset,
         @ToolParam(description = "最多读取行数，默认 2000", required = false) Integer limit) {
         String fromUrl = fileIdFromUrl(path);
         if (StringUtils.hasText(file_id) || fromUrl != null) {
             return readStoredFile(StringUtils.hasText(file_id) ? file_id.trim() : fromUrl);
         }
-        String target = StringUtils.hasText(path) ? path.trim() : filePath;
+        String target = StringUtils.hasText(path) ? path.trim() : null;
         if (!StringUtils.hasText(target)) {
             throw new IllegalArgumentException("path 不能为空");
         }
@@ -318,7 +313,7 @@ public class ReadTool {
         return raw.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
-    private static boolean isBlockedEnv(Path file) {
+    static boolean isBlockedEnv(Path file) {
         String path = file.toString();
         if (!path.contains(".env")) {
             return false;

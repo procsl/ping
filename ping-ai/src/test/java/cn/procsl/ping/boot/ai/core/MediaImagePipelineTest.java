@@ -117,7 +117,7 @@ class MediaImagePipelineTest {
         var stored = files.store("photo.png", "image/png", png);
 
         ReadTool readTool = new ReadTool(new ToolWorkspace(tempDir), files);
-        String direct = readTool.read(null, null, stored.id(), null, null);
+        String direct = readTool.read(null, stored.id(), null, null);
         assertTrue(direct.contains("file_id=\"" + stored.id() + "\""));
         String byUrl = readTool.read("/v1/ai/files/" + stored.id(), null, null, null);
         assertTrue(byUrl.contains("file_id=\"" + stored.id() + "\""));

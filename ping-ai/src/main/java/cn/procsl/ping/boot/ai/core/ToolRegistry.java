@@ -29,6 +29,7 @@ public class ToolRegistry {
         registered.addAll(List.of(ToolCallbacks.from(
             new ReadTool(workspace, mediaFiles),
             new WriteTool(workspace),
+            new EditTool(workspace),
             new ShellTool(workspace),
             new FileSearchTool(workspace, ripgrep))));
         this.callbacks = List.copyOf(registered);

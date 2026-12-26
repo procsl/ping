@@ -89,7 +89,15 @@ class WorkspaceToolsTest {
         assertThrows(IllegalArgumentException.class,
             () -> shell.shell("echo hi", -1L, "无效超时"));
         assertThrows(IllegalArgumentException.class,
-            () -> shell.shell("echo hi", 1000L, " "));
+            () -> shell.shell("echo hi", 0L, "无效超时"));
+        String noDescription = shell.shell("echo ok", 5000L, " ");
+        assertTrue(noDescription.contains("ok"));
+
+        String headTail = shell.shell(
+            "printf 'H%.0s' {1..35000}; printf 'TAIL_END_MARK'",
+            5000L, null);
+        assertTrue(headTail.contains("(Output was truncated due to length limit)"));
+        assertTrue(headTail.endsWith("TAIL_END_MARK\n\n(Output was truncated due to length limit)"));
     }
 
     @Test
@@ -172,11 +180,11 @@ class WorkspaceToolsTest {
             .findFirst()
             .orElseThrow();
 
-        String written = write.call("{\"filePath\":\"plain.txt\",\"content\":\"第一行\\n第二行\"}");
+        String written = write.call("{\"path\":\"plain.txt\",\"content\":\"第一行\\n第二行\"}");
         assertFalse(written.startsWith("\""));
         assertTrue(written.contains("已写入 plain.txt"));
 
-        String content = read.call("{\"filePath\":\"plain.txt\"}");
+        String content = read.call("{\"path\":\"plain.txt\"}");
         assertFalse(content.startsWith("\""));
         assertTrue(content.startsWith("<file>\n00001| 第一行\n00002| 第二行"));
         assertFalse(content.contains("\\n"));
@@ -194,6 +202,7 @@ class WorkspaceToolsTest {
         assertEquals(Map.of(
             "read", false,
             "write", true,
+            "edit", true,
             "shell", true,
             "glob", false,
             "grep", false), tools);

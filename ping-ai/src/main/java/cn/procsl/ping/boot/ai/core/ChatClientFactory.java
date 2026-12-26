@@ -138,6 +138,12 @@ public class ChatClientFactory {
         return modelId != null && models != null && models.findOrNull(modelId) != null;
     }
 
+    public boolean hasTool(String toolName) {
+        return toolName != null && toolCallbacks.stream()
+            .anyMatch(callback -> callback.getToolDefinition() != null
+                && toolName.equals(callback.getToolDefinition().name()));
+    }
+
     private ChatModel resolveModel(AgentConfig agent, Long modelIdOverride,
                                    String modelNameOverride, String reasoningEffort) {
         Long modelId = modelIdOverride != null

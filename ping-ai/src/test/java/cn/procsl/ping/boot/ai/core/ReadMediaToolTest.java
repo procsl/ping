@@ -63,7 +63,7 @@ class ReadMediaToolTest {
 
         MediaFileService files = mediaFiles();
         ReadTool tool = new ReadTool(new ToolWorkspace(tempDir), files);
-        String readResult = tool.read(null, tempDir.resolve("pic.png").toString(), null, null);
+        String readResult = tool.read(tempDir.resolve("pic.png").toString(), null, null, null);
         assertTrue(readResult.contains("<media file_id=\""));
         assertTrue(readResult.contains("已读取图片 pic.png（32×24）"));
 
@@ -117,7 +117,7 @@ class ReadMediaToolTest {
         Files.write(tempDir.resolve("a>b.png"), out.toByteArray());
         MediaFileService files = mediaFiles();
         ReadTool tool = new ReadTool(new ToolWorkspace(tempDir), files);
-        String result = tool.read(null, tempDir.resolve("a>b.png").toString(), null, null);
+        String result = tool.read(tempDir.resolve("a>b.png").toString(), null, null, null);
         assertFalse(result.contains("name=\"a>b.png\""));
         assertTrue(result.contains("a&gt;b.png"));
     }

@@ -1332,7 +1332,7 @@ public class SessionManager {
         }
     }
 
-    private static ToolCallDecisions toDecisions(ToolConfirmationQuestion question,
+    private ToolCallDecisions toDecisions(ToolConfirmationQuestion question,
                                                  List<ToolDecision> requested) {
         Map<String, ToolDecision> byKey = indexDecisions(requested);
         requireKnownCalls(byKey, question);
@@ -1374,10 +1374,12 @@ public class SessionManager {
         }
     }
 
-    private static ToolCallDecision toDecision(ToolConfirmationQuestion.ToolCall call,
-                                               Map<String, ToolDecision> byKey) {
+    private ToolCallDecision toDecision(ToolConfirmationQuestion.ToolCall call,
+                                        Map<String, ToolDecision> byKey) {
         if (!call.awaitingDecision()) {
-            return ToolCallDecision.allow(call.key());
+            return chatClients.hasTool(call.name())
+                ? ToolCallDecision.allow(call.key())
+                : ToolCallDecision.deny(call.key(), "工具不存在或未挂载，已自动跳过");
         }
         ToolDecision decision = byKey.get(call.key());
         if (decision == null) {
