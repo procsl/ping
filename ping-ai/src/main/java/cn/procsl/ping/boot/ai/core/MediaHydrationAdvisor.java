@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -145,7 +146,7 @@ final class MediaHydrationAdvisor implements BaseAdvisor {
 
     private static boolean isImage(Media item) {
         return item.getMimeType() != null
-            && item.getMimeType().toString().toLowerCase(java.util.Locale.ROOT).startsWith("image/");
+            && item.getMimeType().toString().toLowerCase(Locale.ROOT).startsWith("image/");
     }
 
     private Message hydrateUserMessage(UserMessage userMessage) {
