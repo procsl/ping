@@ -1,4 +1,8 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.turn.ToolDecision;
+import cn.procsl.ping.boot.ai.stream.EventMapper;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -163,8 +167,8 @@ class OpenAiMockEdgeCaseTest {
             (List<Map<String, Object>>) approval.payload().get("tool_calls");
         assertNotNull(calls);
         assertFalse(calls.isEmpty(), () -> "审批事件缺少工具调用: " + approval);
-        List<SessionManager.ToolDecision> decisions = calls.stream()
-            .map(call -> new SessionManager.ToolDecision(
+        List<ToolDecision> decisions = calls.stream()
+            .map(call -> new ToolDecision(
                 String.valueOf(call.get("key")), false, "用户拒绝"))
             .toList();
         List<StreamEvent> resumed = agent.decide("1", questionId, decisions)

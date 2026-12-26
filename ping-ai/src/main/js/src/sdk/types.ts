@@ -160,7 +160,6 @@ export type AgentConfigView = {
     avatar: string;
     systemPrompt: string;
     modelId: number | null;
-    defaultAgent: boolean;
     createdAt: string;
     updatedAt: string;
 };
@@ -170,7 +169,6 @@ export type AgentConfigInput = {
     avatar: string;
     systemPrompt: string;
     modelId?: number | null;
-    defaultAgent: boolean;
 };
 
 export type ToolConfigView = {

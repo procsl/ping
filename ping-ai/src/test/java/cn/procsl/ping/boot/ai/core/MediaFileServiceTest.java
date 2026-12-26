@@ -1,6 +1,8 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 
-import cn.procsl.ping.boot.ai.domain.AiFile;
+import cn.procsl.ping.boot.ai.domain.MediaFile;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -25,17 +27,17 @@ class MediaFileServiceTest {
     @DisplayName("查询端口报告被引用时禁止删除文件，且测试路径不再跳过引用保护")
     @SuppressWarnings("unchecked")
     void enforcesReferenceProtectionThroughGateway() {
-        JpaRepository<AiFile, String> repo = mock(JpaRepository.class);
-        Map<String, AiFile> store = new HashMap<>();
-        when(repo.save(any(AiFile.class))).thenAnswer(inv -> {
-            AiFile file = inv.getArgument(0);
+        JpaRepository<MediaFile, String> repo = mock(JpaRepository.class);
+        Map<String, MediaFile> store = new HashMap<>();
+        when(repo.save(any(MediaFile.class))).thenAnswer(inv -> {
+            MediaFile file = inv.getArgument(0);
             store.put(file.getId(), file);
             return file;
         });
         when(repo.findById(anyString())).thenAnswer(inv ->
             Optional.ofNullable(store.get(inv.getArgument(0, String.class))));
         when(repo.findAllById(any())).thenAnswer(inv -> {
-            List<AiFile> list = new ArrayList<>();
+            List<MediaFile> list = new ArrayList<>();
             for (String id : (Iterable<String>) inv.getArgument(0)) {
                 if (store.containsKey(id)) {
                     list.add(store.get(id));
@@ -58,10 +60,10 @@ class MediaFileServiceTest {
     @DisplayName("内容哈希与类型相同时复用已有元数据且不新增文件")
     @SuppressWarnings("unchecked")
     void reusesExistingFileMetadata() {
-        JpaRepository<AiFile, String> repo = mock(JpaRepository.class);
-        Map<String, AiFile> store = new HashMap<>();
-        when(repo.save(any(AiFile.class))).thenAnswer(inv -> {
-            AiFile file = inv.getArgument(0);
+        JpaRepository<MediaFile, String> repo = mock(JpaRepository.class);
+        Map<String, MediaFile> store = new HashMap<>();
+        when(repo.save(any(MediaFile.class))).thenAnswer(inv -> {
+            MediaFile file = inv.getArgument(0);
             store.put(file.getId(), file);
             return file;
         });

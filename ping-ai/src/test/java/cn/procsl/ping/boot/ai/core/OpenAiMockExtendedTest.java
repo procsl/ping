@@ -1,4 +1,12 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.turn.ToolDecision;
+import cn.procsl.ping.boot.ai.turn.PendingApproval;
+import cn.procsl.ping.boot.ai.session.HistoryItem;
+import cn.procsl.ping.boot.ai.stream.EventMapper;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -78,7 +86,7 @@ class OpenAiMockExtendedTest {
 
         assertErrorEvents(events);
         assertEquals(StopReason.ERROR, turns.status(SESSION_ID).stopReason());
-        assertTrue(agent.findHistory(SESSION_ID).stream().anyMatch(SessionManager.HistoryItem::isError));
+        assertTrue(agent.findHistory(SESSION_ID).stream().anyMatch(HistoryItem::isError));
     }
 
     @Test
@@ -291,10 +299,10 @@ class OpenAiMockExtendedTest {
         List<Map<String, Object>> calls = (List<Map<String, Object>>) approval.payload().get("tool_calls");
         assertTrue(calls.size() >= 2);
 
-        List<SessionManager.ToolDecision> decisions = new java.util.ArrayList<>();
+        List<ToolDecision> decisions = new java.util.ArrayList<>();
         for (int i = 0; i < calls.size(); i++) {
             boolean approve = i == 0;
-            decisions.add(new SessionManager.ToolDecision(
+            decisions.add(new ToolDecision(
                 String.valueOf(calls.get(i).get("key")), approve, approve ? null : "用户拒绝此项"));
         }
         List<StreamEvent> resumed = agent.decide(SESSION_ID, questionId, decisions)
@@ -371,7 +379,7 @@ class OpenAiMockExtendedTest {
 
         ServiceException wrongId = assertThrows(ServiceException.class, () -> agent.decide(
             SESSION_ID, "wrong-question-id",
-            List.of(new SessionManager.ToolDecision("any", false, "x"))));
+            List.of(new ToolDecision("any", false, "x"))));
         assertEquals(409, wrongId.getStatusCode());
         assertEquals("APPROVAL_EXPIRED", wrongId.getCode());
 
@@ -383,7 +391,7 @@ class OpenAiMockExtendedTest {
         decideAll(agent, questionId, false, "结束审批");
         ServiceException afterDone = assertThrows(ServiceException.class, () -> agent.decide(
             SESSION_ID, questionId,
-            List.of(new SessionManager.ToolDecision("any", false, "x"))));
+            List.of(new ToolDecision("any", false, "x"))));
         assertEquals(409, afterDone.getStatusCode());
     }
 
@@ -567,10 +575,10 @@ class OpenAiMockExtendedTest {
 
     private List<StreamEvent> decideAll(SessionManager agent, String questionId,
                                         boolean approved, String message) {
-        SessionManager.PendingApproval pending = agent.state(SESSION_ID).pendingApproval();
+        PendingApproval pending = agent.state(SESSION_ID).pendingApproval();
         assertNotNull(pending);
-        List<SessionManager.ToolDecision> decisions = pending.toolCalls().stream()
-            .map(call -> new SessionManager.ToolDecision(call.key(), approved, message))
+        List<ToolDecision> decisions = pending.toolCalls().stream()
+            .map(call -> new ToolDecision(call.key(), approved, message))
             .toList();
         List<StreamEvent> resumed = agent.decide(SESSION_ID, questionId, decisions)
             .collectList().block(TIMEOUT);

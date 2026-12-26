@@ -1,8 +1,9 @@
 package cn.procsl.ping.boot.ai.api;
+import cn.procsl.ping.boot.ai.session.SessionManager;
 
-import cn.procsl.ping.boot.ai.core.AgentRunService;
-import cn.procsl.ping.boot.ai.core.AgentRunService.RunCommand;
-import cn.procsl.ping.boot.ai.core.StreamEvent;
+import cn.procsl.ping.boot.ai.run.AgentRunService;
+import cn.procsl.ping.boot.ai.run.AgentRunService.RunCommand;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -43,11 +44,11 @@ public class RunController {
                 .build());
     }
 
-    private static cn.procsl.ping.boot.ai.core.AgentRunService.RunCommand toCommand(RunRequest body) {
+    private static cn.procsl.ping.boot.ai.run.AgentRunService.RunCommand toCommand(RunRequest body) {
         return body == null ? emptyCommand() : body.toCommand();
     }
 
-    private static cn.procsl.ping.boot.ai.core.AgentRunService.RunCommand emptyCommand() {
+    private static cn.procsl.ping.boot.ai.run.AgentRunService.RunCommand emptyCommand() {
         return new RunCommand(
             null, null, null, null, null, null, null, null, null, null, null, null, null);
     }

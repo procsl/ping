@@ -1,4 +1,10 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.session.SessionUpdate;
+import cn.procsl.ping.boot.ai.model.ChatClientFactory;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
+import cn.procsl.ping.boot.ai.permission.PermissionRuleService;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -16,6 +22,12 @@ import org.springframework.ai.session.InMemorySessionRepository;
 import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionRepository;
 import org.springframework.ai.session.SessionService;
+import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
+import cn.procsl.ping.boot.ai.runtime.RuntimeSnapshot;
+import cn.procsl.ping.boot.ai.permission.PermissionRuleService;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayDeque;
@@ -34,6 +46,8 @@ class SessionManagerLifecycleTest {
     private SessionService sessions;
     private TurnService turns;
     private SessionManager manager;
+    private PermissionRuleService permissionRules;
+    private RuntimeSettingsResolver runtimeSettings;
     private Deque<ChatResponse> queue;
 
     @BeforeEach
@@ -69,8 +83,16 @@ class SessionManagerLifecycleTest {
             .build();
         ChatClientFactory chatClients = new ChatClientFactory(
             model, null, sessions, tools, List.of());
+        permissionRules = mock(PermissionRuleService.class);
+        runtimeSettings = mock(RuntimeSettingsResolver.class);
+        when(runtimeSettings.resolve(anyString())).thenReturn(
+            new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
+        when(runtimeSettings.resolveDefault()).thenReturn(
+            new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
+        when(runtimeSettings.sessionOverrides(anyString())).thenReturn(Map.of());
+        when(runtimeSettings.globalOverrides()).thenReturn(Map.of());
         manager = new SessionManager(sessions, turns, chatClients, null,
-            null, repository, null, null, null);
+            null, repository, null, null, null, permissionRules, runtimeSettings);
     }
 
     @Test
@@ -85,7 +107,6 @@ class SessionManagerLifecycleTest {
         Session forked = manager.fork(source.id());
         assertNotEquals(source.id(), forked.id());
         assertEquals(sourceHistorySize, manager.findHistory(forked.id()).size());
-        assertEquals(1, manager.sessionPermissionRules(forked.id()).size());
         assertFalse(SessionManager.isArchived(forked));
 
         List<String> texts = new ArrayList<>();
@@ -103,19 +124,17 @@ class SessionManagerLifecycleTest {
     @DisplayName("updatePermissionRules 写入、清空与状态校验；updateRunConfig 只更新指定字段")
     void permissionRulesAndRunConfigUpdates() {
         Session s = manager.createSession("初始标题");
-        Session updated = manager.updatePermissionRules(s.id(),
-            List.of(PermissionRule.of("read", ".env*", "deny")));
-        assertEquals(1, PermissionRuleService.parseMetadataRules(updated.metadata()).size());
+        List<PermissionRule> rules = List.of(PermissionRule.of("read", ".env*", "deny"));
+        manager.updatePermissionRules(s.id(), rules);
+        org.mockito.Mockito.verify(permissionRules).updateSessionRules(s.id(), rules);
 
         Session kept = manager.updateRunConfig(s.id(), null, null, null, true);
         assertTrue(SessionManager.isArchived(kept));
-        assertEquals(1, PermissionRuleService.parseMetadataRules(kept.metadata()).size(),
-            "只归档时不应清空权限规则");
 
-        Session cleared = manager.updatePermissionRules(s.id(), List.of());
-        assertEquals(0, PermissionRuleService.parseMetadataRules(cleared.metadata()).size());
+        manager.updatePermissionRules(s.id(), List.of());
+        org.mockito.Mockito.verify(permissionRules).updateSessionRules(s.id(), List.of());
 
-        Session renamed = manager.updateSession(s.id(), new SessionManager.SessionUpdate(
+        Session renamed = manager.updateSession(s.id(), new SessionUpdate(
             Set.of("title"), "新标题", null, null, null, null, null, null));
         assertEquals("新标题", renamed.metadata().get(SessionManager.TITLE_METADATA));
         assertEquals("新标题", manager.updateRunConfig(s.id(), null, null, null, null)

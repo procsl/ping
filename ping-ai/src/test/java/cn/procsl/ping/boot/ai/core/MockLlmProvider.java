@@ -1,4 +1,5 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.model.SseCompletionGuard;
 
 import org.junit.jupiter.api.Assumptions;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -54,7 +55,7 @@ public enum MockLlmProvider {
                 .customHeaders(headers)
                 .build())
             .httpClientBuilderCustomizers(java.util.List.of(
-                new cn.procsl.ping.boot.ai.core.SseCompletionGuard(),
+                new cn.procsl.ping.boot.ai.model.SseCompletionGuard(),
                 builder -> {
                     if (PROXY != null) {
                         builder.proxy(PROXY);

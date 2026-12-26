@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.cli;
 
-import cn.procsl.ping.boot.ai.core.PermissionRule;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
 
 import java.util.ArrayList;
 import java.util.List;

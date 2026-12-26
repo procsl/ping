@@ -105,15 +105,15 @@ class SettingsTest {
         settings.write(new Settings.Write(new Settings.ScopeRef("session", "s1"),
             Map.of("demo.limit", 30, "demo.data", Map.of("a", 1)), List.of()));
 
-        Settings.View view = settings.effective(List.of(
+        Settings.ResolvedView view = settings.resolve(List.of(
             new Settings.ScopeRef("global", ""),
             new Settings.ScopeRef("project", "p1"),
             new Settings.ScopeRef("session", "s1")));
-        assertEquals(true, view.effective().get("demo.flag"));
+        assertEquals(true, view.values().get("demo.flag"));
         assertEquals("global", view.sources().get("demo.flag"));
-        assertEquals(30, view.effective().get("demo.limit"));
+        assertEquals(30, view.values().get("demo.limit"));
         assertEquals("session", view.sources().get("demo.limit"));
-        assertEquals(Map.of("a", 1), view.effective().get("demo.data"));
+        assertEquals(Map.of("a", 1), view.values().get("demo.data"));
         assertEquals("session", view.sources().get("demo.data"));
 
         Settings.ValuesView sessionValues = settings.values(new Settings.ScopeRef("session", "s1"));
@@ -122,11 +122,11 @@ class SettingsTest {
 
         settings.write(new Settings.Write(new Settings.ScopeRef("session", "s1"),
             Map.of(), List.of("demo.limit")));
-        Settings.View afterClear = settings.effective(List.of(
+        Settings.ResolvedView afterClear = settings.resolve(List.of(
             new Settings.ScopeRef("global", ""),
             new Settings.ScopeRef("project", "p1"),
             new Settings.ScopeRef("session", "s1")));
-        assertEquals(20, afterClear.effective().get("demo.limit"));
+        assertEquals(20, afterClear.values().get("demo.limit"));
         assertEquals("project", afterClear.sources().get("demo.limit"));
         assertEquals(false, settings.values(new Settings.ScopeRef("session", "s1"))
             .values().containsKey("demo.limit"));
@@ -149,10 +149,10 @@ class SettingsTest {
         beta.write(new Settings.Write(new Settings.ScopeRef("global", ""),
             Map.of("demo.value", "beta"), List.of()));
 
-        assertEquals("alpha", alpha.effective(List.of(new Settings.ScopeRef("global", "")))
-            .effective().get("demo.value"));
-        assertEquals("beta", beta.effective(List.of(new Settings.ScopeRef("global", "")))
-            .effective().get("demo.value"));
+        assertEquals("alpha", alpha.resolve(List.of(new Settings.ScopeRef("global", "")))
+            .values().get("demo.value"));
+        assertEquals("beta", beta.resolve(List.of(new Settings.ScopeRef("global", "")))
+            .values().get("demo.value"));
         assertEquals(1, alpha.schema().size());
         assertEquals(1, beta.schema().size());
 
@@ -269,7 +269,7 @@ class SettingsTest {
                 new Settings.DefinitionSeed("type.int", "boolean", "类型不兼容", false))));
         settings.registerDefinitions(List.of(
             new Settings.DefinitionSeed("type.int", "long", "升级为 long", 1L)));
-        Settings.View view = settings.effective(List.of(scope));
-        assertEquals(42L, view.effective().get("type.int"));
+        Settings.ResolvedView view = settings.resolve(List.of(scope));
+        assertEquals(42L, view.values().get("type.int"));
     }
 }

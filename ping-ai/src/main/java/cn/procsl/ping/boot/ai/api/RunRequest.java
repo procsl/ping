@@ -1,7 +1,7 @@
 package cn.procsl.ping.boot.ai.api;
 
-import cn.procsl.ping.boot.ai.core.AgentRunService;
-import cn.procsl.ping.boot.ai.core.PermissionRule;
+import cn.procsl.ping.boot.ai.run.AgentRunService;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
 
 import java.util.List;
 

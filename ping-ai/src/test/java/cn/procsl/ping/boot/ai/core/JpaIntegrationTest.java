@@ -1,4 +1,9 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.turn.ToolDecision;
+import cn.procsl.ping.boot.ai.session.SessionConfig;
+import cn.procsl.ping.boot.ai.session.Page;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
 
 import cn.procsl.ping.boot.ai.AgentApplication;
 import org.junit.jupiter.api.BeforeEach;
@@ -96,7 +101,7 @@ class JpaIntegrationTest {
         assertNotNull(questionId);
 
         List<StreamEvent> resumed = agent.decide("100", questionId,
-                List.of(new SessionManager.ToolDecision("call-1", true, null)))
+                List.of(new ToolDecision("call-1", true, null)))
             .collectList()
             .block(TIMEOUT);
 
@@ -132,29 +137,28 @@ class JpaIntegrationTest {
     @Test
     @DisplayName("分支继承模型覆盖配置，回滚保留原创建与过期时间")
     void branchInheritsModelConfigAndRewindKeepsTimestamps() {
-        sessions.create(CreateSessionRequest.builder()
-            .id("branch-source")
-            .metadata(Map.of("agent", "true", "title", "源会话", "model_id", "12",
-                "model_name", "custom-model", "reasoning_effort", "high"))
-            .build());
+        var source = agent.createSession("源会话", null, null,
+            Map.of("model_id", "12", "model_name", "custom-model",
+                "reasoning_effort", "high"), null, null);
+        String sourceId = source.id();
         model.then(text("答一"));
         model.then(text("答二"));
-        agent.chat("branch-source", "问一").collectList().block(TIMEOUT);
-        agent.chat("branch-source", "问二").collectList().block(TIMEOUT);
+        agent.chat(sourceId, "问一").collectList().block(TIMEOUT);
+        agent.chat(sourceId, "问二").collectList().block(TIMEOUT);
 
-        var original = agent.findSession("branch-source");
-        var branch = agent.branch("branch-source", 1);
-        SessionManager.SessionConfig branchConfig = agent.sessionConfig(branch.id());
+        var original = agent.findSession(sourceId);
+        var branch = agent.branch(sourceId, 1);
+        SessionConfig branchConfig = agent.sessionConfig(branch.id());
         assertEquals(12L, branchConfig.modelId());
         assertEquals("custom-model", branchConfig.modelName());
         assertEquals("high", branchConfig.reasoningEffort());
 
-        agent.rewind("branch-source", 1);
-        var rewound = agent.findSession("branch-source");
+        agent.rewind(sourceId, 1);
+        var rewound = agent.findSession(sourceId);
         assertEquals(original.createdAt(), rewound.createdAt());
         assertEquals(original.expiresAt(), rewound.expiresAt());
-        assertEquals(2, agent.findHistory("branch-source").size());
-        assertEquals("12", String.valueOf(rewound.metadata().get("model_id")));
+        assertEquals(2, agent.findHistory(sourceId).size());
+        assertEquals(12L, agent.sessionConfig(sourceId).modelId());
     }
 
     @Test
@@ -184,7 +188,7 @@ class JpaIntegrationTest {
             .orElseThrow();
         assertEquals(true, partial.getMetadata().get(SessionManager.INTERRUPTED_METADATA));
 
-        SessionManager.Page page = agent.findAgentSessions(0, 1);
+        Page page = agent.findAgentSessions(0, 1);
         assertTrue(page.total() >= 2);
         assertEquals(1, page.items().size());
         assertEquals("301", page.items().get(0).id());

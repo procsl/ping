@@ -1,7 +1,6 @@
 package cn.procsl.ping.boot.ai.api;
 
 import cn.procsl.ping.boot.ai.AgentApplication;
-import cn.procsl.ping.boot.ai.core.SessionManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -221,7 +220,6 @@ class SessionControllerTest {
         assertNotNull(existing);
         Map<String, Object> metadata = new java.util.LinkedHashMap<>(existing.metadata());
         metadata.put("custom_keep", "保留值");
-        metadata.put(SessionManager.MODEL_ID_METADATA, "42");
         sessionRepository.save(org.springframework.ai.session.Session.builder()
             .id(id)
             .createdAt(existing.createdAt())
@@ -242,7 +240,6 @@ class SessionControllerTest {
         var persisted = sessionRepository.findById(id);
         assertNotNull(persisted);
         assertEquals("保留值", persisted.metadata().get("custom_keep"));
-        assertEquals("42", String.valueOf(persisted.metadata().get(SessionManager.MODEL_ID_METADATA)));
 
         turns.start(id, "rename-run");
         try {

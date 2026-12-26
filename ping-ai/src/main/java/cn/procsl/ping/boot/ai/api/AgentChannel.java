@@ -1,10 +1,11 @@
 package cn.procsl.ping.boot.ai.api;
+import cn.procsl.ping.boot.ai.turn.ToolDecision;
 
 import cn.procsl.ping.boot.ai.channel.Mapping;
 import cn.procsl.ping.boot.ai.channel.PathVariable;
-import cn.procsl.ping.boot.ai.core.ServiceException;
-import cn.procsl.ping.boot.ai.core.SessionManager;
-import cn.procsl.ping.boot.ai.core.StreamEvent;
+import cn.procsl.ping.boot.ai.common.ServiceException;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
@@ -55,8 +56,8 @@ public class AgentChannel {
         return questionId;
     }
 
-    private static List<SessionManager.ToolDecision> requireDecisions(
-        List<SessionManager.ToolDecision> decisions) {
+    private static List<ToolDecision> requireDecisions(
+        List<ToolDecision> decisions) {
         if (decisions == null) {
             throw invalidArgument("decisions 不能为空");
         }
@@ -76,7 +77,7 @@ public class AgentChannel {
     }
 
     public record DecisionRequest(String questionId,
-                                  List<SessionManager.ToolDecision> decisions) {
+                                  List<ToolDecision> decisions) {
     }
 
     public record ResumeRequest(Long offset) {

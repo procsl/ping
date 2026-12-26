@@ -86,3 +86,13 @@ export function usePalette(): PaletteContextValue {
     }
     return value;
 }
+
+export function useOptionalPalette(): Pick<PaletteContextValue, "palette"> & {
+    setPalette?: PaletteContextValue["setPalette"];
+} {
+    const value = useContext(PaletteContext);
+    return {
+        palette: value?.palette ?? "default",
+        setPalette: value?.setPalette,
+    };
+}

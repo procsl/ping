@@ -1,8 +1,9 @@
 package cn.procsl.ping.boot.ai.api;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 
 import cn.procsl.ping.boot.ai.AgentApplication;
-import cn.procsl.ping.boot.ai.core.MediaFileService;
-import cn.procsl.ping.boot.ai.core.SessionManager;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.session.SessionManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -150,8 +151,8 @@ class MediaFileControllerTest {
         assertTrue(conflict.getResponseBodyAsString(StandardCharsets.UTF_8).contains("FILE_IN_USE"));
 
         String zipId = String.valueOf(upload("a.zip", "application/zip", new byte[]{80, 75, 3, 4}).getBody().get("id"));
-        cn.procsl.ping.boot.ai.core.ServiceException unsupported = assertThrows(
-            cn.procsl.ping.boot.ai.core.ServiceException.class,
+        cn.procsl.ping.boot.ai.common.ServiceException unsupported = assertThrows(
+            cn.procsl.ping.boot.ai.common.ServiceException.class,
             () -> sessionManager.chat(session.id(), "读一下", List.of(zipId)));
         assertEquals(415, unsupported.getStatusCode());
 

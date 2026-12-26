@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.tool.ToolEventManager;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

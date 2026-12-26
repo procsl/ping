@@ -1,7 +1,7 @@
 package cn.procsl.ping.boot.ai.cli;
 
-import cn.procsl.ping.boot.ai.core.AgentRunService;
-import cn.procsl.ping.boot.ai.core.PermissionRule;
+import cn.procsl.ping.boot.ai.run.AgentRunService;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 

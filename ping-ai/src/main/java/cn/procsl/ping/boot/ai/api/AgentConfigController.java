@@ -1,7 +1,6 @@
 package cn.procsl.ping.boot.ai.api;
 
-import cn.procsl.ping.boot.ai.core.AgentConfigService;
-import cn.procsl.ping.boot.ai.core.ServiceException;
+import cn.procsl.ping.boot.ai.agent.AgentConfigService;
 import cn.procsl.ping.boot.ai.domain.AgentConfig;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -16,9 +15,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /** Agent 配置接口。 */
 @RestController
@@ -67,13 +64,11 @@ public class AgentConfigController {
             config.getAvatar(),
             config.getSystemPrompt(),
             config.getModelId(),
-            config.isDefaultAgent(),
             config.getCreatedAt(),
             config.getUpdatedAt());
     }
 
     public record AgentConfigView(Long id, String name, String avatar, String systemPrompt,
-                                  Long modelId, boolean defaultAgent,
-                                  Instant createdAt, Instant updatedAt) {
+                                  Long modelId, Instant createdAt, Instant updatedAt) {
     }
 }

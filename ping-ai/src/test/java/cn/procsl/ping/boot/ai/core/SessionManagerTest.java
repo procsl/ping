@@ -1,4 +1,12 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.turn.ToolDecision;
+import cn.procsl.ping.boot.ai.turn.SessionState;
+import cn.procsl.ping.boot.ai.session.HistoryItem;
+import cn.procsl.ping.boot.ai.session.Usage;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.tool.ToolErrors;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -122,23 +130,23 @@ class SessionManagerTest {
 
         assertNotNull(chunks);
         assertTrue(chunks.stream().anyMatch(event -> "llm.usage".equals(event.type())));
-        SessionManager.Usage usage = usage(agent.findHistory("1"));
+        Usage usage = usage(agent.findHistory("1"));
         assertEquals(120, usage.promptTokens().intValue());
         assertEquals(30, usage.completionTokens().intValue());
         assertEquals(150, usage.totalTokens().intValue());
 
         agent.chat("1", "第二问").collectList().block(TIMEOUT);
         Session branch = agent.branch("1", 1);
-        SessionManager.Usage branchUsage = usage(agent.findHistory(branch.id()));
+        Usage branchUsage = usage(agent.findHistory(branch.id()));
         assertEquals(120, branchUsage.promptTokens().intValue());
         assertEquals(30, branchUsage.completionTokens().intValue());
         assertEquals(150, branchUsage.totalTokens().intValue());
     }
 
-    private static SessionManager.Usage usage(List<SessionManager.HistoryItem> history) {
+    private static Usage usage(List<HistoryItem> history) {
         return history.stream()
-            .filter(SessionManager.HistoryItem::isUsage)
-            .map(SessionManager.HistoryItem::usage)
+            .filter(HistoryItem::isUsage)
+            .map(HistoryItem::usage)
             .findFirst()
             .orElseThrow();
     }
@@ -162,7 +170,7 @@ class SessionManagerTest {
         assertEquals(StopReason.REQUIRES_ACTION, turns.status("1").stopReason());
         String questionId = (String) paused.get(1).payload().get("question_id");
         assertNotNull(questionId);
-        SessionManager.SessionState state = agent.state("1");
+        SessionState state = agent.state("1");
         assertEquals("IDLE", state.status());
         assertEquals("REQUIRES_ACTION", state.stopReason());
         assertNotNull(state.pendingApproval());
@@ -170,7 +178,7 @@ class SessionManagerTest {
         assertEquals("call-1", state.pendingApproval().toolCalls().get(0).key());
 
         List<StreamEvent> resumed = agent.decide("1", questionId,
-                List.of(new SessionManager.ToolDecision("call-1", true, null)))
+                List.of(new ToolDecision("call-1", true, null)))
             .collectList()
             .block(TIMEOUT);
 
@@ -200,7 +208,7 @@ class SessionManagerTest {
         String questionId = (String) paused.get(1).payload().get("question_id");
 
         List<StreamEvent> events = agent.decide("1", questionId,
-                List.of(new SessionManager.ToolDecision("call-1", false, "用户拒绝")))
+                List.of(new ToolDecision("call-1", false, "用户拒绝")))
             .collectList()
             .block(TIMEOUT);
 
@@ -354,7 +362,7 @@ class SessionManagerTest {
         String questionId = (String) paused.get(1).payload().get("question_id");
 
         List<StreamEvent> resumed = agent.decide("1", questionId,
-                List.of(new SessionManager.ToolDecision("call-1", true, null)))
+                List.of(new ToolDecision("call-1", true, null)))
             .collectList()
             .block(TIMEOUT);
 
@@ -375,7 +383,7 @@ class SessionManagerTest {
 
         agent.cancel("1");
 
-        SessionManager.SessionState state = agent.state("1");
+        SessionState state = agent.state("1");
         assertEquals("IDLE", state.status());
         assertEquals("STOPPED", state.stopReason());
         assertFalse(turns.status("1").isRunning());
@@ -397,7 +405,7 @@ class SessionManagerTest {
         assertEquals("llm.error", events.get(0).type());
         assertEquals("模型失败", events.get(0).payload().get("message"));
         assertEquals(StopReason.ERROR, turns.status("1").stopReason());
-        List<SessionManager.HistoryItem> history = agent.findHistory("1");
+        List<HistoryItem> history = agent.findHistory("1");
         assertTrue(history.stream().anyMatch(item ->
             item.isError() && "模型失败".equals(item.errorMessage())));
     }
@@ -416,7 +424,7 @@ class SessionManagerTest {
         assertEquals(4, agent.findHistory("1").size());
 
         var branch = agent.branch("1", 1);
-        List<SessionManager.HistoryItem> branchHistory = agent.findHistory(branch.id());
+        List<HistoryItem> branchHistory = agent.findHistory(branch.id());
         assertEquals(3, branchHistory.size());
         assertEquals("第一问", branchHistory.get(0).message().getText());
         assertEquals("第一轮回答", branchHistory.get(1).message().getText());
@@ -425,7 +433,7 @@ class SessionManagerTest {
             agent.findSession(branch.id()).metadata().get("title"));
 
         agent.rewind("1", 1);
-        List<SessionManager.HistoryItem> rewound = agent.findHistory("1");
+        List<HistoryItem> rewound = agent.findHistory("1");
         assertEquals(2, rewound.size());
         assertEquals("第一问", rewound.get(0).message().getText());
         assertEquals("第一轮回答", rewound.get(1).message().getText());

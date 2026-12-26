@@ -1,4 +1,11 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.tool.builtin.FileSearchTool;
+import cn.procsl.ping.boot.ai.tool.builtin.ReadTool;
+import cn.procsl.ping.boot.ai.tool.builtin.ShellTool;
+import cn.procsl.ping.boot.ai.tool.builtin.WriteTool;
+import cn.procsl.ping.boot.ai.tool.Ripgrep;
+import cn.procsl.ping.boot.ai.tool.ToolRegistry;
+import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

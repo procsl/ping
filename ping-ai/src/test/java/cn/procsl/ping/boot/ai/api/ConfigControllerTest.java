@@ -99,8 +99,7 @@ class ConfigControllerTest {
                 "name", "代码助手",
                 "avatar", "😀",
                 "system_prompt", "你是代码助手",
-                "model_id", modelId,
-                "default_agent", true))
+                "model_id", modelId))
             .retrieve()
             .toEntity(Map.class);
         assertEquals(HttpStatus.CREATED, createdAgent.getStatusCode());
@@ -110,7 +109,6 @@ class ConfigControllerTest {
         assertEquals("😀", agent.get("avatar"));
         assertEquals("你是代码助手", agent.get("system_prompt"));
         assertEquals(modelId.longValue(), ((Number) agent.get("model_id")).longValue());
-        assertEquals(true, agent.get("default_agent"));
 
         Map<String, Object> secondAgent = rest.post()
             .uri("/v1/ai/agent-configs")
@@ -119,38 +117,18 @@ class ConfigControllerTest {
                 "name", "写作助手",
                 "avatar", "https://example.com/avatar.png",
                 "system_prompt", "你是写作助手",
-                "model_id", modelId,
-                "default_agent", false))
+                "model_id", modelId))
             .retrieve()
             .body(Map.class);
         assertNotNull(secondAgent);
         Number secondAgentId = (Number) secondAgent.get("id");
-        assertEquals(false, secondAgent.get("default_agent"));
 
-        Map<String, Object> switchedDefault = rest.put()
-            .uri("/v1/ai/agent-configs/{id}", secondAgentId)
+        rest.put()
+            .uri("/v1/ai/settings/ai/scopes/global/values/agent.default_id")
             .contentType(MediaType.APPLICATION_JSON)
-            .body(Map.of(
-                "name", "写作助手",
-                "avatar", "https://example.com/avatar.png",
-                "system_prompt", "你是写作助手",
-                "model_id", modelId,
-                "default_agent", true))
+            .body(Map.of("value", secondAgentId))
             .retrieve()
             .body(Map.class);
-        assertNotNull(switchedDefault);
-        assertEquals(true, switchedDefault.get("default_agent"));
-
-        List<Map<String, Object>> agents = rest.get()
-            .uri("/v1/ai/agent-configs")
-            .retrieve()
-            .body(List.class);
-        assertNotNull(agents);
-        Map<String, Object> firstAgent = agents.stream()
-            .filter(item -> ((Number) item.get("id")).longValue() == agentId.longValue())
-            .findFirst()
-            .orElseThrow();
-        assertEquals(false, firstAgent.get("default_agent"));
 
         RestClientResponseException modelInUse = assertThrows(
             RestClientResponseException.class,
@@ -180,6 +158,31 @@ class ConfigControllerTest {
         assertEquals(secondAgentId.longValue(),
             ((Number) defaultSession.get("agent_id")).longValue());
 
+        Map<String, Object> globalValues = rest.get()
+            .uri("/v1/ai/settings/ai/scopes/global/values")
+            .retrieve()
+            .body(Map.class);
+        assertNotNull(globalValues);
+        assertEquals(secondAgentId.longValue(),
+            ((Number) ((Map<String, Object>) globalValues.get("values"))
+                .get("agent.default_id")).longValue());
+
+        rest.put()
+            .uri("/v1/ai/settings/ai/scopes/global/values/agent.default_id")
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("value", agentId))
+            .retrieve()
+            .body(Map.class);
+        Map<String, Object> switchedSession = rest.post()
+            .uri("/v1/ai/sessions")
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("title", "切换后的默认 Agent"))
+            .retrieve()
+            .body(Map.class);
+        assertNotNull(switchedSession);
+        assertEquals(agentId.longValue(),
+            ((Number) switchedSession.get("agent_id")).longValue());
+
         RestClientResponseException missingAgent = assertThrows(
             RestClientResponseException.class,
             () -> rest.post().uri("/v1/ai/sessions")
@@ -196,7 +199,6 @@ class ConfigControllerTest {
             .retrieve()
             .body(Map.class);
         assertNotNull(remaining);
-        assertEquals(true, remaining.get("default_agent"));
 
         rest.delete().uri("/v1/ai/agent-configs/{id}", agentId)
             .retrieve().toBodilessEntity();

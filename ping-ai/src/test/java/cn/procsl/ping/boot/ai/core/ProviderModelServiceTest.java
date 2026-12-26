@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.model.ModelConfigService;
+import cn.procsl.ping.boot.ai.model.ProviderModelService;
 
 import cn.procsl.ping.boot.ai.domain.ModelConfig;
 import com.sun.net.httpserver.HttpServer;

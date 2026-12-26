@@ -1,6 +1,13 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.model.ChatClientFactory;
+import cn.procsl.ping.boot.ai.tool.builtin.ReadTool;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.media.MediaHydrationAdvisor;
+import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
 
-import cn.procsl.ping.boot.ai.domain.AiFile;
+import cn.procsl.ping.boot.ai.domain.MediaFile;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,7 +70,7 @@ class MediaImagePipelineTest {
     @Test
     @DisplayName("GIF 统一转为模型友好的 PNG/JPEG 并附 file_id 引用")
     void convertsGifToModelFriendlyFormat() throws Exception {
-        JpaRepository<AiFile, String> repo = inMemoryFileRepo();
+        JpaRepository<MediaFile, String> repo = inMemoryFileRepo();
         MediaFileService files = new MediaFileService(repo, 50_000_000L, TestMediaQueryGateways.fromRepository(repo));
         BufferedImage frame = new BufferedImage(120, 90, BufferedImage.TYPE_INT_RGB);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -84,7 +91,7 @@ class MediaImagePipelineTest {
     @Test
     @DisplayName("超大噪声图压缩到 base64 预算内且长边不超过 2000，合规小图原样保留")
     void compressesOversizedImagesWithinBudget() throws Exception {
-        JpaRepository<AiFile, String> repo = inMemoryFileRepo();
+        JpaRepository<MediaFile, String> repo = inMemoryFileRepo();
         MediaFileService files = new MediaFileService(repo, 50_000_000L, TestMediaQueryGateways.fromRepository(repo));
 
         BufferedImage big = noiseImage(2600, 2100);
@@ -111,7 +118,7 @@ class MediaImagePipelineTest {
     @Test
     @DisplayName("模型可调用 read 按 file_id 补读附件图片并注入下一轮提示词")
     void readByFileIdInjectsMediaIntoNextRound() throws Exception {
-        JpaRepository<AiFile, String> repo = inMemoryFileRepo();
+        JpaRepository<MediaFile, String> repo = inMemoryFileRepo();
         MediaFileService files = new MediaFileService(repo, 50_000_000L, TestMediaQueryGateways.fromRepository(repo));
         byte[] png = solidPng(80, 60);
         var stored = files.store("photo.png", "image/png", png);
@@ -176,7 +183,7 @@ class MediaImagePipelineTest {
     @Test
     @DisplayName("单次请求图像数超出上限时保留最新图片并省略旧图")
     void capsAccumulatedImagesPerRequest() throws Exception {
-        JpaRepository<AiFile, String> repo = inMemoryFileRepo();
+        JpaRepository<MediaFile, String> repo = inMemoryFileRepo();
         MediaFileService files = new MediaFileService(repo, 50_000_000L, TestMediaQueryGateways.fromRepository(repo));
         MediaHydrationAdvisor advisor = new MediaHydrationAdvisor(files, Set.of("text", "image"));
         List<Message> history = new ArrayList<>();
@@ -212,7 +219,7 @@ class MediaImagePipelineTest {
         });
         server.start();
         try {
-            JpaRepository<AiFile, String> repo = inMemoryFileRepo();
+            JpaRepository<MediaFile, String> repo = inMemoryFileRepo();
             MediaFileService files = new MediaFileService(repo, 50_000_000L, TestMediaQueryGateways.fromRepository(repo));
             var stored = files.store("real.png", "image/png", solidPng(40, 30));
 
@@ -268,17 +275,17 @@ class MediaImagePipelineTest {
         return img;
     }
 
-    private static JpaRepository<AiFile, String> inMemoryFileRepo() {
-        JpaRepository<AiFile, String> repo = mock(JpaRepository.class);
-        Map<String, AiFile> store = new HashMap<>();
-        when(repo.save(any(AiFile.class))).thenAnswer(inv -> {
-            AiFile f = inv.getArgument(0);
+    private static JpaRepository<MediaFile, String> inMemoryFileRepo() {
+        JpaRepository<MediaFile, String> repo = mock(JpaRepository.class);
+        Map<String, MediaFile> store = new HashMap<>();
+        when(repo.save(any(MediaFile.class))).thenAnswer(inv -> {
+            MediaFile f = inv.getArgument(0);
             store.put(f.getId(), f);
             return f;
         });
         when(repo.findById(anyString())).thenAnswer(inv -> Optional.ofNullable(store.get(inv.getArgument(0))));
         when(repo.findAllById(any())).thenAnswer(inv -> {
-            List<AiFile> found = new ArrayList<>();
+            List<MediaFile> found = new ArrayList<>();
             for (Object id : (Iterable<?>) inv.getArgument(0)) {
                 if (store.containsKey(id.toString())) found.add(store.get(id.toString()));
             }

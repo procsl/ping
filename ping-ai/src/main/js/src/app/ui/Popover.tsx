@@ -16,6 +16,7 @@ type Position = {
     top?: number;
     bottom?: number;
     width?: number;
+    minWidth: number;
     maxHeight: number;
 };
 
@@ -102,9 +103,11 @@ export default function Popover({
                 Math.min(maxHeight, available),
             );
 
+            const viewportWidth = Math.max(0, window.innerWidth - VIEWPORT_MARGIN * 2);
+            const effectiveMinWidth = Math.min(minWidth ?? 0, viewportWidth);
             const width = matchAnchorWidth
-                ? rect.width
-                : Math.max(minWidth ?? 0, panel.offsetWidth);
+                ? Math.min(rect.width, viewportWidth)
+                : Math.max(effectiveMinWidth, Math.min(panel.offsetWidth, viewportWidth));
             let left = placement.endsWith("end")
                 ? rect.right - width
                 : rect.left;
@@ -118,6 +121,7 @@ export default function Popover({
             const next: Position = {
                 left,
                 maxHeight: effectiveMaxHeight,
+                minWidth: effectiveMinWidth,
                 width: matchAnchorWidth ? width : undefined,
             };
             if (side === "top") {
@@ -209,7 +213,8 @@ export default function Popover({
                 top: position?.top,
                 bottom: position?.bottom,
                 width: position?.width,
-                minWidth,
+                minWidth: position?.minWidth ?? minWidth,
+                maxWidth: "calc(100vw - 16px)",
                 maxHeight: position?.maxHeight ?? maxHeight,
                 ...style,
             }}
@@ -227,6 +232,7 @@ function samePosition(a: Position | null, b: Position): boolean {
         a.top === b.top &&
         a.bottom === b.bottom &&
         a.width === b.width &&
+        a.minWidth === b.minWidth &&
         a.maxHeight === b.maxHeight
     );
 }

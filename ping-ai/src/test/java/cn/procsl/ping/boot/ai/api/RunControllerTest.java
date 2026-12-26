@@ -1,12 +1,11 @@
 package cn.procsl.ping.boot.ai.api;
 
 import cn.procsl.ping.boot.ai.AgentApplication;
-import cn.procsl.ping.boot.ai.core.AgentRunService;
-import cn.procsl.ping.boot.ai.core.ServiceException;
-import cn.procsl.ping.boot.ai.core.StreamEvent;
+import cn.procsl.ping.boot.ai.run.AgentRunService;
+import cn.procsl.ping.boot.ai.common.ServiceException;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.MediaType;

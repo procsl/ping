@@ -1,10 +1,19 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.turn.ToolDecision;
+import cn.procsl.ping.boot.ai.tool.builtin.WriteTool;
+import cn.procsl.ping.boot.ai.stream.EventMapper;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.tool.Ripgrep;
+import cn.procsl.ping.boot.ai.tool.ToolErrors;
+import cn.procsl.ping.boot.ai.tool.ToolRegistry;
+import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
+import cn.procsl.ping.boot.ai.common.ServiceException;
+import cn.procsl.ping.boot.ai.domain.MediaFile;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.springaicommunity.session.turn.StopReason;
 import org.springaicommunity.session.turn.TurnService;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -32,7 +41,6 @@ import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,7 +65,7 @@ class ToolExecutionEdgeCaseTest {
     private SessionRepository repository;
     private SessionService sessions;
     private TurnService turns;
-    private JpaRepository<cn.procsl.ping.boot.ai.domain.AiFile, String> fileRepo;
+    private JpaRepository<cn.procsl.ping.boot.ai.domain.MediaFile, String> fileRepo;
 
     @BeforeEach
     void setUp() {
@@ -223,7 +231,7 @@ class ToolExecutionEdgeCaseTest {
             .filter(e -> EventMapper.APPROVAL_REQUIRED.equals(e.type())).findFirst().orElseThrow();
 
         List<StreamEvent> resumed = agent.decide("1", String.valueOf(approval.payload().get("question_id")),
-            List.of(new SessionManager.ToolDecision("c1", true, null))).collectList().block();
+            List.of(new ToolDecision("c1", true, null))).collectList().block();
         assertNotNull(resumed);
         assertEquals(1, counter.count.get(), "非待审批且已允许的调用应在恢复时执行");
         assertEquals(1, confirm.count.get());
@@ -256,8 +264,8 @@ class ToolExecutionEdgeCaseTest {
             .payload().get("question_id"));
 
         List<StreamEvent> resumed = agent.decide("1", questionId, List.of(
-            new SessionManager.ToolDecision("c1", true, null),
-            new SessionManager.ToolDecision("o1", false, "用户拒绝"))).collectList().block();
+            new ToolDecision("c1", true, null),
+            new ToolDecision("o1", false, "用户拒绝"))).collectList().block();
         assertNotNull(resumed);
         assertFalse(resumed.stream().anyMatch(e -> EventMapper.ERROR.equals(e.type())), () -> String.valueOf(resumed));
         assertTrue(resumed.stream().anyMatch(e -> EventMapper.DONE.equals(e.type())));
@@ -338,18 +346,18 @@ class ToolExecutionEdgeCaseTest {
         assertEquals("INVALID_DECISIONS", empty.getCode());
         ServiceException dup = assertThrows(ServiceException.class,
             () -> agent.decide("1", questionId, List.of(
-                new SessionManager.ToolDecision("d1", true, null),
-                new SessionManager.ToolDecision("d1", false, "x"))));
+                new ToolDecision("d1", true, null),
+                new ToolDecision("d1", false, "x"))));
         assertEquals("INVALID_DECISIONS", dup.getCode());
         ServiceException unknown = assertThrows(ServiceException.class,
             () -> agent.decide("1", questionId, List.of(
-                new SessionManager.ToolDecision("d1", true, null),
-                new SessionManager.ToolDecision("other", true, null))));
+                new ToolDecision("d1", true, null),
+                new ToolDecision("other", true, null))));
         assertEquals("INVALID_DECISIONS", unknown.getCode());
 
-        agent.decide("1", questionId, List.of(new SessionManager.ToolDecision("d1", false, "拒绝"))).blockLast();
+        agent.decide("1", questionId, List.of(new ToolDecision("d1", false, "拒绝"))).blockLast();
         ServiceException expired = assertThrows(ServiceException.class,
-            () -> agent.decide("1", questionId, List.of(new SessionManager.ToolDecision("d1", true, null))));
+            () -> agent.decide("1", questionId, List.of(new ToolDecision("d1", true, null))));
         assertEquals(409, expired.getStatusCode());
         assertEquals(0, confirm.count.get(), "被拒绝或非法的审批决定不应执行工具");
     }
@@ -438,18 +446,18 @@ class ToolExecutionEdgeCaseTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static JpaRepository<cn.procsl.ping.boot.ai.domain.AiFile, String> mockFileRepo() {
-        JpaRepository<cn.procsl.ping.boot.ai.domain.AiFile, String> repo = org.mockito.Mockito.mock(JpaRepository.class);
-        Map<String, cn.procsl.ping.boot.ai.domain.AiFile> store = new HashMap<>();
+    private static JpaRepository<cn.procsl.ping.boot.ai.domain.MediaFile, String> mockFileRepo() {
+        JpaRepository<cn.procsl.ping.boot.ai.domain.MediaFile, String> repo = org.mockito.Mockito.mock(JpaRepository.class);
+        Map<String, cn.procsl.ping.boot.ai.domain.MediaFile> store = new HashMap<>();
         org.mockito.Mockito.when(repo.save(org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> {
-            cn.procsl.ping.boot.ai.domain.AiFile f = inv.getArgument(0);
+            cn.procsl.ping.boot.ai.domain.MediaFile f = inv.getArgument(0);
             store.put(f.getId(), f);
             return f;
         });
         org.mockito.Mockito.when(repo.findById(org.mockito.ArgumentMatchers.anyString()))
             .thenAnswer(inv -> java.util.Optional.ofNullable(store.get(inv.getArgument(0))));
         org.mockito.Mockito.when(repo.findAllById(org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> {
-            List<cn.procsl.ping.boot.ai.domain.AiFile> out = new ArrayList<>();
+            List<cn.procsl.ping.boot.ai.domain.MediaFile> out = new ArrayList<>();
             for (Object id : (Iterable<?>) inv.getArgument(0)) {
                 if (store.containsKey(id.toString())) out.add(store.get(id.toString()));
             }

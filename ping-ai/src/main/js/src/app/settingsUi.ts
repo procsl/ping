@@ -27,18 +27,30 @@ export function toolToggleUpdate(tool: ToolConfigView): Record<string, boolean> 
 }
 
 export function mergeSessionUpdate(
-    current: SessionUpdateSource,
+    _current: SessionUpdateSource,
     input: Partial<SessionUpdateInput>,
 ): SessionUpdateInput {
-    const patch: SessionUpdateInput = {
-        agentId: input.agentId !== undefined ? input.agentId : current.agentId,
-        modelId: input.modelId !== undefined ? input.modelId : current.modelId ?? null,
-        modelName: input.modelName !== undefined ? input.modelName : current.modelName ?? null,
-        reasoningEffort: input.reasoningEffort !== undefined
-            ? input.reasoningEffort : current.reasoningEffort ?? "default",
-    };
+    const patch: SessionUpdateInput = {};
+    if (input.agentId !== undefined) {
+        patch.agentId = input.agentId;
+    }
+    if (input.modelId !== undefined) {
+        patch.modelId = input.modelId;
+    }
+    if (input.modelName !== undefined) {
+        patch.modelName = input.modelName;
+    }
+    if (input.reasoningEffort !== undefined) {
+        patch.reasoningEffort = input.reasoningEffort;
+    }
     if (input.toolConfirmations !== undefined) {
         patch.toolConfirmations = input.toolConfirmations;
+    }
+    if (input.title !== undefined) {
+        patch.title = input.title;
+    }
+    if (input.archived !== undefined) {
+        patch.archived = input.archived;
     }
     return patch;
 }

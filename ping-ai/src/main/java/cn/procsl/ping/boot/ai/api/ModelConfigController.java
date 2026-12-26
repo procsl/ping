@@ -1,8 +1,7 @@
 package cn.procsl.ping.boot.ai.api;
 
-import cn.procsl.ping.boot.ai.core.ModelConfigService;
-import cn.procsl.ping.boot.ai.core.ProviderModelService;
-import cn.procsl.ping.boot.ai.core.ServiceException;
+import cn.procsl.ping.boot.ai.model.ModelConfigService;
+import cn.procsl.ping.boot.ai.model.ProviderModelService;
 import cn.procsl.ping.boot.ai.domain.ModelConfig;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,9 +17,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /** 模型配置接口。 */
 @RestController

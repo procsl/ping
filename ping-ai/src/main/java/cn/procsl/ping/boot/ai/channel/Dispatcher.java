@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.channel;
 
-import cn.procsl.ping.boot.ai.core.ServiceException;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.aop.support.AopUtils;

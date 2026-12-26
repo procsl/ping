@@ -1,6 +1,11 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.model.ChatClientFactory;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 
-import cn.procsl.ping.boot.ai.domain.AiFile;
+import cn.procsl.ping.boot.ai.domain.MediaFile;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springaicommunity.session.turn.TurnService;
@@ -24,7 +29,6 @@ import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,7 +58,7 @@ class MultimodalSessionTest {
         SessionService sessions = DefaultSessionService.builder().sessionRepository(repository).build();
         TurnService turns = new TurnService(sessions);
 
-        JpaRepository<AiFile, String> fileRepo = inMemoryFileRepo();
+        JpaRepository<MediaFile, String> fileRepo = inMemoryFileRepo();
         MediaFileService files = new MediaFileService(fileRepo, 10_000_000L, TestMediaQueryGateways.fromRepository(fileRepo));
         byte[] png = new byte[]{0x50, 0x4e, 0x47, 1, 2, 3, 4, 5};
         MediaFileService.FileInfo stored = files.store("cat.png", "image/png", png);
@@ -97,7 +101,7 @@ class MultimodalSessionTest {
         repository.save(Session.builder().id("1").metadata(Map.of("agent", "true")).build());
         SessionService sessions = DefaultSessionService.builder().sessionRepository(repository).build();
         TurnService turns = new TurnService(sessions);
-        JpaRepository<AiFile, String> fileRepo = inMemoryFileRepo();
+        JpaRepository<MediaFile, String> fileRepo = inMemoryFileRepo();
         MediaFileService files = new MediaFileService(fileRepo, 100L, TestMediaQueryGateways.fromRepository(fileRepo));
         SessionManager agent = agent(recordingModel(new CopyOnWriteArrayList<>()), sessions, turns, files);
 
@@ -165,11 +169,11 @@ class MultimodalSessionTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static JpaRepository<AiFile, String> inMemoryFileRepo() {
-        JpaRepository<AiFile, String> repo = mock(JpaRepository.class);
-        Map<String, AiFile> store = new HashMap<>();
-        when(repo.save(any(AiFile.class))).thenAnswer(invocation -> {
-            AiFile file = invocation.getArgument(0);
+    private static JpaRepository<MediaFile, String> inMemoryFileRepo() {
+        JpaRepository<MediaFile, String> repo = mock(JpaRepository.class);
+        Map<String, MediaFile> store = new HashMap<>();
+        when(repo.save(any(MediaFile.class))).thenAnswer(invocation -> {
+            MediaFile file = invocation.getArgument(0);
             store.put(file.getId(), file);
             return file;
         });
@@ -177,7 +181,7 @@ class MultimodalSessionTest {
             Optional.ofNullable(store.get(invocation.getArgument(0, String.class))));
         when(repo.findAllById(any())).thenAnswer(invocation -> {
             Iterable<String> ids = invocation.getArgument(0);
-            List<AiFile> result = new ArrayList<>();
+            List<MediaFile> result = new ArrayList<>();
             for (String id : ids) {
                 if (store.containsKey(id)) {
                     result.add(store.get(id));
@@ -186,10 +190,10 @@ class MultimodalSessionTest {
             return result;
         });
         org.mockito.Mockito.doAnswer(invocation -> {
-            AiFile file = invocation.getArgument(0);
+            MediaFile file = invocation.getArgument(0);
             store.remove(file.getId());
             return null;
-        }).when(repo).delete(any(AiFile.class));
+        }).when(repo).delete(any(MediaFile.class));
         return repo;
     }
 }

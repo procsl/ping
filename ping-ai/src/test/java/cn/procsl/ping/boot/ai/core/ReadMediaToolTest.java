@@ -1,6 +1,10 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.tool.builtin.ReadTool;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.media.MediaHydrationAdvisor;
+import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
 
-import cn.procsl.ping.boot.ai.domain.AiFile;
+import cn.procsl.ping.boot.ai.domain.MediaFile;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -148,7 +152,7 @@ class ReadMediaToolTest {
     }
 
     private static MediaFileService mediaFiles() {
-        JpaRepository<AiFile, String> repo = inMemoryRepo();
+        JpaRepository<MediaFile, String> repo = inMemoryRepo();
         return new MediaFileService(repo, 10_000_000L, TestMediaQueryGateways.fromRepository(repo));
     }
 
@@ -159,18 +163,18 @@ class ReadMediaToolTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static JpaRepository<AiFile, String> inMemoryRepo() {
-        JpaRepository<AiFile, String> repo = mock(JpaRepository.class);
-        Map<String, AiFile> store = new HashMap<>();
-        when(repo.save(any(AiFile.class))).thenAnswer(inv -> {
-            AiFile file = inv.getArgument(0);
+    private static JpaRepository<MediaFile, String> inMemoryRepo() {
+        JpaRepository<MediaFile, String> repo = mock(JpaRepository.class);
+        Map<String, MediaFile> store = new HashMap<>();
+        when(repo.save(any(MediaFile.class))).thenAnswer(inv -> {
+            MediaFile file = inv.getArgument(0);
             store.put(file.getId(), file);
             return file;
         });
         when(repo.findById(anyString())).thenAnswer(inv ->
             Optional.ofNullable(store.get(inv.getArgument(0, String.class))));
         when(repo.findAllById(any())).thenAnswer(inv -> {
-            List<AiFile> list = new ArrayList<>();
+            List<MediaFile> list = new ArrayList<>();
             for (String id : (Iterable<String>) inv.getArgument(0)) {
                 if (store.containsKey(id)) {
                     list.add(store.get(id));

@@ -11,6 +11,7 @@ import {
     createFileApi,
     createMediaAttachmentAdapter,
     createSessionApi,
+    createSettingsApi,
     createThreadListAdapter,
     readAttachmentModelMeta,
     type AgentConfigView,
@@ -21,6 +22,7 @@ import {
     type SessionApi,
     type SessionUpdateInput,
     type SessionView,
+    type SettingsApi,
 } from "../sdk";
 import type { ProviderCatalogGroup } from "../sdk";
 import { WebSocketChannel } from "../channel/websocketChannel";
@@ -30,6 +32,13 @@ import ConfirmDialog from "./ConfirmDialog";
 import ConfigDialog from "./ConfigDialog";
 import SessionConfigDialog from "./SessionConfigDialog";
 import { mergeSessionUpdate } from "./settingsUi";
+import {
+    GLOBAL_SCOPE,
+    SETTING_KEYS,
+    parseAgentId,
+    parseDefaultModelRef,
+    parseReasoningEffort,
+} from "./settings/settingsModel";
 import AgentAvatar from "./AgentAvatar";
 import ThemeSwitcher from "./ThemeSwitcher";
 import { resolveModelDisplayLabel } from "./modelPickerUtils";
@@ -48,6 +57,7 @@ type WorkspaceProps = {
     attachmentAdapter: ReturnType<typeof createMediaAttachmentAdapter>;
     sessionApi: SessionApi;
     configApi: ConfigApi;
+    settingsApi: SettingsApi;
     pool: ThreadSessionPool;
     draftConfigRef: {current: DraftThreadConfig};
     error: string;
@@ -57,6 +67,7 @@ type WorkspaceProps = {
 export default function AgentApp() {
     const sessionApi = useMemo(() => createSessionApi(), []);
     const configApi = useMemo(() => createConfigApi(), []);
+    const settingsApi = useMemo(() => createSettingsApi(), []);
     const fileApi = useMemo(() => createFileApi(), []);
     const channel = useMemo(() => new WebSocketChannel(wsUrl()), []);
     const attachmentAdapter = useMemo(() => createMediaAttachmentAdapter(fileApi), [fileApi]);
@@ -122,6 +133,7 @@ export default function AgentApp() {
                 attachmentAdapter={attachmentAdapter}
                 sessionApi={sessionApi}
                 configApi={configApi}
+                settingsApi={settingsApi}
                 pool={pool}
                 draftConfigRef={draftConfigRef}
                 error={error}
@@ -137,6 +149,7 @@ function AgentWorkspace({
     attachmentAdapter,
     sessionApi,
     configApi,
+    settingsApi,
     pool,
     draftConfigRef,
     error,
@@ -147,15 +160,9 @@ function AgentWorkspace({
     const [models, setModels] = useState<ModelConfigView[]>([]);
     const [catalogGroups, setCatalogGroups] = useState<ProviderCatalogGroup[] | null>(null);
     const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
-    const [selectedModelId, setSelectedModelId] = useState<number | null>(() => {
-        const stored = localStorage.getItem("ping-ai-model");
-        const value = Number(stored ?? "");
-        return stored && Number.isFinite(value) ? value : null;
-    });
-    const [selectedModelName, setSelectedModelName] = useState<string | null>(() =>
-        localStorage.getItem("ping-ai-model") ? localStorage.getItem("ping-ai-model-name") : null);
-    const [reasoningEffort, setReasoningEffort] = useState(
-        () => localStorage.getItem("ping-ai-reasoning") ?? "default");
+    const [selectedModelId, setSelectedModelId] = useState<number | null>(null);
+    const [selectedModelName, setSelectedModelName] = useState<string | null>(null);
+    const [reasoningEffort, setReasoningEffort] = useState("default");
     const [draftConfirmations, setDraftConfirmations] =
         useState<Record<string, boolean> | null>(null);
     const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -208,14 +215,38 @@ function AgentWorkspace({
             if (previous !== null && nextAgents.some(agent => agent.id === previous)) {
                 return previous;
             }
-            const selected = nextAgents.find(agent => agent.defaultAgent) ?? nextAgents[0];
-            return selected?.id ?? null;
+            return null;
         });
     }, [configApi]);
 
     useEffect(() => {
         void loadConfig().catch(cause => onErrorChange(String(cause)));
     }, [loadConfig, onErrorChange]);
+
+    useEffect(() => {
+        if (activeRemoteId) {
+            return;
+        }
+        let cancelled = false;
+        void settingsApi.resolve([GLOBAL_SCOPE]).then(resolved => {
+            if (cancelled) {
+                return;
+            }
+            const values = resolved.values;
+            const defaultAgentId = parseAgentId(values[SETTING_KEYS.agentDefaultId]);
+            const defaultModel = parseDefaultModelRef(values[SETTING_KEYS.modelDefaultRef]);
+            const defaultEffort = parseReasoningEffort(values[SETTING_KEYS.reasoningEffort]);
+            if (defaultAgentId !== null) {
+                setSelectedAgentId(previous => previous ?? defaultAgentId);
+            }
+            setSelectedModelId(previous => previous ?? defaultModel.configId);
+            setSelectedModelName(previous => previous ?? (defaultModel.configId === null ? null : defaultModel.modelName));
+            setReasoningEffort(previous => previous === "default" ? defaultEffort : previous);
+        }).catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [activeRemoteId, settingsApi]);
 
     const fetchCatalog = useCallback(async (refresh?: boolean) => {
         const groups = await configApi.fetchModelCatalog(refresh);
@@ -252,18 +283,6 @@ function AgentWorkspace({
         setSelectedModelId(modelId);
         setSelectedModelName(normalizedName);
         setReasoningEffort(effort);
-        if (modelId === null) {
-            localStorage.removeItem("ping-ai-model");
-            localStorage.removeItem("ping-ai-model-name");
-        } else {
-            localStorage.setItem("ping-ai-model", String(modelId));
-            if (normalizedName) {
-                localStorage.setItem("ping-ai-model-name", normalizedName);
-            } else {
-                localStorage.removeItem("ping-ai-model-name");
-            }
-        }
-        localStorage.setItem("ping-ai-reasoning", effort);
     }, []);
 
     useEffect(() => {
@@ -276,7 +295,6 @@ function AgentWorkspace({
             applyModelState(view.modelId ?? null, view.modelName ?? null, view.reasoningEffort || "default");
             if (view.agentId !== null) {
                 setSelectedAgentId(view.agentId);
-                localStorage.setItem("ping-ai-agent", String(view.agentId));
             }
         }).catch(() => undefined);
         return () => {
@@ -303,7 +321,6 @@ function AgentWorkspace({
             }
             if (saved.agentId !== null) {
                 setSelectedAgentId(saved.agentId);
-                localStorage.setItem("ping-ai-agent", String(saved.agentId));
             }
             return saved;
         });
@@ -318,17 +335,28 @@ function AgentWorkspace({
     }) => {
         const current = modelSettingsRef.current;
         const nextModelId = patch.modelId !== undefined ? patch.modelId : current.modelId;
-        const nextModelName = patch.modelName !== undefined ? patch.modelName : current.modelName;
+        const nextModelName = patch.modelId !== undefined
+            ? (patch.modelId === null ? null : patch.modelName ?? current.modelName)
+            : patch.modelName !== undefined ? patch.modelName : current.modelName;
         const nextEffort = patch.reasoningEffort !== undefined ? patch.reasoningEffort : current.reasoningEffort;
         applyModelState(nextModelId, nextModelName, nextEffort);
         if (!activeRemoteId) {
             return;
         }
-        void saveSessionConfigViaQueue(activeRemoteId, {
-            modelId: nextModelId,
-            modelName: nextModelName,
-            reasoningEffort: nextEffort,
-        }).catch(async cause => {
+        const input: Partial<SessionUpdateInput> = {};
+        if (patch.modelId !== undefined) {
+            input.modelId = patch.modelId;
+            input.modelName = patch.modelId === null ? null : nextModelName;
+        } else if (patch.modelName !== undefined) {
+            input.modelName = patch.modelName;
+        }
+        if (patch.reasoningEffort !== undefined) {
+            input.reasoningEffort = patch.reasoningEffort;
+        }
+        if (Object.keys(input).length === 0) {
+            return;
+        }
+        void saveSessionConfigViaQueue(activeRemoteId, input).catch(async cause => {
             onErrorChange(cause instanceof Error ? cause.message : String(cause));
             try {
                 const actual = await sessionApi.findSession(activeRemoteId);
@@ -342,7 +370,6 @@ function AgentWorkspace({
     const handleComposerAgentChange = useCallback((nextAgentId: number) => {
         setSelectedAgentId(nextAgentId);
         if (!activeRemoteId) {
-            localStorage.setItem("ping-ai-agent", String(nextAgentId));
             return;
         }
         void saveSessionConfigViaQueue(activeRemoteId, {agentId: nextAgentId}).catch(cause => {
@@ -357,7 +384,6 @@ function AgentWorkspace({
 
     const selectAgent = useCallback((id: number) => {
         setSelectedAgentId(id);
-        localStorage.setItem("ping-ai-agent", String(id));
         aui.threads.switchToNewThread();
         setSidebarOpen(false);
     }, [aui]);
@@ -444,20 +470,17 @@ function AgentWorkspace({
         modelName: string | null;
         reasoningEffort: string;
     }) => {
-        if (activeRemoteId) {
-            applyModelState(saved.modelId ?? null, saved.modelName ?? null,
-                saved.reasoningEffort || "default");
-        } else {
+        applyModelState(saved.modelId ?? null, saved.modelName ?? null,
+            saved.reasoningEffort || "default");
+        if (!activeRemoteId) {
             setDraftConfirmations(saved.toolConfirmations ?? null);
         }
         if (saved.agentId !== null) {
             setSelectedAgentId(saved.agentId);
-            localStorage.setItem("ping-ai-agent", String(saved.agentId));
         }
     };
 
     const currentAgent = agents.find(agent => agent.id === selectedAgentId)
-        ?? agents.find(agent => agent.defaultAgent)
         ?? agents[0]
         ?? null;
     const currentModel = models.find(model => model.id === currentAgent?.modelId) ?? null;
@@ -585,6 +608,7 @@ function AgentWorkspace({
             <ConfigDialog
                 open={configOpen}
                 api={configApi}
+                settingsApi={settingsApi}
                 fileApi={fileApi}
                 agents={agents}
                 models={models}
@@ -599,7 +623,11 @@ function AgentWorkspace({
                 models={models}
                 configApi={configApi}
                 sessionApi={sessionApi}
+                settingsApi={settingsApi}
                 initialAgentId={selectedAgentId}
+                initialModelId={selectedModelId}
+                initialModelName={selectedModelName}
+                initialReasoningEffort={reasoningEffort}
                 initialToolConfirmations={draftConfirmations}
                 onClose={() => setSessionConfigOpen(false)}
                 onSaveConfig={saveSessionConfigViaQueue}

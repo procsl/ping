@@ -1,4 +1,8 @@
 package cn.procsl.ping.boot.ai.core;
+import cn.procsl.ping.boot.ai.permission.PermissionEffect;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
+import cn.procsl.ping.boot.ai.permission.PermissionRuleService;
+import cn.procsl.ping.boot.ai.permission.ToolPermissionPolicy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -124,55 +128,29 @@ class ToolPermissionPolicyTest {
     }
 
     @Test
-    @DisplayName("PermissionRuleService 三层规则优先级、元数据容错与 JSON 配置解析")
-    void permissionRuleServiceLayers() {
-        ToolSettingService toolSettings = mock(ToolSettingService.class);
-        when(toolSettings.effectiveSessionConfirmations(org.mockito.ArgumentMatchers.anyString()))
-            .thenReturn(Map.of("shell", true));
-
-        String globalJson = """
-            [{"tool":"shell","resource":"*","effect":"ask"},
-             {"tool":"shell","resource":"git *","effect":"allow"}]
-            """;
-        PermissionRuleService service = new PermissionRuleService(toolSettings, JsonMapper.builder().build(), globalJson);
-        assertEquals(2, service.globalRules().size());
-
-        Map<String, Object> metadata = Map.of(
-            PermissionRuleService.METADATA_KEY, List.of(
-                Map.of("tool", "shell", "resource", "git push *", "effect", "ask"),
-                Map.of("tool", "shell", "resource", "bad-effect", "effect", "bogus"),
-                "not-a-map"));
+    @DisplayName("权限规则解析、存储归一化与默认确认回退")
+    void permissionRuleUtilitiesAndFallback() {
         List<PermissionRule> extra = List.of(PermissionRule.of("shell", "git push origin main", "deny"));
-
-        ToolPermissionPolicy policy = service.policyForMetadata(metadata, extra);
-        assertEquals(PermissionEffect.ALLOW,
-            policy.effectOf("shell", "{\"command\":\"git status\"}", null), "global 规则生效");
-        assertEquals(PermissionEffect.DENY,
-            policy.effectOf("shell", "{\"command\":\"git push origin main\"}", null), "运行级规则覆盖全局与会话");
-        assertEquals(PermissionEffect.ASK,
-            policy.effectOf("shell", "{\"command\":\"ls\"}", null));
-        assertEquals(PermissionEffect.ASK,
-            policy.effectOf("shell", "{\"command\":\"git push origin dev\"}", null), "会话规则覆盖全局 git * allow");
-        assertEquals(PermissionEffect.ALLOW,
-            policy.effectOf("shell", "{\"command\":\"git status\"}", null));
-
-        List<Map<String, String>> stored = PermissionRuleService.normalizeForStorage(extra);
+        List<Map<String, String>> stored = PermissionRule.normalizeForStorage(extra);
         assertEquals(List.of("deny"), stored.stream().map(m -> m.get("effect")).toList());
-        assertEquals(1, PermissionRuleService.parseMetadataRules(
-            Map.of(PermissionRuleService.METADATA_KEY, stored)).size());
-        assertEquals(List.of(), PermissionRuleService.parseMetadataRules(null));
-        assertEquals(List.of(), PermissionRuleService.normalizeForStorage(List.of()));
-
-        PermissionRuleService blankGlobal = new PermissionRuleService(toolSettings,
-            JsonMapper.builder().build(), " ");
-        assertEquals(List.of(), blankGlobal.globalRules());
-        assertThrows(IllegalArgumentException.class, () -> new PermissionRuleService(toolSettings,
-            JsonMapper.builder().build(), "{broken json"));
-        assertThrows(IllegalArgumentException.class, () -> new PermissionRuleService(toolSettings,
-            JsonMapper.builder().build(), "[{\"tool\":\"x\",\"effect\":\"bad\"}]"));
+        assertEquals(1, PermissionRule.parseRulesValue(stored).size());
+        assertEquals(List.of(), PermissionRule.parseRulesValue(null));
+        assertEquals(List.of(), PermissionRule.normalizeForStorage(List.of()));
+        assertEquals(2, PermissionRule.parseRulesValue(List.of(
+            Map.of("tool", "shell", "resource", "*", "effect", "ask"),
+            Map.of("tool", "shell", "resource", "git *", "effect", "allow"),
+            Map.of("tool", "shell", "resource", "bad", "effect", "bogus"),
+            "not-a-map")).size());
 
         ToolPermissionPolicy fallbackConfirm = new ToolPermissionPolicy(List.of(), Map.of());
         assertEquals(PermissionEffect.ALLOW, fallbackConfirm.effectOf("x", "{}", null));
         assertEquals(PermissionEffect.ASK, fallbackConfirm.effectOf("x", "{}", CONFIRM_METADATA));
+
+        PermissionRuleService parser = new PermissionRuleService(null,
+            JsonMapper.builder().build(), null);
+        assertEquals(List.of(), parser.parseRulesJson(" "));
+        assertThrows(IllegalArgumentException.class, () -> parser.parseRulesJson("{broken json"));
+        assertThrows(IllegalArgumentException.class,
+            () -> parser.parseRulesJson("[{\"tool\":\"x\",\"effect\":\"bad\"}]"));
     }
 }

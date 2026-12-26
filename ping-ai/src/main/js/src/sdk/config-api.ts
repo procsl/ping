@@ -193,7 +193,6 @@ type WireAgentConfig = {
     avatar?: string;
     system_prompt?: string;
     model_id?: number | null;
-    default_agent?: boolean;
     created_at: string;
     updated_at: string;
 };
@@ -214,7 +213,6 @@ function toAgentBody(input: AgentConfigInput) {
         avatar: input.avatar,
         system_prompt: input.systemPrompt,
         model_id: input.modelId ?? null,
-        default_agent: input.defaultAgent,
     };
 }
 
@@ -249,7 +247,6 @@ function toAgentConfigView(wire: WireAgentConfig): AgentConfigView {
         avatar: wire.avatar ?? "",
         systemPrompt: wire.system_prompt ?? "",
         modelId: wire.model_id ?? null,
-        defaultAgent: wire.default_agent === true,
         createdAt: wire.created_at,
         updatedAt: wire.updated_at,
     };

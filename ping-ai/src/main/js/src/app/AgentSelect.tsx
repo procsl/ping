@@ -68,7 +68,6 @@ export default function AgentSelect({ agents, value, onChange }: Props) {
                                     {agent.name}
                                 </span>
                             </span>
-                            {agent.defaultAgent && <span className="text-[10px] text-[var(--fg-faint)]">默认</span>}
                             {active && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--fg)]" />}
                         </button>
                     );

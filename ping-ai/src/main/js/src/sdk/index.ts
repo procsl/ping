@@ -15,6 +15,17 @@ export {
     type ConfigApiOptions,
 } from "./config-api";
 export {
+    createSettingsApi,
+    type SettingsApi,
+    type SettingsApiOptions,
+    type SettingDefinitionView,
+    type SettingScopeView,
+    type SettingScopeRef,
+    type SettingResolvedView,
+    type SettingValuesView,
+    type SettingValuesPatch,
+} from "./settings-api";
+export {
     createJsonRequester,
     SessionApiError,
     type FetchLike,

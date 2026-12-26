@@ -82,7 +82,7 @@ class SettingsControllerTest {
         assertEquals(2, scopes.get(2).get("sort_order"));
 
         Map<String, Object> put = rest.put()
-            .uri("/v1/ai/settings/{sys}/values/{key}?scope=session&scope_id=s1",
+            .uri("/v1/ai/settings/{sys}/scopes/session/values/{key}?scope_id=s1",
                 "rest_sys", "demo.limit")
             .contentType(MediaType.APPLICATION_JSON)
             .body(Map.of("value", 99))
@@ -92,7 +92,7 @@ class SettingsControllerTest {
         assertEquals(99, ((Map<String, Object>) put.get("values")).get("demo.limit"));
 
         Map<String, Object> patched = rest.patch()
-            .uri("/v1/ai/settings/{sys}/values?scope=session&scope_id=s1", "rest_sys")
+            .uri("/v1/ai/settings/{sys}/scopes/session/values?scope_id=s1", "rest_sys")
             .contentType(MediaType.APPLICATION_JSON)
             .body(Map.of("values", Map.of("demo.flag", true), "clear", List.of("demo.limit")))
             .retrieve()
@@ -102,27 +102,27 @@ class SettingsControllerTest {
         assertEquals(true, patchedValues.get("demo.flag"));
         assertTrue(!patchedValues.containsKey("demo.limit"));
 
-        Map<String, Object> effective = rest.get()
-            .uri("/v1/ai/settings/{sys}/effective?scope=global&scope_id=&scope=project&scope_id=p1&scope=session&scope_id=s1",
+        Map<String, Object> resolved = rest.get()
+            .uri("/v1/ai/settings/{sys}/resolved-values?scope=global&scope_id=&scope=project&scope_id=p1&scope=session&scope_id=s1",
                 "rest_sys")
             .retrieve()
             .body(Map.class);
-        assertNotNull(effective);
-        Map<String, Object> effectiveValues = (Map<String, Object>) effective.get("effective");
-        assertEquals(true, effectiveValues.get("demo.flag"));
-        assertEquals(10, effectiveValues.get("demo.limit"));
-        assertEquals("session", ((Map<String, Object>) effective.get("sources")).get("demo.flag"));
-        assertEquals("default", ((Map<String, Object>) effective.get("sources")).get("demo.limit"));
+        assertNotNull(resolved);
+        Map<String, Object> resolvedValues = (Map<String, Object>) resolved.get("values");
+        assertEquals(true, resolvedValues.get("demo.flag"));
+        assertEquals(10, resolvedValues.get("demo.limit"));
+        assertEquals("session", ((Map<String, Object>) resolved.get("sources")).get("demo.flag"));
+        assertEquals("default", ((Map<String, Object>) resolved.get("sources")).get("demo.limit"));
 
         ResponseEntity<Void> deleted = rest.delete()
-            .uri("/v1/ai/settings/{sys}/values/{key}?scope=session&scope_id=s1",
+            .uri("/v1/ai/settings/{sys}/scopes/session/values/{key}?scope_id=s1",
                 "rest_sys", "demo.flag")
             .retrieve()
             .toBodilessEntity();
         assertEquals(HttpStatus.NO_CONTENT, deleted.getStatusCode());
 
         Map<String, Object> values = rest.get()
-            .uri("/v1/ai/settings/{sys}/values?scope=session&scope_id=s1", "rest_sys")
+            .uri("/v1/ai/settings/{sys}/scopes/session/values?scope_id=s1", "rest_sys")
             .retrieve()
             .body(Map.class);
         assertNotNull(values);
@@ -143,7 +143,7 @@ class SettingsControllerTest {
         RestClientResponseException invalidKey = assertThrows(
             RestClientResponseException.class,
             () -> rest.put()
-                .uri("/v1/ai/settings/{sys}/values/{key}?scope=session&scope_id=s1",
+                .uri("/v1/ai/settings/{sys}/scopes/session/values/{key}?scope_id=s1",
                     "rest_validation", "Bad.Key")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("value", "x"))
@@ -154,7 +154,7 @@ class SettingsControllerTest {
         RestClientResponseException invalidValue = assertThrows(
             RestClientResponseException.class,
             () -> rest.put()
-                .uri("/v1/ai/settings/{sys}/values/{key}?scope=session&scope_id=s1",
+                .uri("/v1/ai/settings/{sys}/scopes/session/values/{key}?scope_id=s1",
                     "rest_validation", "demo.limit")
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("value", "not-number"))

@@ -1,5 +1,21 @@
 package cn.procsl.ping.boot.ai.core;
 
+import cn.procsl.ping.boot.ai.runtime.RuntimeSnapshot;
+
+import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.run.AgentRunService;
+import cn.procsl.ping.boot.ai.model.ChatClientFactory;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
+import cn.procsl.ping.boot.ai.permission.PermissionRuleService;
+import cn.procsl.ping.boot.ai.permission.ToolPermissionPolicy;
+import cn.procsl.ping.boot.ai.tool.ToolCallingManagerProvider;
+import cn.procsl.ping.boot.ai.tool.ToolErrors;
+import cn.procsl.ping.boot.ai.tool.ToolRegistry;
+import cn.procsl.ping.boot.ai.tool.ToolSettingService;
+import cn.procsl.ping.boot.ai.common.ServiceException;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -7,7 +23,6 @@ import org.springaicommunity.session.turn.TurnService;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -21,7 +36,6 @@ import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionRepository;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.support.ToolCallbacks;
-import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.tool.observation.ToolCallingObservationConvention;
@@ -410,11 +424,35 @@ class AgentRunServiceTest {
             ToolSettingService toolSettings = mock(ToolSettingService.class);
             when(toolSettings.effectiveSessionConfirmations(anyString())).thenReturn(Map.of());
             when(toolSettings.sessionOverrides(anyString())).thenReturn(Map.of());
-            sessionManager = new SessionManager(sessions, turns, chatClients, null,
-                toolSettings, repository, null, null, null);
+            java.util.Map<String, java.util.Map<String, Object>> sessionSettings = new java.util.HashMap<>();
+            RuntimeSettingsResolver runtimeSettings = mock(RuntimeSettingsResolver.class);
+            when(runtimeSettings.resolve(anyString())).thenAnswer(inv -> {
+                String sid = inv.getArgument(0);
+                java.util.Map<String, Object> overrides = sessionSettings.getOrDefault(sid, Map.of());
+                return new RuntimeSnapshot(null, null, null, Map.of(),
+                    PermissionRule.parseRulesValue(
+                        overrides.get(cn.procsl.ping.boot.ai.config.AgentSettingKeys.PERMISSIONS_RULES)));
+            });
+            when(runtimeSettings.resolveDefault()).thenReturn(
+                new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
+            when(runtimeSettings.sessionOverrides(anyString())).thenAnswer(inv ->
+                sessionSettings.getOrDefault(inv.getArgument(0), Map.of()));
+            when(runtimeSettings.globalOverrides()).thenReturn(Map.of());
+            org.mockito.Mockito.doAnswer(inv -> {
+                String sid = inv.getArgument(0);
+                Map<String, Object> values = inv.getArgument(1);
+                List<String> clear = inv.getArgument(2);
+                Map<String, Object> current = new java.util.HashMap<>(
+                    sessionSettings.getOrDefault(sid, Map.of()));
+                current.putAll(values);
+                clear.forEach(current::remove);
+                sessionSettings.put(sid, current);
+                return null;
+            }).when(runtimeSettings).writeSession(anyString(), any(), any());
             permissionRules = new PermissionRuleService(
-                toolSettings, JsonMapper.builder().build(), "");
-            sessionManager.setPermissionRuleService(permissionRules);
+                toolSettings, JsonMapper.builder().build(), runtimeSettings);
+            sessionManager = new SessionManager(sessions, turns, chatClients, null,
+                toolSettings, repository, null, null, null, permissionRules, runtimeSettings);
             runService = new AgentRunService(sessionManager, permissionRules, Duration.ofSeconds(20));
         }
     }

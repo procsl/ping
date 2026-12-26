@@ -1,10 +1,15 @@
 package cn.procsl.ping.boot.ai.api;
+import cn.procsl.ping.boot.ai.session.SessionUpdate;
+import cn.procsl.ping.boot.ai.turn.SessionState;
+import cn.procsl.ping.boot.ai.session.SessionConfig;
+import cn.procsl.ping.boot.ai.session.HistoryItem;
+import cn.procsl.ping.boot.ai.session.Usage;
+import cn.procsl.ping.boot.ai.session.Page;
 
-import cn.procsl.ping.boot.ai.core.InboxItem;
-import cn.procsl.ping.boot.ai.core.MediaFileService;
-import cn.procsl.ping.boot.ai.core.ServiceException;
-import cn.procsl.ping.boot.ai.core.SessionManager;
-import cn.procsl.ping.boot.ai.core.ToolResultMapper;
+import cn.procsl.ping.boot.ai.session.InboxItem;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.tool.ToolResultMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -33,7 +38,6 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
@@ -62,7 +66,7 @@ public class SessionController {
         int size = Math.min(Math.max(limit, 1), 100);
         int pageOffset = (int) Math.min((long) pageNumber * size, Integer.MAX_VALUE);
 
-        SessionManager.Page result =
+        Page result =
             sessions.findAgentSessions(pageOffset, size);
         List<SessionView> all = result.items().stream()
             .map(this::view)
@@ -124,7 +128,7 @@ public class SessionController {
     }
 
     @GetMapping("/{sessionId}/state")
-    public SessionManager.SessionState getSessionState(@PathVariable String sessionId) {
+    public SessionState getSessionState(@PathVariable String sessionId) {
         return sessions.state(sessionId);
     }
 
@@ -162,7 +166,7 @@ public class SessionController {
         JsonNode confirmationsNode = body == null ? null : body.get("tool_confirmations");
         Map<String, Boolean> confirmations = confirmationsNode == null || confirmationsNode.isNull()
             ? null : json.convertValue(confirmationsNode, CONFIRMATIONS_TYPE);
-        return view(sessions.updateSession(sessionId, new SessionManager.SessionUpdate(
+        return view(sessions.updateSession(sessionId, new SessionUpdate(
             provided,
             textValue(body, "title"),
             longValue(textNode(body, "agent_id")),
@@ -237,7 +241,7 @@ public class SessionController {
             .toList();
     }
 
-    private MessageView viewHistory(SessionManager.HistoryItem item) {
+    private MessageView viewHistory(HistoryItem item) {
         if (item.isError()) {
             String message = item.errorMessage();
             if (message == null || message.isBlank()) {
@@ -248,7 +252,7 @@ public class SessionController {
                 List.of(), false, List.of(), List.of(), item.timestamp(), null, List.of());
         }
         if (item.isUsage()) {
-            SessionManager.Usage usage = item.usage();
+            Usage usage = item.usage();
             return new MessageView(item.id(), "usage", "", null,
                 List.of(), false, List.of(), List.of(), item.timestamp(),
                 new UsageView(usage.promptTokens(), usage.completionTokens(),
@@ -257,7 +261,7 @@ public class SessionController {
         return viewMessage(item);
     }
 
-    private MessageView viewMessage(SessionManager.HistoryItem item) {
+    private MessageView viewMessage(HistoryItem item) {
         Message message = item.message();
         return new MessageView(
             item.id(),
@@ -340,7 +344,7 @@ public class SessionController {
     }
 
     private SessionView view(Session session) {
-        SessionManager.SessionConfig config = sessions.sessionConfig(session);
+        SessionConfig config = sessions.sessionConfig(session);
         return new SessionView(
             session.id(),
             title(session),

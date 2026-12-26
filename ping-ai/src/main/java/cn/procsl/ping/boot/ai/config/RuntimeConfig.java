@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.config;
 
-import cn.procsl.ping.boot.ai.core.ToolErrors;
+import cn.procsl.ping.boot.ai.tool.ToolErrors;
 import org.springaicommunity.session.turn.TurnService;
 import org.springframework.ai.session.DefaultSessionService;
 import org.springframework.ai.session.SessionRepository;

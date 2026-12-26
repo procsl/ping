@@ -1,0 +1,208 @@
+package cn.procsl.ping.boot.ai.runtime;
+
+import cn.procsl.ping.boot.ai.config.AgentSettingKeys;
+import cn.procsl.ping.boot.ai.agent.AgentConfigService;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
+import cn.procsl.ping.boot.ai.domain.AgentConfig;
+import cn.procsl.ping.boot.setting.Settings;
+import cn.procsl.ping.boot.setting.SettingsFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+@Component
+public class RuntimeSettingsResolver {
+
+    private final Settings settings;
+    private final AgentConfigService agents;
+    private final String workspaceRoot;
+
+    public RuntimeSettingsResolver(SettingsFactory factory,
+                                   AgentConfigService agents,
+                                   @Value("${ping.ai.workspace-root:..}") String workspaceRoot) {
+        this.settings = factory.open(AgentSettingKeys.SYSTEM);
+        this.agents = agents;
+        this.workspaceRoot = workspaceRoot;
+    }
+
+    public RuntimeSnapshot resolve(String sessionId) {
+        return toSnapshot(settings.resolve(sessionScopes(sessionId)), combinedRules(sessionId));
+    }
+
+    public RuntimeSnapshot resolveDefault() {
+        Settings.ResolvedView view = settings.resolve(defaultScopes());
+        return toSnapshot(view, PermissionRule.parseRulesValue(
+            view.values().get(AgentSettingKeys.PERMISSIONS_RULES)));
+    }
+
+    public List<Settings.ScopeRef> sessionScopes(String sessionId) {
+        return List.of(
+            new Settings.ScopeRef(AgentSettingKeys.SCOPE_GLOBAL, ""),
+            new Settings.ScopeRef(AgentSettingKeys.SCOPE_PROJECT, projectId()),
+            new Settings.ScopeRef(AgentSettingKeys.SCOPE_SESSION, sessionId));
+    }
+
+    public List<Settings.ScopeRef> defaultScopes() {
+        return List.of(
+            new Settings.ScopeRef(AgentSettingKeys.SCOPE_GLOBAL, ""),
+            new Settings.ScopeRef(AgentSettingKeys.SCOPE_PROJECT, projectId()));
+    }
+
+    public Map<String, Object> sessionOverrides(String sessionId) {
+        return settings.values(new Settings.ScopeRef(AgentSettingKeys.SCOPE_SESSION, sessionId)).values();
+    }
+
+    public Map<String, Object> globalOverrides() {
+        return settings.values(new Settings.ScopeRef(AgentSettingKeys.SCOPE_GLOBAL, "")).values();
+    }
+
+    public void writeGlobal(Map<String, Object> values, List<String> clear) {
+        if ((values == null || values.isEmpty()) && (clear == null || clear.isEmpty())) {
+            return;
+        }
+        settings.write(new Settings.Write(
+            new Settings.ScopeRef(AgentSettingKeys.SCOPE_GLOBAL, ""),
+            values == null ? Map.of() : values,
+            clear == null ? List.of() : clear));
+    }
+
+    public void writeSession(String sessionId, Map<String, Object> values, List<String> clear) {
+        if ((values == null || values.isEmpty()) && (clear == null || clear.isEmpty())) {
+            return;
+        }
+        settings.write(new Settings.Write(
+            new Settings.ScopeRef(AgentSettingKeys.SCOPE_SESSION, sessionId),
+            values == null ? Map.of() : values,
+            clear == null ? List.of() : clear));
+    }
+
+    public void clearSession(String sessionId) {
+        Map<String, Object> overrides = sessionOverrides(sessionId);
+        if (!overrides.isEmpty()) {
+            settings.write(new Settings.Write(
+                new Settings.ScopeRef(AgentSettingKeys.SCOPE_SESSION, sessionId),
+                Map.of(), List.copyOf(overrides.keySet())));
+        }
+    }
+
+    public String projectId() {
+        if (workspaceRoot == null || workspaceRoot.isBlank()) {
+            return "";
+        }
+        return Path.of(workspaceRoot).toAbsolutePath().normalize().toString();
+    }
+
+    private RuntimeSnapshot toSnapshot(Settings.ResolvedView view, List<PermissionRule> rules) {
+        Map<String, Object> effective = view.values();
+        Long agentId = normalizeAgentId(longValue(effective.get(AgentSettingKeys.AGENT_DEFAULT_ID)));
+        ModelRef modelRef = modelRef(effective.get(AgentSettingKeys.MODEL_DEFAULT_REF));
+        String effort = normalizeEffort(effective.get(AgentSettingKeys.REASONING_EFFORT));
+        Map<String, Boolean> confirmations = booleanMap(
+            effective.get(AgentSettingKeys.TOOLS_CONFIRMATIONS));
+        return new RuntimeSnapshot(agentId, modelRef, effort, confirmations, rules);
+    }
+
+    private List<PermissionRule> combinedRules(String sessionId) {
+        List<PermissionRule> rules = new java.util.ArrayList<>();
+        rules.addAll(PermissionRule.parseRulesValue(
+            globalOverrides().get(AgentSettingKeys.PERMISSIONS_RULES)));
+        rules.addAll(PermissionRule.parseRulesValue(
+            sessionOverrides(sessionId).get(AgentSettingKeys.PERMISSIONS_RULES)));
+        return List.copyOf(rules);
+    }
+
+    private Long normalizeAgentId(Long configured) {
+        if (configured != null && agents.findOrNull(configured) != null) {
+            return configured;
+        }
+        AgentConfig first = agents.findFirst();
+        return first == null ? null : first.getId();
+    }
+
+    public static Map<String, Object> modelRefValue(Long configId, String modelName) {
+        Map<String, Object> value = new LinkedHashMap<>();
+        if (configId != null) {
+            value.put("config_id", configId);
+        }
+        if (modelName != null && !modelName.isBlank()) {
+            value.put("model_name", modelName);
+        }
+        return value;
+    }
+
+    private static Long longValue(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Long.valueOf(value.toString());
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
+    private static String normalizeEffort(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String effort = value.toString().trim();
+        if (effort.isBlank() || "default".equalsIgnoreCase(effort)) {
+            return null;
+        }
+        return effort;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ModelRef modelRef(Object value) {
+        if (!(value instanceof Map<?, ?> map)) {
+            return null;
+        }
+        Map<String, Object> source = (Map<String, Object>) map;
+        Long configId = longValue(source.get("config_id"));
+        Object name = source.get("model_name");
+        String modelName = name == null || name.toString().isBlank() ? null : name.toString();
+        if (configId == null && modelName == null) {
+            return null;
+        }
+        return new ModelRef(configId, modelName);
+    }
+
+    private static Map<String, Boolean> booleanMap(Object raw) {
+        if (!(raw instanceof Map<?, ?> map)) {
+            return Map.of();
+        }
+        Map<String, Boolean> result = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() == null) {
+                continue;
+            }
+            Boolean value = booleanValue(entry.getValue());
+            if (value != null) {
+                result.put(entry.getKey().toString(), value);
+            }
+        }
+        return result;
+    }
+
+    private static Boolean booleanValue(Object value) {
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        if (value instanceof String text) {
+            if ("true".equalsIgnoreCase(text)) {
+                return true;
+            }
+            if ("false".equalsIgnoreCase(text)) {
+                return false;
+            }
+        }
+        return null;
+    }
+}

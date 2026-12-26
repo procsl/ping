@@ -1,7 +1,8 @@
 package cn.procsl.ping.boot.ai.api;
 
 import cn.procsl.ping.boot.ai.channel.Mapping;
-import cn.procsl.ping.boot.ai.core.AgentSettings;
+import cn.procsl.ping.boot.ai.channel.PathVariable;
+import cn.procsl.ping.boot.setting.SettingService;
 import cn.procsl.ping.boot.setting.Settings;
 import org.springframework.stereotype.Component;
 
@@ -11,55 +12,75 @@ import java.util.Map;
 @Component
 public class SettingsChannel {
 
-    private final Settings settings;
+    private final SettingService settings;
 
-    public SettingsChannel(AgentSettings agentSettings) {
-        this.settings = agentSettings.settings();
+    public SettingsChannel(SettingService settings) {
+        this.settings = settings;
     }
 
-    @Mapping(value = "/v1/ai/settings/definitions", method = "GET")
-    public List<Settings.DefinitionView> definitions() {
-        return settings.schema();
+    @Mapping("/v1/ai/settings/{system}/definitions")
+    public List<Settings.DefinitionView> definitions(@PathVariable("system") String system) {
+        return settings.definitions(system);
     }
 
-    @Mapping(value = "/v1/ai/settings/scopes", method = "GET")
-    public List<Settings.ScopeView> scopes() {
-        return settings.scopes();
+    @Mapping("/v1/ai/settings/{system}/scopes")
+    public List<Settings.ScopeView> scopes(@PathVariable("system") String system) {
+        return settings.scopes(system);
     }
 
-    @Mapping(value = "/v1/ai/settings/effective", method = "POST")
-    public Settings.View effective(EffectiveRequest request) {
-        List<Settings.ScopeRef> scopes = request == null || request.scopes() == null
-            ? List.of() : request.scopes();
-        return settings.effective(scopes);
+    @Mapping(value = "/v1/ai/settings/{system}/resolved-values", method = "POST")
+    public Settings.ResolvedView resolvedValues(@PathVariable("system") String system,
+                                                ResolveRequest request) {
+        return settings.resolve(system, request == null || request.scopes() == null
+            ? List.of() : request.scopes());
     }
 
-    @Mapping(value = "/v1/ai/settings/values", method = "GET")
-    public Settings.ValuesView values(ScopeRequest request) {
-        if (request == null || request.scope() == null) {
-            throw new IllegalArgumentException("scope 不能为空");
-        }
-        return settings.values(request.scope());
+    @Mapping("/v1/ai/settings/{system}/scopes/{scope}/values")
+    public Settings.ValuesView values(@PathVariable("system") String system,
+                                      @PathVariable("scope") String scope,
+                                      ScopeIdRequest request) {
+        return settings.values(system, scope, request == null ? null : request.scopeId());
     }
 
-    @Mapping(value = "/v1/ai/settings/values", method = "PUT")
-    public Settings.ValuesView write(WriteRequest request) {
-        if (request == null || request.scope() == null) {
-            throw new IllegalArgumentException("scope 不能为空");
-        }
-        settings.write(new Settings.Write(request.scope(),
-            request.values() == null ? Map.of() : request.values(),
-            request.clear() == null ? List.of() : request.clear()));
-        return settings.values(request.scope());
+    @Mapping(value = "/v1/ai/settings/{system}/scopes/{scope}/values", method = "PATCH")
+    public Settings.ValuesView patchValues(@PathVariable("system") String system,
+                                           @PathVariable("scope") String scope,
+                                           WriteRequest request) {
+        return settings.patchValues(system, scope,
+            request == null ? null : request.scopeId(),
+            request == null ? Map.of() : request.values(),
+            request == null ? List.of() : request.clear());
     }
 
-    public record EffectiveRequest(List<Settings.ScopeRef> scopes) {
+    @Mapping(value = "/v1/ai/settings/{system}/scopes/{scope}/values/{key}", method = "PUT")
+    public Settings.ValuesView putValue(@PathVariable("system") String system,
+                                        @PathVariable("scope") String scope,
+                                        @PathVariable("key") String key,
+                                        ValueRequest request) {
+        return settings.putValue(system, scope,
+            request == null ? null : request.scopeId(),
+            key, request == null ? null : request.value());
     }
 
-    public record ScopeRequest(Settings.ScopeRef scope) {
+    @Mapping(value = "/v1/ai/settings/{system}/scopes/{scope}/values/{key}", method = "DELETE")
+    public void deleteValue(@PathVariable("system") String system,
+                            @PathVariable("scope") String scope,
+                            @PathVariable("key") String key,
+                            ScopeIdRequest request) {
+        settings.deleteValue(system, scope,
+            request == null ? null : request.scopeId(), key);
     }
 
-    public record WriteRequest(Settings.ScopeRef scope, Map<String, Object> values,
+    public record ResolveRequest(List<Settings.ScopeRef> scopes) {
+    }
+
+    public record ScopeIdRequest(String scopeId) {
+    }
+
+    public record WriteRequest(String scopeId, Map<String, Object> values,
                                List<String> clear) {
+    }
+
+    public record ValueRequest(String scopeId, Object value) {
     }
 }

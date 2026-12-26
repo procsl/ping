@@ -1,7 +1,8 @@
 package cn.procsl.ping.boot.ai.api;
+import cn.procsl.ping.boot.ai.domain.MediaFile;
 
-import cn.procsl.ping.boot.ai.core.MediaFileService;
-import cn.procsl.ping.boot.ai.core.ServiceException;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -18,7 +19,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -26,9 +26,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /** 文件资源 REST 接口：上传、元数据查询、下载（支持 Range）与删除。 */
 @RestController
@@ -64,7 +62,7 @@ public class MediaFileController {
         @PathVariable String fileId,
         @RequestParam(defaultValue = "false") boolean download,
         @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader) {
-        cn.procsl.ping.boot.ai.domain.AiFile entity = files.find(fileId);
+        cn.procsl.ping.boot.ai.domain.MediaFile entity = files.find(fileId);
         byte[] data = entity.getData();
         long total = data.length;
 

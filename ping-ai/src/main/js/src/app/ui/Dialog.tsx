@@ -23,6 +23,7 @@ type ShellProps = {
     describedBy?: string;
     className: string;
     mobileSheet?: boolean;
+    fullscreenOnMobile?: boolean;
     busy?: boolean;
     initialFocusRef?: RefObject<HTMLElement | null>;
     children: ReactNode;
@@ -37,6 +38,7 @@ export function ModalShell({
     describedBy,
     className,
     mobileSheet = true,
+    fullscreenOnMobile = false,
     busy = false,
     initialFocusRef,
     children,
@@ -129,9 +131,16 @@ export function ModalShell({
         return null;
     }
 
-    const alignment = mobileSheet
-        ? "items-end justify-center sm:items-center sm:p-4"
-        : "items-center justify-center p-4";
+    const alignment = fullscreenOnMobile
+        ? "items-stretch justify-center p-0 sm:items-center sm:p-4"
+        : mobileSheet
+            ? "items-end justify-center sm:items-center sm:p-4"
+            : "items-center justify-center p-4";
+    const surface = fullscreenOnMobile
+        ? "border-0 sm:border sm:border-[var(--border)] rounded-none sm:rounded-[12px]"
+        : mobileSheet
+            ? "border border-[var(--border)] rounded-t-[14px] sm:rounded-[12px]"
+            : "border border-[var(--border)] rounded-[12px]";
 
     return createPortal(
         <div
@@ -154,11 +163,7 @@ export function ModalShell({
                 aria-label={ariaLabel}
                 aria-labelledby={labelledBy}
                 aria-describedby={describedBy}
-                className={`confirm-dialog flex w-full flex-col overflow-hidden border border-[var(--border)] bg-[var(--bg-surface)] text-[var(--fg)] shadow-[var(--shadow)] outline-none ${
-                    mobileSheet
-                        ? "rounded-t-[14px] sm:rounded-[12px]"
-                        : "rounded-[12px]"
-                } ${className}`}
+                className={`confirm-dialog flex w-full flex-col overflow-hidden bg-[var(--bg-surface)] text-[var(--fg)] shadow-[var(--shadow)] outline-none ${surface} ${className}`}
             >
                 {children}
             </div>
@@ -247,7 +252,7 @@ export function Dialog({
                 {children}
             </div>
             {footer && (
-                <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--bg-deep)] px-4 py-3 sm:px-5">
+                <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--bg-deep)] px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-3">
                     {footer}
                 </footer>
             )}
