@@ -87,8 +87,23 @@ export type SessionView = {
     id: string;
     title: string;
     agentId: number | null;
+    modelId?: number | null;
+    modelName?: string | null;
+    reasoningEffort?: string | null;
+    toolConfirmations?: Record<string, boolean>;
+    archived?: boolean;
     createdAt: string;
     expiresAt: string | null;
+};
+
+export type SessionUpdateInput = {
+    title?: string;
+    agentId?: number | null;
+    modelId?: number | null;
+    modelName?: string | null;
+    reasoningEffort?: string | null;
+    toolConfirmations?: Record<string, boolean> | null;
+    archived?: boolean;
 };
 
 export type ModelConfigView = {

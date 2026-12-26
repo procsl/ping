@@ -232,8 +232,12 @@ function createApi(overrides: Partial<SessionApi>): SessionApi {
     return {
         findSessions: async () => ({total: 0, items: []}),
         createSession: async () => ({id: "s1", title: "新会话", agentId: null, createdAt: "", expiresAt: null}),
-        findSessionConfig: async () => ({agentId: null, toolConfirmations: {}}),
-        updateSessionConfig: async () => ({agentId: null, toolConfirmations: {}}),
+        updateSession: async (id: string, patch: Record<string, unknown> = {}) => ({
+            id, title: (patch.title as string) ?? "新会话",
+            agentId: (patch.agentId as number | null) ?? null,
+            modelId: (patch.modelId as number | null) ?? null,
+            createdAt: "", expiresAt: null,
+        }),
         findSession: async () => ({id: "s1", title: "新会话", agentId: null, createdAt: "", expiresAt: null}),
         deleteSession: async () => undefined,
         branchSession: async () => ({id: "b1", title: "分支", agentId: null, createdAt: "", expiresAt: null}),
@@ -748,42 +752,127 @@ test("SessionManager.chat 发送 file_ids 并保留乐观附件展示", async ()
     }
 });
 
-test("session-api 会话模型与思考等级配置按 snake_case 传输与解析", async () => {
+test("session-api Cloud 会话资源支持部分更新与显式 null 清除并按 snake_case 解析", async () => {
     const {createSessionApi} = await import("../../main/js/src/sdk/session-api");
-    const bodies: unknown[] = [];
-    const fakeFetch = (async (_input: unknown, init?: RequestInit) => {
-        if (init?.method === "PUT") {
-            bodies.push(JSON.parse(String(init.body)));
-        }
+    const requests: Array<{url: string; method?: string; body?: unknown}> = [];
+    const fakeFetch = (async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+        requests.push({url, method: init?.method, body});
         return new Response(JSON.stringify({
+            id: "s1",
+            title: body?.title ?? "原标题",
             agent_id: 3,
-            model_id: 8,
-            model_name: "nvidia/nemotron-3.5-super-vl",
+            model_id: body && "model_id" in body ? body.model_id : 8,
+            model_name: body && "model_name" in body ? body.model_name : "nvidia/nemotron-3.5-super-vl",
             reasoning_effort: "medium",
             tool_confirmations: {shell: true},
+            archived: false,
+            created_at: "2026-01-01T00:00:00Z",
+            expires_at: null,
         }), {status: 200, headers: {"Content-Type": "application/json"}});
     }) as unknown as typeof fetch;
 
     const api = createSessionApi({fetch: fakeFetch});
-    const loaded = await api.findSessionConfig("s1");
-    assert.equal(loaded.modelId, 8);
-    assert.equal(loaded.modelName, "nvidia/nemotron-3.5-super-vl");
-    assert.equal(loaded.reasoningEffort, "medium");
-
-    await api.updateSessionConfig("s1", {
-        agentId: 3,
-        modelId: 8,
-        modelName: "nvidia/nemotron-3.5-super-vl",
-        reasoningEffort: "xhigh",
-        toolConfirmations: null,
+    const partial = await api.updateSession("s1", {title: "新标题", modelId: null});
+    assert.equal(partial.title, "新标题");
+    assert.equal(partial.modelId, null);
+    assert.deepEqual(requests[0], {
+        url: "/v1/ai/sessions/s1",
+        method: "PUT",
+        body: {title: "新标题", model_id: null},
     });
-    assert.deepEqual(bodies, [{
-        agent_id: 3,
-        model_id: 8,
-        model_name: "nvidia/nemotron-3.5-super-vl",
-        tool_confirmations: null,
-        reasoning_effort: "xhigh",
-    }]);
+
+    const fetched = await api.findSession("s1");
+    assert.equal(fetched.modelId, 8);
+    assert.equal(fetched.modelName, "nvidia/nemotron-3.5-super-vl");
+    assert.deepEqual(fetched.toolConfirmations, {shell: true});
+    assert.equal(requests[1].url, "/v1/ai/sessions/s1");
+});
+
+test("thread-list-adapter 全量走 Cloud 资源接口：分页游标、initialize 草稿配置、rename 与 generateTitle", async () => {
+    const {createSessionApi} = await import("../../main/js/src/sdk/session-api");
+    const {createThreadListAdapter} = await import("../../main/js/src/sdk/thread-list-adapter");
+    const {AssistantMessageStream} = await import("assistant-stream");
+    const calls: Array<{url: string; method: string; body?: Record<string, unknown>}> = [];
+
+    const baseWire = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
+        id, title, agent_id: 1, model_id: null, model_name: null, reasoning_effort: null,
+        tool_confirmations: {}, archived: false,
+        created_at: "2026-01-01T00:00:00Z", expires_at: null, ...extra,
+    });
+    const fakeFetch = (async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+        calls.push({url, method, body});
+        if (url.startsWith("/v1/ai/sessions?")) {
+            const items = url.includes("offset=2")
+                ? [baseWire("s3", "第三页会话")]
+                : [baseWire("s1", "新会话"), baseWire("s2", "已命名", {archived: true})];
+            return new Response(JSON.stringify({total: 51, items}),
+                {status: 200, headers: {"Content-Type": "application/json"}});
+        }
+        if (url === "/v1/ai/sessions" && method === "POST") {
+            return new Response(JSON.stringify(baseWire("created-1", body?.title as string ?? "新会话", {
+                agent_id: body?.agent_id, model_id: body?.model_id,
+                model_name: body?.model_name, reasoning_effort: body?.reasoning_effort,
+            })), {status: 201, headers: {"Content-Type": "application/json"}});
+        }
+        if (url.endsWith("/title/generate") && method === "POST") {
+            return new Response(JSON.stringify(baseWire("s1", "自动生成的标题")),
+                {status: 200, headers: {"Content-Type": "application/json"}});
+        }
+        if (url.includes("/v1/ai/sessions/") && method === "PUT") {
+            const id = url.split("/").pop()!;
+            return new Response(JSON.stringify(baseWire(id, (body?.title as string) ?? "新标题", {
+                ...(body ?? {}),
+            })), {status: 200, headers: {"Content-Type": "application/json"}});
+        }
+        throw new Error("未预期的请求: " + method + " " + url);
+    }) as unknown as typeof fetch;
+
+    const errors: string[] = [];
+    const adapter = createThreadListAdapter({
+        sessionApi: createSessionApi({fetch: fakeFetch}),
+        getDraftConfig: () => ({agentId: 7, modelId: 9, modelName: "draft-model", reasoningEffort: "high"}),
+        onError: e => errors.push(String(e)),
+    });
+
+    const firstPage = await adapter.list();
+    assert.equal(firstPage.threads[0].title, undefined, "默认标题映射为未命名以触发框架自动标题");
+    assert.equal(firstPage.threads[1].status, "archived");
+    assert.equal(firstPage.nextCursor, "2");
+    await adapter.list({after: firstPage.nextCursor});
+    assert.ok(calls.some(c => c.url.includes("offset=2")));
+
+    const init = await adapter.initialize("local-1");
+    assert.equal(init.remoteId, "created-1");
+    const createCall = calls.find(c => c.method === "POST" && c.url === "/v1/ai/sessions")!;
+    assert.deepEqual(createCall.body, {
+        title: "新会话", agent_id: 7, model_id: 9, model_name: "draft-model",
+        reasoning_effort: "high", tool_confirmations: null,
+    });
+
+    await adapter.rename("s1", "手动改的新名字");
+    const renameCall = calls.at(-1)!;
+    assert.equal(renameCall.url, "/v1/ai/sessions/s1");
+    assert.equal(renameCall.method, "PUT");
+    assert.deepEqual(renameCall.body, {title: "手动改的新名字"});
+
+    await adapter.archive("s1");
+    assert.deepEqual(calls.at(-1)!.body, {archived: true});
+
+    const stream = await adapter.generateTitle("s1");
+    const messageStream = AssistantMessageStream.fromAssistantStream(stream);
+    let generatedTitle = "";
+    for await (const result of messageStream) {
+        for (const part of result.parts) {
+            if (part.type === "text") generatedTitle = part.text;
+        }
+    }
+    assert.equal(generatedTitle, "自动生成的标题");
+    assert.equal(errors.length, 0);
 });
 
 test("模型目录接口解析能力元数据并按需计算能力行", async () => {

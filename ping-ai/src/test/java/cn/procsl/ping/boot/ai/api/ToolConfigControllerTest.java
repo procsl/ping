@@ -94,7 +94,7 @@ class ToolConfigControllerTest {
         String sessionId = (String) session.get("id");
 
         Map<String, Object> config = rest.get()
-            .uri("/v1/ai/sessions/{id}/config", sessionId)
+            .uri("/v1/ai/sessions/{id}", sessionId)
             .retrieve()
             .body(Map.class);
         assertNotNull(config);
@@ -103,7 +103,7 @@ class ToolConfigControllerTest {
         assertEquals(false, confirmations.get("write"));
 
         Map<String, Object> updatedConfig = rest.put()
-            .uri("/v1/ai/sessions/{id}/config", sessionId)
+            .uri("/v1/ai/sessions/{id}", sessionId)
             .contentType(MediaType.APPLICATION_JSON)
             .body(Map.of("tool_confirmations", Map.of("write", true)))
             .retrieve()
@@ -114,7 +114,7 @@ class ToolConfigControllerTest {
         assertEquals(true, updatedConfirmations.get("write"));
 
         Map<String, Object> reread = rest.get()
-            .uri("/v1/ai/sessions/{id}/config", sessionId)
+            .uri("/v1/ai/sessions/{id}", sessionId)
             .retrieve()
             .body(Map.class);
         assertNotNull(reread);

@@ -4,9 +4,8 @@ import type {
     MessagePartView,
     MessageView,
     InboxItem,
-    SessionConfigInput,
-    SessionConfigView,
     SessionPage,
+    SessionUpdateInput,
     SessionState,
     SessionView,
 } from "./types";
@@ -14,18 +13,13 @@ import type {
 export interface SessionApi {
     findSessions(offset?: number, limit?: number): Promise<SessionPage>;
 
-    createSession(
-        title: string,
-        agentId?: number | null,
-        toolConfirmations?: Record<string, boolean> | null,
-    ): Promise<SessionView>;
+    createSession(input: SessionCreateInput): Promise<SessionView>;
 
-    findSessionConfig(sessionId: string): Promise<SessionConfigView>;
+    updateSession(sessionId: string, patch: SessionUpdateInput): Promise<SessionView>;
 
-    updateSessionConfig(
-        sessionId: string,
-        input: SessionConfigInput,
-    ): Promise<SessionConfigView>;
+    renameSession(sessionId: string, title: string): Promise<SessionView>;
+
+    generateSessionTitle(sessionId: string): Promise<SessionView>;
 
     findSession(sessionId: string): Promise<SessionView>;
 
@@ -76,38 +70,46 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
                 items: wire.items.map(toSessionView),
             };
         },
-        async createSession(title, agentId, toolConfirmations) {
+        async createSession(input) {
             const wire = await request<WireSession>(SESSION_ROOT, {
                 method: "POST",
                 body: JSON.stringify({
-                    title,
-                    agent_id: agentId ?? null,
-                    tool_confirmations: toolConfirmations ?? null,
+                    title: input.title ?? "新会话",
+                    agent_id: input.agentId ?? null,
+                    model_id: input.modelId ?? null,
+                    model_name: input.modelName ?? null,
+                    reasoning_effort: input.reasoningEffort ?? null,
+                    tool_confirmations: input.toolConfirmations ?? null,
                 }),
             });
             return toSessionView(wire);
         },
-        async findSessionConfig(sessionId) {
-            const wire = await request<WireSessionConfig>(
-                `${sessionPath(sessionId)}/config`,
-            );
-            return toSessionConfigView(wire);
+        async updateSession(sessionId, patch) {
+            const wire = await request<WireSession>(sessionPath(sessionId), {
+                method: "PUT",
+                body: JSON.stringify({
+                    ...(patch.title !== undefined ? {title: patch.title} : {}),
+                    ...(patch.agentId !== undefined ? {agent_id: patch.agentId} : {}),
+                    ...(patch.modelId !== undefined ? {model_id: patch.modelId} : {}),
+                    ...(patch.modelName !== undefined ? {model_name: patch.modelName} : {}),
+                    ...(patch.reasoningEffort !== undefined
+                        ? {reasoning_effort: patch.reasoningEffort} : {}),
+                    ...(patch.toolConfirmations !== undefined
+                        ? {tool_confirmations: patch.toolConfirmations} : {}),
+                    ...(patch.archived !== undefined ? {archived: patch.archived} : {}),
+                }),
+            });
+            return toSessionView(wire);
         },
-        async updateSessionConfig(sessionId, input) {
-            const wire = await request<WireSessionConfig>(
-                `${sessionPath(sessionId)}/config`,
-                {
-                    method: "PUT",
-                    body: JSON.stringify({
-                        agent_id: input.agentId,
-                        model_id: input.modelId,
-                        model_name: input.modelName ?? null,
-                        tool_confirmations: input.toolConfirmations ?? null,
-                        reasoning_effort: input.reasoningEffort,
-                    }),
-                },
+        async renameSession(sessionId, title) {
+            return this.updateSession(sessionId, {title});
+        },
+        async generateSessionTitle(sessionId) {
+            const wire = await request<WireSession>(
+                `${sessionPath(sessionId)}/title/generate`,
+                {method: "POST"},
             );
-            return toSessionConfigView(wire);
+            return toSessionView(wire);
         },
         async findSession(sessionId) {
             const wire = await request<WireSession>(sessionPath(sessionId));
@@ -181,21 +183,27 @@ type WireSession = {
     id: string;
     title: string;
     agent_id?: number | null;
+    model_id?: number | null;
+    model_name?: string | null;
+    reasoning_effort?: string | null;
+    tool_confirmations?: Record<string, boolean>;
+    archived?: boolean;
     created_at: string;
     expires_at: string | null;
+};
+
+export type SessionCreateInput = {
+    title?: string;
+    agentId?: number | null;
+    modelId?: number | null;
+    modelName?: string | null;
+    reasoningEffort?: string | null;
+    toolConfirmations?: Record<string, boolean> | null;
 };
 
 type WireSessionPage = {
     total: number;
     items: WireSession[];
-};
-
-type WireSessionConfig = {
-    agent_id?: number | null;
-    model_id?: number | null;
-    model_name?: string | null;
-    reasoning_effort?: string | null;
-    tool_confirmations?: Record<string, boolean>;
 };
 
 type WireSessionState = {
@@ -251,18 +259,13 @@ function toSessionView(wire: WireSession): SessionView {
         id: wire.id,
         title: wire.title,
         agentId: wire.agent_id ?? null,
-        createdAt: wire.created_at,
-        expiresAt: wire.expires_at ?? null,
-    };
-}
-
-function toSessionConfigView(wire: WireSessionConfig): SessionConfigView {
-    return {
-        agentId: wire.agent_id ?? null,
         modelId: wire.model_id ?? null,
         modelName: wire.model_name ?? null,
-        reasoningEffort: wire.reasoning_effort ?? "default",
+        reasoningEffort: wire.reasoning_effort ?? null,
         toolConfirmations: wire.tool_confirmations ?? {},
+        archived: wire.archived === true,
+        createdAt: wire.created_at,
+        expiresAt: wire.expires_at ?? null,
     };
 }
 

@@ -1,10 +1,16 @@
-import { memo, useState } from "react";
-import type { AgentConfigView, SessionView } from "../sdk";
+import { memo, useRef, useState } from "react";
+import {
+    ThreadListItemPrimitive,
+    ThreadListPrimitive,
+    useAui,
+    useAuiState,
+} from "@assistant-ui/react";
+import type { AgentConfigView } from "../sdk";
 import {
     CloseIcon,
+    EditIcon,
     MessageIcon,
     PlusIcon,
-    SearchIcon,
     SettingsIcon,
     TrashIcon,
 } from "./icons";
@@ -12,76 +18,38 @@ import AgentAvatar from "./AgentAvatar";
 import { buttonClassName, iconButtonClassName, SearchInput } from "./ui";
 
 type Props = {
-    sessions: SessionView[];
     agent: AgentConfigView | null;
     agents: AgentConfigView[];
-    currentId: string | null;
     open: boolean;
     onClose: () => void;
-    onSelect: (id: string) => void;
     onCreate: () => void;
-    onDelete: (id: string) => void;
+    onDeleteRequest: (target: {id: string; title: string}) => void;
     onSelectAgent: (id: number) => void;
     onOpenSettings: () => void;
 };
 
-type SessionGroup = {
-    label: string;
-    items: SessionView[];
+type RowProps = {
+    filter: string;
+    onNavigate: () => void;
+    onDeleteRequest: (target: {id: string; title: string}) => void;
 };
 
-function groupSessions(sessions: SessionView[]): SessionGroup[] {
-    const now = new Date();
-    const startOfToday = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate(),
-    ).getTime();
-    const day = 24 * 60 * 60 * 1000;
-    const groups: SessionGroup[] = [
-        {label: "今天", items: []},
-        {label: "昨天", items: []},
-        {label: "7 天内", items: []},
-        {label: "30 天内", items: []},
-        {label: "更早", items: []},
-    ];
-    for (const session of sessions) {
-        const time = new Date(session.createdAt).getTime();
-        if (Number.isNaN(time) || time >= startOfToday) {
-            groups[0].items.push(session);
-        } else if (time >= startOfToday - day) {
-            groups[1].items.push(session);
-        } else if (time >= startOfToday - 7 * day) {
-            groups[2].items.push(session);
-        } else if (time >= startOfToday - 30 * day) {
-            groups[3].items.push(session);
-        } else {
-            groups[4].items.push(session);
-        }
-    }
-    return groups;
-}
-
 function SessionSidebar({
-    sessions,
     agent,
     agents,
-    currentId,
     open,
     onClose,
-    onSelect,
     onCreate,
-    onDelete,
+    onDeleteRequest,
     onSelectAgent,
     onOpenSettings,
 }: Props) {
     const [query, setQuery] = useState("");
-    const keyword = query.trim().toLowerCase();
-    const visible = keyword
-        ? sessions.filter(session =>
-            (session.title || "新会话").toLowerCase().includes(keyword))
-        : sessions;
-    const groups = groupSessions(visible);
+    const rowProps = {
+        filter: query,
+        onNavigate: onClose,
+        onDeleteRequest,
+    };
 
     const content = (
         <>
@@ -116,7 +84,7 @@ function SessionSidebar({
                 新建会话
             </button>
 
-                        <SearchInput
+            <SearchInput
                 value={query}
                 onChange={event => setQuery(event.target.value)}
                 onClear={() => setQuery("")}
@@ -127,49 +95,13 @@ function SessionSidebar({
 
             <div className="flex items-center justify-between px-3 pb-0.5 pt-4 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--fg-muted)]">
                 <span>最近会话</span>
-                {sessions.length > 0 && (
-                    <span className="font-normal tracking-normal text-[var(--fg-faint)]">
-                        {sessions.length}
-                    </span>
-                )}
             </div>
 
-            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-2">
-                {groups.map(group => group.items.length > 0 && (
-                    <div key={group.label} className="mb-1">
-                        <div className="px-2.5 pb-1 pt-2.5 text-[10px] font-medium uppercase tracking-[0.1em] text-[var(--fg-faint)]">
-                            {group.label}
-                        </div>
-                        {group.items.map(session => (
-                            <SessionItem
-                                key={session.id}
-                                session={session}
-                                active={session.id === currentId}
-                                onSelect={() => onSelect(session.id)}
-                                onDelete={() => onDelete(session.id)}
-                            />
-                        ))}
-                    </div>
-                ))}
-
-                {sessions.length > 0 && visible.length === 0 && (
-                    <div className="px-3 py-10 text-center text-[12px] text-[var(--fg-muted)]">
-                        没有匹配的会话
-                    </div>
-                )}
-
-                {sessions.length === 0 && (
-                    <div className="flex flex-col items-center px-3 py-10 text-center">
-                        <span className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-[var(--fill-soft)] text-[var(--fg-muted)]">
-                            <MessageIcon className="h-4 w-4"/>
-                        </span>
-                        <span className="mt-2.5 text-[12px] text-[var(--fg-muted)]">还没有会话</span>
-                        <span className="mt-1 text-[11px] text-[var(--fg-faint)]">
-                            点击上方按钮开始第一次对话
-                        </span>
-                    </div>
-                )}
-            </div>
+            <ThreadListPrimitive.Root className="scrollbar-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-2">
+                <ThreadListPrimitive.Items>
+                    {() => <SidebarThreadRow {...rowProps}/>}
+                </ThreadListPrimitive.Items>
+            </ThreadListPrimitive.Root>
 
             <div className="mt-auto border-t border-[var(--border)] p-2">
                 <div className="flex items-center gap-2 px-1.5 py-1">
@@ -244,63 +176,124 @@ function SessionSidebar({
     );
 }
 
-function SessionItem({
-    session,
-    active,
-    onSelect,
-    onDelete,
-}: {
-    session: SessionView;
-    active: boolean;
-    onSelect: () => void;
-    onDelete: () => void;
-}) {
-    const title = session.title || "新会话";
+function SidebarThreadRow({filter, onNavigate, onDeleteRequest}: RowProps) {
+    const aui = useAui();
+    const id = useAuiState(s => s.threadListItem.id);
+    const title = useAuiState(s => s.threadListItem.title);
+    const status = useAuiState(s => s.threadListItem.status);
+    const lastMessageAt = useAuiState(s => s.threadListItem.lastMessageAt);
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState("");
+    const closedRef = useRef(false);
+
+    const displayTitle = title || "新会话";
+    const keyword = filter.trim().toLowerCase();
+    if (keyword && !displayTitle.toLowerCase().includes(keyword)) {
+        return null;
+    }
+
+    const startEdit = () => {
+        closedRef.current = false;
+        setDraft(displayTitle);
+        setEditing(true);
+    };
+
+    const commitEdit = () => {
+        if (closedRef.current) {
+            return;
+        }
+        const next = draft.trim();
+        if (next && next !== displayTitle) {
+            aui.threadListItem.rename(next);
+        }
+        closedRef.current = true;
+        setEditing(false);
+    };
+
+    const cancelEdit = () => {
+        closedRef.current = true;
+        setEditing(false);
+    };
+
     return (
-        <div className={`group relative mb-0.5 flex items-center rounded-[6px] transition-colors duration-150 ${
-            active
-                ? "bg-[var(--fill-soft)] text-[var(--fg)]"
-                : "text-[var(--fg-muted)] hover:bg-[var(--fill-soft)] hover:text-[var(--fg)]"
-        }`}>
-            <button
-                type="button"
-                onClick={onSelect}
-                className="flex min-h-9 min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
-            >
-                <MessageIcon className={`h-3.5 w-3.5 shrink-0 ${
-                    active ? "text-[var(--fg)]" : "text-[var(--fg-faint)]"
-                }`}/>
-                <span className="min-w-0 flex-1">
-                    <span className={`block truncate text-[12.5px] leading-[18px] ${
-                        active ? "font-medium text-[var(--fg)]" : ""
-                    }`}>
-                        {title}
-                    </span>
-                    <span className="block truncate text-[10px] leading-[14px] text-[var(--fg-faint)]">
-                        {formatSessionTime(session.createdAt)}
-                    </span>
-                </span>
-            </button>
-            <button
-                type="button"
-                aria-label="删除会话"
-                onClick={onDelete}
-                className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--danger-fg)] active:scale-95 md:h-7 md:w-7 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
-            >
-                <TrashIcon className="h-3.5 w-3.5"/>
-            </button>
-        </div>
+        <ThreadListItemPrimitive.Root className="group relative mb-0.5 flex items-center rounded-[6px] text-[var(--fg-muted)] transition-colors duration-150 hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] data-[active=true]:bg-[var(--fill-soft)] data-[active=true]:text-[var(--fg)]">
+            {editing ? (
+                <div className="min-w-0 flex-1 px-2 py-1.5">
+                    <input
+                        type="text"
+                        value={draft}
+                        maxLength={200}
+                        autoFocus
+                        aria-label={`重命名会话 ${displayTitle}`}
+                        title="Enter 保存，Esc 取消"
+                        onFocus={event => event.currentTarget.select()}
+                        onChange={event => setDraft(event.target.value)}
+                        onKeyDown={event => {
+                            if (event.key === "Enter") {
+                                event.preventDefault();
+                                commitEdit();
+                            } else if (event.key === "Escape") {
+                                event.preventDefault();
+                                cancelEdit();
+                            }
+                        }}
+                        onBlur={commitEdit}
+                        className="w-full rounded-[4px] border border-[var(--ring)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[12.5px] leading-[18px] text-[var(--fg)] outline-none"
+                    />
+                </div>
+            ) : (
+                <div className="min-w-0 flex-1" onClick={onNavigate}>
+                    <ThreadListItemPrimitive.Trigger className="flex min-h-9 w-full items-center gap-2 px-2 py-1.5 text-left">
+                        <MessageIcon className="h-3.5 w-3.5 shrink-0 text-[var(--fg-faint)]"/>
+                        <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[12.5px] leading-[18px]">
+                                <ThreadListItemPrimitive.Title fallback="新会话"/>
+                            </span>
+                            <span className="block truncate text-[10px] leading-[14px] text-[var(--fg-faint)]">
+                                {formatSessionTime(lastMessageAt)}
+                            </span>
+                        </span>
+                    </ThreadListItemPrimitive.Trigger>
+                </div>
+            )}
+            {!editing && status !== "new" && (
+                <button
+                    type="button"
+                    aria-label="重命名会话"
+                    title="重命名会话"
+                    onClick={event => {
+                        event.stopPropagation();
+                        startEdit();
+                    }}
+                    className="mr-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--fg)] md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
+                >
+                    <EditIcon className="h-3.5 w-3.5"/>
+                </button>
+            )}
+            {!editing && status !== "new" && (
+                <button
+                    type="button"
+                    aria-label="删除会话"
+                    title="删除会话"
+                    onClick={event => {
+                        event.stopPropagation();
+                        onDeleteRequest({id, title: displayTitle});
+                    }}
+                    className="mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] text-[var(--fg-faint)] transition-colors hover:bg-[var(--fill)] hover:text-[var(--danger-fg)] active:scale-95 md:h-7 md:w-7 md:opacity-0 md:group-hover:opacity-100 md:focus:opacity-100"
+                >
+                    <TrashIcon className="h-3.5 w-3.5"/>
+                </button>
+            )}
+        </ThreadListItemPrimitive.Root>
     );
 }
 
-function formatSessionTime(value: string): string {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) {
+function formatSessionTime(date?: Date): string {
+    if (!date || Number.isNaN(date.getTime())) {
         return "最近";
     }
     const now = new Date();
-    const sameDay = date.toDateString() === now.toDateString();
-    if (sameDay) {
+    if (date.toDateString() === now.toDateString()) {
         return date.toLocaleTimeString("zh-CN", {
             hour: "2-digit",
             minute: "2-digit",

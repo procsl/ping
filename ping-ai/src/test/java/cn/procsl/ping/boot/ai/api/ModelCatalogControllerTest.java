@@ -164,7 +164,7 @@ class ModelCatalogControllerTest {
         String sessionId = String.valueOf(session.get("id"));
 
         Map<String, Object> updated = rest.put()
-            .uri("/v1/ai/sessions/{id}/config", sessionId)
+            .uri("/v1/ai/sessions/{id}", sessionId)
             .body(Map.of(
                 "model_id", configId,
                 "model_name", "nvidia/nemotron-3.5-super-vl",
@@ -176,20 +176,20 @@ class ModelCatalogControllerTest {
         assertEquals("xhigh", updated.get("reasoning_effort"));
 
         Map<String, Object> maxUpdated = rest.put()
-            .uri("/v1/ai/sessions/{id}/config", sessionId)
+            .uri("/v1/ai/sessions/{id}", sessionId)
             .body(Map.of("model_id", configId, "reasoning_effort", "max"))
             .retrieve().body(Map.class);
         assertNotNull(maxUpdated);
         assertEquals("max", maxUpdated.get("reasoning_effort"));
 
         RestClientResponseException badEffort = assertThrows(RestClientResponseException.class,
-            () -> rest.put().uri("/v1/ai/sessions/{id}/config", sessionId)
+            () -> rest.put().uri("/v1/ai/sessions/{id}", sessionId)
                 .body(Map.of("model_id", configId, "reasoning_effort", "ultra"))
                 .retrieve().toBodilessEntity());
         assertEquals(HttpStatus.BAD_REQUEST, badEffort.getStatusCode());
 
         Map<String, Object> cleared = rest.put()
-            .uri("/v1/ai/sessions/{id}/config", sessionId)
+            .uri("/v1/ai/sessions/{id}", sessionId)
             .body(Map.of("model_id", "", "model_name", "ignored/model", "reasoning_effort", "default"))
             .retrieve().body(Map.class);
         assertNotNull(cleared);

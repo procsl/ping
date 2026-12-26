@@ -1,6 +1,7 @@
 package cn.procsl.ping.boot.ai.api;
 
 import cn.procsl.ping.boot.ai.AgentApplication;
+import cn.procsl.ping.boot.ai.core.SessionManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,6 +50,9 @@ class SessionControllerTest {
 
     @Autowired
     private TurnService turns;
+
+    @Autowired
+    private org.springframework.ai.session.SessionRepository sessionRepository;
 
     @Autowired
     private org.springframework.data.jpa.repository.JpaRepository<
@@ -173,7 +177,7 @@ class SessionControllerTest {
         model.setUpdatedAt(model.getCreatedAt());
         Long modelId = modelConfigs.save(model).getId();
 
-        Map<String, Object> updated = rest.put().uri("/v1/ai/sessions/{id}/config", id)
+        Map<String, Object> updated = rest.put().uri("/v1/ai/sessions/{id}", id)
             .body(Map.of("agent_id", "", "model_id", modelId, "reasoning_effort", "high"))
             .retrieve().body(new org.springframework.core.ParameterizedTypeReference<>() {
             });
@@ -181,7 +185,7 @@ class SessionControllerTest {
         assertEquals(modelId.intValue(), ((Number) updated.get("model_id")).intValue());
         assertEquals("high", updated.get("reasoning_effort"));
 
-        Map<String, Object> cleared = rest.put().uri("/v1/ai/sessions/{id}/config", id)
+        Map<String, Object> cleared = rest.put().uri("/v1/ai/sessions/{id}", id)
             .body(Map.of("model_id", "", "reasoning_effort", "default"))
             .retrieve().body(new org.springframework.core.ParameterizedTypeReference<>() {
             });
@@ -191,16 +195,112 @@ class SessionControllerTest {
 
         RestClientResponseException invalidEffort = assertThrows(
             RestClientResponseException.class,
-            () -> rest.put().uri("/v1/ai/sessions/{id}/config", id)
+            () -> rest.put().uri("/v1/ai/sessions/{id}", id)
                 .body(Map.of("reasoning_effort", "ultra"))
                 .retrieve().toBodilessEntity());
         assertEquals(400, invalidEffort.getStatusCode().value());
 
         RestClientResponseException missingModel = assertThrows(
             RestClientResponseException.class,
-            () -> rest.put().uri("/v1/ai/sessions/{id}/config", id)
+            () -> rest.put().uri("/v1/ai/sessions/{id}", id)
                 .body(Map.of("model_id", 99999999))
                 .retrieve().toBodilessEntity());
         assertEquals(404, missingModel.getStatusCode().value());
+    }
+
+    @Test
+    @DisplayName("修改会话标题持久化、保留其它元数据与过期时间并允许运行中改名")
+    void renamesSessionTitleWithValidation() {
+        Map<String, Object> created = rest.post().uri("/v1/ai/sessions")
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("title", "原标题"))
+            .retrieve().body(Map.class);
+        assertNotNull(created);
+        String id = String.valueOf(created.get("id"));
+        var existing = sessionRepository.findById(id);
+        assertNotNull(existing);
+        Map<String, Object> metadata = new java.util.LinkedHashMap<>(existing.metadata());
+        metadata.put("custom_keep", "保留值");
+        metadata.put(SessionManager.MODEL_ID_METADATA, "42");
+        sessionRepository.save(org.springframework.ai.session.Session.builder()
+            .id(id)
+            .createdAt(existing.createdAt())
+            .expiresAt(existing.expiresAt())
+            .metadata(metadata)
+            .build());
+
+        Map<String, Object> renamed = rest.put().uri("/v1/ai/sessions/{id}", id)
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("title", "  新标题  "))
+            .retrieve().body(Map.class);
+        assertNotNull(renamed);
+        assertEquals("新标题", renamed.get("title"));
+        assertEquals(id, renamed.get("id"));
+        assertEquals(existing.createdAt(), java.time.Instant.parse(String.valueOf(renamed.get("created_at"))));
+        assertEquals(existing.expiresAt(), java.time.Instant.parse(String.valueOf(renamed.get("expires_at"))));
+
+        var persisted = sessionRepository.findById(id);
+        assertNotNull(persisted);
+        assertEquals("保留值", persisted.metadata().get("custom_keep"));
+        assertEquals("42", String.valueOf(persisted.metadata().get(SessionManager.MODEL_ID_METADATA)));
+
+        turns.start(id, "rename-run");
+        try {
+            Map<String, Object> renamedWhileRunning = rest.put()
+                .uri("/v1/ai/sessions/{id}", id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("title", "运行中改名"))
+                .retrieve().body(Map.class);
+            assertNotNull(renamedWhileRunning);
+            assertEquals("运行中改名", renamedWhileRunning.get("title"));
+        } finally {
+            turns.stop(id, "测试结束");
+        }
+
+        RestClientResponseException blank = assertThrows(RestClientResponseException.class,
+            () -> rest.put().uri("/v1/ai/sessions/{id}", id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("title", "   "))
+                .retrieve().toBodilessEntity());
+        assertEquals(400, blank.getStatusCode().value());
+
+        RestClientResponseException nullTitle = assertThrows(RestClientResponseException.class,
+            () -> rest.put().uri("/v1/ai/sessions/{id}", id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"title\":null}")
+                .retrieve().toBodilessEntity());
+        assertEquals(400, nullTitle.getStatusCode().value());
+
+        Map<String, Object> noop = rest.put().uri("/v1/ai/sessions/{id}", id)
+            .contentType(MediaType.APPLICATION_JSON)
+            .body("{}")
+            .retrieve().body(Map.class);
+        assertNotNull(noop);
+        assertEquals("运行中改名", noop.get("title"));
+
+        sessions.appendMessage(id, new UserMessage("帮我整理季度复盘报告 重点放在研发效率"));
+        Map<String, Object> generated = rest.post().uri("/v1/ai/sessions/{id}/title/generate", id)
+            .retrieve().body(Map.class);
+        assertNotNull(generated);
+        assertEquals("帮我整理季度复盘报告 重点放在研发效率", generated.get("title"));
+
+        RestClientResponseException tooLong = assertThrows(RestClientResponseException.class,
+            () -> rest.put().uri("/v1/ai/sessions/{id}", id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("title", "长".repeat(201)))
+                .retrieve().toBodilessEntity());
+        assertEquals(400, tooLong.getStatusCode().value());
+
+        RestClientResponseException missing = assertThrows(RestClientResponseException.class,
+            () -> rest.put().uri("/v1/ai/sessions/{id}", "missing-session")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("title", "合法标题"))
+                .retrieve().toBodilessEntity());
+        assertEquals(404, missing.getStatusCode().value());
+
+        Map<String, Object> fetched = rest.get().uri("/v1/ai/sessions/{id}", id)
+            .retrieve().body(Map.class);
+        assertNotNull(fetched);
+        assertEquals("帮我整理季度复盘报告 重点放在研发效率", fetched.get("title"));
     }
 }

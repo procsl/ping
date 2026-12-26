@@ -27,13 +27,19 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /** 会话管理接口。 */
@@ -42,8 +48,12 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SessionController {
 
+    private static final TypeReference<Map<String, Boolean>> CONFIRMATIONS_TYPE = new TypeReference<>() {
+    };
+
     private final SessionManager sessions;
     private final MediaFileService files;
+    private final JsonMapper json;
 
     @GetMapping
     public SessionPage listSessions(@RequestParam(defaultValue = "1") int offset,
@@ -67,7 +77,17 @@ public class SessionController {
             ? "新会话" : body.title().trim();
         Long agentId = body == null ? null : body.agentId();
         Map<String, Boolean> toolConfirmations = body == null ? null : body.toolConfirmations();
-        Session session = sessions.createSession(title, agentId, toolConfirmations);
+        Map<String, Object> inherited = new HashMap<>();
+        if (body != null && body.modelId() != null) {
+            inherited.put(SessionManager.MODEL_ID_METADATA, String.valueOf(body.modelId()));
+        }
+        if (body != null && body.modelName() != null && !body.modelName().isBlank()) {
+            inherited.put(SessionManager.MODEL_NAME_METADATA, body.modelName().trim());
+        }
+        if (body != null && body.reasoningEffort() != null && !body.reasoningEffort().isBlank()) {
+            inherited.put(SessionManager.REASONING_EFFORT_METADATA, body.reasoningEffort().trim());
+        }
+        Session session = sessions.createSession(title, agentId, toolConfirmations, inherited);
         return ResponseEntity.status(HttpStatus.CREATED).body(view(session));
     }
 
@@ -108,20 +128,54 @@ public class SessionController {
         return sessions.state(sessionId);
     }
 
-    @GetMapping("/{sessionId}/config")
-    public SessionManager.SessionConfig getSessionConfig(@PathVariable String sessionId) {
-        return sessions.sessionConfig(sessionId);
+    @PutMapping("/{sessionId}")
+    public SessionView updateSession(@PathVariable String sessionId,
+                                     @RequestBody(required = false) JsonNode body) {
+        if (body != null && !body.isObject()) {
+            throw new IllegalArgumentException("请求体必须是 JSON 对象");
+        }
+        Set<String> provided = new HashSet<>();
+        if (body != null) {
+            if (body.has("title")) {
+                provided.add("title");
+            }
+            if (body.has("agent_id")) {
+                provided.add("agentId");
+            }
+            if (body.has("model_id")) {
+                provided.add("modelId");
+            }
+            if (body.has("model_name")) {
+                provided.add("modelName");
+            }
+            if (body.has("reasoning_effort")) {
+                provided.add("reasoningEffort");
+            }
+            if (body.has("tool_confirmations")) {
+                provided.add("toolConfirmations");
+            }
+            if (body.has("archived")) {
+                provided.add("archived");
+            }
+        }
+        JsonNode archivedNode = body == null ? null : body.get("archived");
+        JsonNode confirmationsNode = body == null ? null : body.get("tool_confirmations");
+        Map<String, Boolean> confirmations = confirmationsNode == null || confirmationsNode.isNull()
+            ? null : json.convertValue(confirmationsNode, CONFIRMATIONS_TYPE);
+        return view(sessions.updateSession(sessionId, new SessionManager.SessionUpdate(
+            provided,
+            textValue(body, "title"),
+            longValue(textNode(body, "agent_id")),
+            longValue(textNode(body, "model_id")),
+            textValue(body, "model_name"),
+            textValue(body, "reasoning_effort"),
+            confirmations,
+            archivedNode == null || archivedNode.isNull() ? null : archivedNode.asBoolean())));
     }
 
-    @PutMapping("/{sessionId}/config")
-    public SessionManager.SessionConfig updateSessionConfig(@PathVariable String sessionId,
-                                                     @RequestBody(required = false) SessionConfigRequest body) {
-        return sessions.updateSessionConfig(sessionId,
-            body == null ? null : body.agentId(),
-            body == null ? null : body.modelId(),
-            body == null ? null : body.modelName(),
-            body == null ? null : body.toolConfirmations(),
-            body == null ? null : body.reasoningEffort());
+    @PostMapping("/{sessionId}/title/generate")
+    public SessionView generateSessionTitle(@PathVariable String sessionId) {
+        return view(sessions.generateSessionTitle(sessionId));
     }
 
     @GetMapping("/{sessionId}/inbox")
@@ -286,12 +340,43 @@ public class SessionController {
     }
 
     private SessionView view(Session session) {
+        SessionManager.SessionConfig config = sessions.sessionConfig(session);
         return new SessionView(
             session.id(),
             title(session),
-            SessionManager.agentIdOf(session),
+            config.agentId(),
+            config.modelId(),
+            config.modelName(),
+            config.reasoningEffort(),
+            config.toolConfirmations(),
+            session.metadata() != null
+                && Boolean.TRUE.equals(session.metadata().get(SessionManager.ARCHIVED_METADATA)),
             session.createdAt(),
             session.expiresAt());
+    }
+
+    private static String textValue(JsonNode body, String field) {
+        JsonNode node = textNode(body, field);
+        return node == null ? null : node.asString();
+    }
+
+    private static JsonNode textNode(JsonNode body, String field) {
+        if (body == null || !body.has(field)) {
+            return null;
+        }
+        JsonNode node = body.get(field);
+        return node == null || node.isNull() ? null : node;
+    }
+
+    private static Long longValue(JsonNode node) {
+        if (node == null) {
+            return null;
+        }
+        if (node.isNumber()) {
+            return node.asLong();
+        }
+        String value = node.asString().trim();
+        return value.isEmpty() ? null : Long.valueOf(value);
     }
 
     private static String title(Session session) {
@@ -303,19 +388,18 @@ public class SessionController {
     }
 
     public record CreateSession(String title, Long agentId,
-                                Map<String, Boolean> toolConfirmations) {
+                                Map<String, Boolean> toolConfirmations,
+                                Long modelId, String modelName, String reasoningEffort) {
     }
 
-    public record SessionConfigRequest(Long agentId,
-                                       Long modelId, String modelName,
-                                       Map<String, Boolean> toolConfirmations,
-                                       String reasoningEffort) {
-    }
+
 
     public record MessageOperation(Integer userMessageIndex) {
     }
 
-    public record SessionView(String id, String title, Long agentId,
+    public record SessionView(String id, String title, Long agentId, Long modelId,
+                              String modelName, String reasoningEffort,
+                              Map<String, Boolean> toolConfirmations, boolean archived,
                               Instant createdAt, Instant expiresAt) {
     }
 

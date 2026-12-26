@@ -11,7 +11,6 @@ import {
 } from "./messages";
 import {parseStreamEvent} from "./protocol";
 import type {SessionApi} from "./session-api";
-import type {SessionConfigInput, SessionConfigView} from "./types";
 import type {
     ApprovalToolCall,
     ChatMessage,
@@ -108,21 +107,8 @@ export class SessionManager {
         return this.api.findSessions(offset, limit);
     }
 
-    createSession(title = "新会话", agentId?: number | null,
-                  toolConfirmations?: Record<string, boolean> | null): Promise<SessionView> {
-        return this.api.createSession(title, agentId, toolConfirmations);
-    }
-
     findSession(sessionId: string): Promise<SessionView> {
         return this.api.findSession(sessionId);
-    }
-
-    sessionConfig(sessionId: string): Promise<SessionConfigView> {
-        return this.api.findSessionConfig(sessionId);
-    }
-
-    updateSessionConfig(sessionId: string, input: SessionConfigInput): Promise<SessionConfigView> {
-        return this.api.updateSessionConfig(sessionId, input);
     }
 
     deleteSession(sessionId: string): Promise<void> {

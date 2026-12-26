@@ -84,6 +84,12 @@ public class SessionManager {
         "none", "minimal", "low", "medium", "high", "xhigh", "max");
     public static final String TITLE_METADATA = "title";
     public static final String DEFAULT_TITLE = "新会话";
+    public static final String ARCHIVED_METADATA = "archived";
+    private static final Set<String> CONFIG_UPDATE_FIELDS_SET = Set.of(
+        "agentId", "modelId", "modelName", "reasoningEffort", "toolConfirmations");
+    private static final List<String> CONFIG_UPDATE_FIELDS = List.of(
+        "agentId", "modelId", "modelName", "reasoningEffort", "toolConfirmations");
+    private static final int MAX_SESSION_TITLE_LENGTH = 200;
     private static final List<CauseMapping> TURN_ERRORS = List.of(
         new CauseMapping(TurnInProgressException.class, "AGENT_BUSY", "会话正在运行中"),
         new CauseMapping(TurnParkedException.class, "APPROVAL_PENDING", "当前会话正在等待审批"),
@@ -158,9 +164,9 @@ public class SessionManager {
         return createSession(title, agentId, toolConfirmations, null);
     }
 
-    private Session createSession(String title, Long agentId,
-                                  Map<String, Boolean> toolConfirmations,
-                                  Map<String, Object> inheritedMetadata) {
+    public Session createSession(String title, Long agentId,
+                                 Map<String, Boolean> toolConfirmations,
+                                 Map<String, Object> inheritedMetadata) {
         String sessionTitle = title == null || title.isBlank() ? DEFAULT_TITLE : title.trim();
         AgentConfig agent = resolveCreateAgent(agentId);
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -239,10 +245,10 @@ public class SessionManager {
     }
 
     public SessionConfig sessionConfig(String sessionId) {
-        return toSessionConfig(requireSession(sessionId));
+        return sessionConfig(requireSession(sessionId));
     }
 
-    private SessionConfig toSessionConfig(Session session) {
+    public SessionConfig sessionConfig(Session session) {
         Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
             : toolSettings.effectiveSessionConfirmations(session.metadata());
         return new SessionConfig(agentIdOf(session), modelIdOf(session), modelNameOf(session),
@@ -271,57 +277,8 @@ public class SessionManager {
                                              String modelName,
                                              Map<String, Boolean> toolConfirmations,
                                              String reasoningEffort) {
-        Session session = requireSession(sessionId);
-        requireSessionIdle(sessionId);
-        if (agentId != null && (agentConfigs == null || agentConfigs.findOrNull(agentId) == null)) {
-            throw new ServiceException(404, "AGENT_NOT_FOUND", "Agent 配置不存在: " + agentId);
-        }
-        if (modelId != null && !chatClients.hasModel(modelId)) {
-            throw new ServiceException(404, "MODEL_NOT_FOUND", "模型配置不存在: " + modelId);
-        }
-        String normalizedModelName = normalizeModelName(modelId, modelName);
-        String effort = normalizeReasoningEffort(reasoningEffort);
-        Map<String, Object> metadata = session.metadata() == null
-            ? new LinkedHashMap<>() : new LinkedHashMap<>(session.metadata());
-        if (agentId == null) {
-            metadata.remove(AGENT_ID_METADATA);
-        } else {
-            metadata.put(AGENT_ID_METADATA, String.valueOf(agentId));
-        }
-        if (modelId == null) {
-            metadata.remove(MODEL_ID_METADATA);
-        } else {
-            metadata.put(MODEL_ID_METADATA, String.valueOf(modelId));
-        }
-        if (normalizedModelName == null) {
-            metadata.remove(MODEL_NAME_METADATA);
-        } else {
-            metadata.put(MODEL_NAME_METADATA, normalizedModelName);
-        }
-        if (effort == null) {
-            metadata.remove(REASONING_EFFORT_METADATA);
-        } else {
-            metadata.put(REASONING_EFFORT_METADATA, effort);
-        }
-        if (toolConfirmations != null && toolSettings != null) {
-            Map<String, Boolean> normalized =
-                toolSettings.normalizeSessionConfirmations(toolConfirmations);
-            if (normalized.isEmpty()) {
-                metadata.remove(ToolSettingService.TOOL_CONFIRMATIONS_METADATA);
-            } else {
-                metadata.put(ToolSettingService.TOOL_CONFIRMATIONS_METADATA, normalized);
-            }
-        }
-        if (sessionRepository == null) {
-            throw new IllegalStateException("sessionRepository 不能为空");
-        }
-        Session updated = Session.builder()
-            .id(session.id())
-            .createdAt(session.createdAt())
-            .expiresAt(session.expiresAt())
-            .metadata(metadata)
-            .build();
-        return toSessionConfig(sessionRepository.save(updated));
+        return sessionConfig(updateSession(sessionId, SessionUpdate.config(
+            agentId, modelId, modelName, toolConfirmations, reasoningEffort)));
     }
 
     private static String normalizeReasoningEffort(String value) {
@@ -377,6 +334,123 @@ public class SessionManager {
 
     public Session findSession(String sessionId) {
         return requireSession(sessionId);
+    }
+
+    @Transactional
+    public Session updateSession(String sessionId, SessionUpdate update) {
+        Session session = requireSession(sessionId);
+        boolean configTouched = update.hasAny(CONFIG_UPDATE_FIELDS);
+        if (configTouched || Boolean.TRUE.equals(update.archived())) {
+            requireSessionIdle(sessionId);
+        }
+        if (update.has("title")) {
+            validateSessionTitle(update.title());
+        }
+        Long nextAgentId = update.has("agentId") ? update.agentId() : agentIdOf(session);
+        if (update.has("agentId") && nextAgentId != null
+            && (agentConfigs == null || agentConfigs.findOrNull(nextAgentId) == null)) {
+            throw new ServiceException(404, "AGENT_NOT_FOUND", "Agent 配置不存在: " + nextAgentId);
+        }
+        Long nextModelId = update.has("modelId") ? update.modelId() : modelIdOf(session);
+        if (configTouched && nextModelId != null && !chatClients.hasModel(nextModelId)) {
+            throw new ServiceException(404, "MODEL_NOT_FOUND", "模型配置不存在: " + nextModelId);
+        }
+        String nextModelName;
+        if (update.has("modelName")) {
+            nextModelName = normalizeModelName(nextModelId, update.modelName());
+        } else if (update.has("modelId") && !Objects.equals(modelIdOf(session), nextModelId)) {
+            nextModelName = null;
+        } else {
+            nextModelName = normalizeModelName(nextModelId, modelNameOf(session));
+        }
+        String nextEffort = update.has("reasoningEffort")
+            ? normalizeReasoningEffort(update.reasoningEffort()) : reasoningEffortOf(session);
+        if (sessionRepository == null) {
+            throw new IllegalStateException("sessionRepository 不能为空");
+        }
+        Map<String, Object> metadata = session.metadata() == null
+            ? new LinkedHashMap<>() : new LinkedHashMap<>(session.metadata());
+        if (update.has("title")) {
+            metadata.put(TITLE_METADATA, update.title().trim());
+        }
+        if (configTouched) {
+            if (nextAgentId == null) {
+                metadata.remove(AGENT_ID_METADATA);
+            } else {
+                metadata.put(AGENT_ID_METADATA, String.valueOf(nextAgentId));
+            }
+            if (nextModelId == null) {
+                metadata.remove(MODEL_ID_METADATA);
+            } else {
+                metadata.put(MODEL_ID_METADATA, String.valueOf(nextModelId));
+            }
+            if (nextModelName == null) {
+                metadata.remove(MODEL_NAME_METADATA);
+            } else {
+                metadata.put(MODEL_NAME_METADATA, nextModelName);
+            }
+            if (nextEffort == null) {
+                metadata.remove(REASONING_EFFORT_METADATA);
+            } else {
+                metadata.put(REASONING_EFFORT_METADATA, nextEffort);
+            }
+            if (update.has("toolConfirmations") && update.toolConfirmations() != null && toolSettings != null) {
+                Map<String, Boolean> normalized =
+                    toolSettings.normalizeSessionConfirmations(update.toolConfirmations());
+                if (normalized.isEmpty()) {
+                    metadata.remove(ToolSettingService.TOOL_CONFIRMATIONS_METADATA);
+                } else {
+                    metadata.put(ToolSettingService.TOOL_CONFIRMATIONS_METADATA, normalized);
+                }
+            }
+        }
+        if (update.has("archived")) {
+            if (Boolean.TRUE.equals(update.archived())) {
+                metadata.put(ARCHIVED_METADATA, true);
+            } else {
+                metadata.remove(ARCHIVED_METADATA);
+            }
+        }
+        return sessionRepository.save(Session.builder()
+            .id(session.id())
+            .createdAt(session.createdAt())
+            .expiresAt(session.expiresAt())
+            .metadata(metadata)
+            .build());
+    }
+
+    public Session generateSessionTitle(String sessionId) {
+        Session session = requireSession(sessionId);
+        String text = timelineEvents(sessionId).stream()
+            .map(SessionEvent::getMessage)
+            .filter(UserMessage.class::isInstance)
+            .map(UserMessage.class::cast)
+            .map(UserMessage::getText)
+            .filter(StringUtils::hasText)
+            .findFirst()
+            .orElse("");
+        String line = text.lines()
+            .map(String::trim)
+            .filter(StringUtils::hasText)
+            .findFirst()
+            .map(value -> value.replaceAll("\\s+", " "))
+            .orElse("");
+        if (line.isEmpty()) {
+            return session;
+        }
+        int length = line.codePointCount(0, line.length());
+        int end = line.offsetByCodePoints(0, Math.min(length, 40));
+        return updateSession(sessionId, SessionUpdate.titleOnly(line.substring(0, end)));
+    }
+
+    private static void validateSessionTitle(String title) {
+        if (!StringUtils.hasText(title)) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "title 不能为空");
+        }
+        if (title.trim().length() > MAX_SESSION_TITLE_LENGTH) {
+            throw new ServiceException(400, "INVALID_ARGUMENT",
+                "title 长度不能超过 " + MAX_SESSION_TITLE_LENGTH);
+        }
     }
 
     public void deleteSession(String sessionId) {
@@ -1429,6 +1503,33 @@ public class SessionManager {
 
     private record CauseMapping(Class<? extends Throwable> type, String code,
                                 String messagePrefix) {
+    }
+
+    public record SessionUpdate(Set<String> provided, String title, Long agentId,
+                                Long modelId, String modelName, String reasoningEffort,
+                                Map<String, Boolean> toolConfirmations, Boolean archived) {
+
+        public SessionUpdate {
+            provided = provided == null ? Set.of() : Set.copyOf(provided);
+        }
+
+        static SessionUpdate titleOnly(String title) {
+            return new SessionUpdate(Set.of("title"), title, null, null, null, null, null, null);
+        }
+
+        static SessionUpdate config(Long agentId, Long modelId, String modelName,
+                                    Map<String, Boolean> toolConfirmations, String reasoningEffort) {
+            return new SessionUpdate(CONFIG_UPDATE_FIELDS_SET, null, agentId, modelId, modelName,
+                reasoningEffort, toolConfirmations, null);
+        }
+
+        boolean has(String field) {
+            return provided.contains(field);
+        }
+
+        boolean hasAny(List<String> fields) {
+            return fields.stream().anyMatch(provided::contains);
+        }
     }
 
     public record ToolDecision(String toolCallId, boolean approved, String message) {

@@ -4,8 +4,7 @@ import type {
     ConfigApi,
     ModelConfigView,
     SessionApi,
-    SessionConfigInput,
-    SessionConfigView,
+    SessionUpdateInput,
     SessionView,
     ToolConfigView,
 } from "../sdk";
@@ -23,8 +22,14 @@ type Props = {
     initialAgentId: number | null;
     initialToolConfirmations: Record<string, boolean> | null;
     onClose: () => void;
-    onSaveConfig?: (sessionId: string, input: Partial<SessionConfigInput>) => Promise<SessionConfigView>;
-    onSaved: (saved: SessionConfigView) => void;
+    onSaveConfig?: (sessionId: string, input: Partial<SessionUpdateInput>) => Promise<SessionView>;
+    onSaved: (saved: {
+        agentId: number | null;
+        toolConfirmations: Record<string, boolean>;
+        modelId: number | null;
+        modelName: string | null;
+        reasoningEffort: string;
+    }) => void;
 };
 
 export default function SessionConfigDialog({
@@ -64,10 +69,7 @@ export default function SessionConfigDialog({
         setConfirmations({});
         const load = async () => {
             const toolList = await configApi.findTools();
-            let sessionConfig: SessionConfigView | null = null;
-            if (sessionId) {
-                sessionConfig = await sessionApi.findSessionConfig(sessionId);
-            }
+            const sessionConfig = sessionId ? await sessionApi.findSession(sessionId) : null;
             if (cancelled) {
                 return;
             }
@@ -137,8 +139,14 @@ export default function SessionConfigDialog({
             if (sessionId) {
                 const saved = onSaveConfig
                     ? await onSaveConfig(sessionId, input)
-                    : await sessionApi.updateSessionConfig(sessionId, input);
-                onSaved(saved);
+                    : await sessionApi.updateSession(sessionId, input);
+                onSaved({
+                    agentId: saved.agentId,
+                    toolConfirmations: saved.toolConfirmations ?? normalized,
+                    modelId: saved.modelId ?? null,
+                    modelName: saved.modelName ?? null,
+                    reasoningEffort: saved.reasoningEffort || "default",
+                });
             } else {
                 onSaved({
                     agentId: selectedAgentId,
