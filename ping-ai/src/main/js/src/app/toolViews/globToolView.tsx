@@ -1,5 +1,5 @@
 import { FileTextIcon, FolderSearchIcon } from "../icons";
-import { EmptyState, ErrorBlock, MetaChip, PendingHint } from "./primitives";
+import { EmptyState, ErrorBlock, PendingHint } from "./primitives";
 import VirtualList from "./VirtualList";
 import type { ToolView, ToolViewContext } from "./types";
 import { stringArg } from "./utils";
@@ -7,6 +7,7 @@ import { stringArg } from "./utils";
 const TRUNCATED_PREFIX = "(Results are truncated";
 
 export function createGlobToolView(context: ToolViewContext): ToolView {
+    const framed = context.mode !== "chat";
     const pattern = stringArg(context.args, "pattern");
     const path = stringArg(context.args, "path");
     const icon = <FolderSearchIcon className="h-3.5 w-3.5 sm:h-3 sm:w-3"/>;
@@ -21,7 +22,7 @@ export function createGlobToolView(context: ToolViewContext): ToolView {
             title,
             subtitle,
             subtitleMono: Boolean(path),
-            body: <ErrorBlock text={context.resultText}/>,
+            body: <ErrorBlock frame={framed} text={context.resultText}/>,
         };
     }
     if (!context.hasResult) {
@@ -53,29 +54,25 @@ export function createGlobToolView(context: ToolViewContext): ToolView {
         subtitle,
         subtitleMono: Boolean(path),
         body: (
-            <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                    <MetaChip>{files.length} 个文件</MetaChip>
-                    {truncated && <MetaChip>结果已截断</MetaChip>}
+            <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2 px-0 text-[11px] leading-4 text-[var(--fg-muted)]">
+                    <span>{files.length} 个文件</span>
+                    {truncated && <span className="text-[var(--warning-fg)]">结果已截断，建议使用更精确的模式</span>}
                 </div>
                 {files.length === 0 ? (
                     <EmptyState text="没有匹配的文件"/>
                 ) : (
                     <VirtualList
                         items={files}
-                        estimateSize={28}
+                        estimateSize={26}
+                        frame={framed}
                         renderItem={file => (
-                            <div className="flex items-start gap-2 px-2.5 py-1.5 font-mono text-[11px] leading-5 text-[var(--fg-muted)]">
-                                <FileTextIcon className="mt-0.5 h-3 w-3 shrink-0 text-[var(--fg-faint)]"/>
+                            <div className="flex items-start gap-2 px-0 py-1 font-mono text-[12px] leading-5 text-[var(--fg)]">
+                                <FileTextIcon className="mt-1 h-3 w-3 shrink-0 text-[var(--fg-faint)]"/>
                                 <span className="min-w-0 break-all">{file}</span>
                             </div>
                         )}
                     />
-                )}
-                {truncated && (
-                    <div className="text-[10px] leading-4 text-[var(--warning-fg)]">
-                        结果超过 100 条，建议使用更精确的路径或模式
-                    </div>
                 )}
             </div>
         ),

@@ -16,6 +16,7 @@ import { Badge, buttonClassName, Dialog, EmptyHint, iconButtonClassName, inputCl
 import AgentAvatar from "./AgentAvatar";
 import SearchableModelSelect from "./SearchableModelSelect";
 import AvatarPicker from "./AvatarPicker";
+import { toolToggleUpdate } from "./settingsUi";
 
 type Props = {
     open: boolean;
@@ -297,8 +298,7 @@ export default function ConfigDialog({
         setError("");
         setSavingTools(true);
         try {
-            const updated = await api.updateTools(
-                Object.fromEntries(next.map(item => [item.name, item.requiresConfirmation])));
+            const updated = await api.updateTools(toolToggleUpdate(tool));
             setToolConfigs(updated);
         } catch (cause) {
             setToolConfigs(previous);

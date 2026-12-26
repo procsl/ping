@@ -5,6 +5,7 @@ import type { ToolView, ToolViewContext } from "./types";
 import { parseJsonValue, prettyJson } from "./utils";
 
 export function createFallbackToolView(context: ToolViewContext): ToolView {
+    const framed = context.mode !== "chat";
     const icon = <ToolIcon className="h-3.5 w-3.5 sm:h-3 sm:w-3"/>;
     const title = context.toolName || "unknown";
     const parsedArgs = parseJsonValue(context.rawArgs);
@@ -12,9 +13,9 @@ export function createFallbackToolView(context: ToolViewContext): ToolView {
         <div>
             <SectionLabel>参数</SectionLabel>
             {parsedArgs !== undefined ? (
-                <JsonTree value={parsedArgs}/>
+                <JsonTree value={parsedArgs} frame={framed}/>
             ) : (
-                <CodeBlock>{prettyJson(context.rawArgs || "{}")}</CodeBlock>
+                <CodeBlock frame={framed}>{prettyJson(context.rawArgs || "{}")}</CodeBlock>
             )}
         </div>
     );
@@ -23,7 +24,7 @@ export function createFallbackToolView(context: ToolViewContext): ToolView {
     }
     let result;
     if (context.isError) {
-        result = <ErrorBlock text={context.resultText}/>;
+        result = <ErrorBlock frame={framed} text={context.resultText}/>;
     } else if (!context.hasResult) {
         result = <PendingHint text="等待工具返回..."/>;
     } else {
@@ -33,9 +34,9 @@ export function createFallbackToolView(context: ToolViewContext): ToolView {
             <div>
                 <SectionLabel>结果</SectionLabel>
                 {parsedResult !== undefined ? (
-                    <JsonTree value={parsedResult}/>
+                    <JsonTree value={parsedResult} frame={framed}/>
                 ) : (
-                    <CodeBlock>{context.resultText}</CodeBlock>
+                    <CodeBlock frame={framed}>{context.resultText}</CodeBlock>
                 )}
             </div>
         );

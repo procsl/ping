@@ -10,6 +10,7 @@ import type {
 } from "../sdk";
 import AgentAvatar from "./AgentAvatar";
 import { SettingsIcon } from "./icons";
+import { sessionToolOverrides } from "./settingsUi";
 import { Button, Badge, Dialog, EmptyHint, SectionTitle, Switch } from "./ui";
 
 type Props = {
@@ -124,10 +125,7 @@ export default function SessionConfigDialog({
         }
         setSaving(true);
         setError("");
-        const normalized: Record<string, boolean> = {};
-        for (const tool of tools) {
-            normalized[tool.name] = confirmations[tool.name] ?? tool.requiresConfirmation;
-        }
+        const normalized = sessionToolOverrides(tools, confirmations);
         try {
             const input = {
                 agentId: selectedAgentId,
@@ -142,7 +140,7 @@ export default function SessionConfigDialog({
                     : await sessionApi.updateSession(sessionId, input);
                 onSaved({
                     agentId: saved.agentId,
-                    toolConfirmations: saved.toolConfirmations ?? normalized,
+                    toolConfirmations: normalized,
                     modelId: saved.modelId ?? null,
                     modelName: saved.modelName ?? null,
                     reasoningEffort: saved.reasoningEffort || "default",

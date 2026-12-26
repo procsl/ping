@@ -144,9 +144,10 @@ class JpaIntegrationTest {
 
         var original = agent.findSession("branch-source");
         var branch = agent.branch("branch-source", 1);
-        assertEquals("12", String.valueOf(branch.metadata().get("model_id")));
-        assertEquals("custom-model", branch.metadata().get("model_name"));
-        assertEquals("high", branch.metadata().get("reasoning_effort"));
+        SessionManager.SessionConfig branchConfig = agent.sessionConfig(branch.id());
+        assertEquals(12L, branchConfig.modelId());
+        assertEquals("custom-model", branchConfig.modelName());
+        assertEquals("high", branchConfig.reasoningEffort());
 
         agent.rewind("branch-source", 1);
         var rewound = agent.findSession("branch-source");

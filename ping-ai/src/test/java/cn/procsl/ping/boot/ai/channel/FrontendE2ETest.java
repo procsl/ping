@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -106,7 +107,7 @@ class FrontendE2ETest {
     }
 
     @Test
-    @DisplayName("通道重连与会话消息恢复单元测试")
+    @DisplayName("前端通道、会话恢复与设置界面单元测试")
     void reconnectUnitTests() throws Exception {
         Path module = Path.of("").toAbsolutePath();
         Path esbuild = module.resolve("src/main/js/node_modules/.bin/esbuild");
@@ -115,21 +116,38 @@ class FrontendE2ETest {
         Assumptions.assumeTrue(commandAvailable("node"), "未安装 node，跳过前端测试");
 
         Path outDir = module.resolve("target/channel-e2e");
-        Files.createDirectories(outDir);
-        Path bundle = outDir.resolve("reconnect-recovery.test.mjs");
-        run(module, List.of(
-            esbuild.toString(),
+        List<String> testSources = List.of(
             "src/test/ts/reconnect-recovery.test.ts",
-            "--bundle",
-            "--platform=node",
-            "--format=esm",
-            "--banner:js=import {createRequire} from \"node:module\"; const require = createRequire(import.meta.url);",
-            "--target=node20",
-            "--outfile=" + bundle
-        ));
-
-        String output = run(module, List.of("node", "--test", bundle.toString()));
-        assertTrue(output.contains("# fail 0"), () -> "重连恢复单元测试失败:\n" + output);
+            "src/test/ts/settings-ui.test.ts",
+            "src/test/ts/settings-ui-components.test.ts");
+        for (String source : testSources) {
+            String name = Path.of(source).getFileName().toString().replace(".ts", ".mjs");
+            boolean componentTest = source.contains("settings-ui-components");
+            Path bundleDir = componentTest
+                ? module.resolve("src/main/js/target/channel-e2e") : outDir;
+            Files.createDirectories(bundleDir);
+            Path bundle = bundleDir.resolve(name);
+            List<String> bundleCommand = new ArrayList<>(List.of(
+                esbuild.toString(),
+                source,
+                "--bundle",
+                "--platform=node",
+                "--format=esm",
+                "--banner:js=import {createRequire} from \"node:module\"; const require = createRequire(import.meta.url);",
+                "--target=node20",
+                "--outfile=" + bundle
+            ));
+            if (componentTest) {
+                bundleCommand.add("--external:jsdom");
+            }
+            run(module, bundleCommand);
+            List<String> testCommand = componentTest
+                ? List.of("node", "--test", "--test-force-exit", bundle.toString())
+                : List.of("node", "--test", bundle.toString());
+            String output = run(module, testCommand);
+            assertTrue(output.contains("# fail 0"),
+                () -> "前端单元测试失败: " + source + "\n" + output);
+        }
     }
 
     private static void compileChannelClient(Path module, Path esbuild, Path output)

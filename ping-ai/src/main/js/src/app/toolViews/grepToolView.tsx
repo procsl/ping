@@ -1,5 +1,5 @@
 import { FileTextIcon, SearchIcon } from "../icons";
-import { EmptyState, ErrorBlock, MetaChip, PendingHint } from "./primitives";
+import { EmptyState, ErrorBlock, PendingHint } from "./primitives";
 import VirtualList from "./VirtualList";
 import type { ToolView, ToolViewContext } from "./types";
 import { stringArg } from "./utils";
@@ -16,6 +16,7 @@ type GrepRow =
     | {kind: "match"; file: string; line: string; text: string};
 
 export function createGrepToolView(context: ToolViewContext): ToolView {
+    const framed = context.mode !== "chat";
     const pattern = stringArg(context.args, "pattern");
     const path = stringArg(context.args, "path");
     const include = stringArg(context.args, "include");
@@ -38,7 +39,7 @@ export function createGrepToolView(context: ToolViewContext): ToolView {
             title,
             subtitle,
             subtitleMono: true,
-            body: <ErrorBlock text={context.resultText}/>,
+            body: <ErrorBlock frame={framed} text={context.resultText}/>,
         };
     }
     if (!context.hasResult) {
@@ -85,38 +86,36 @@ export function createGrepToolView(context: ToolViewContext): ToolView {
         subtitle,
         subtitleMono: true,
         body: (
-            <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                    {parsed.summary && <MetaChip>{parsed.summary}</MetaChip>}
-                    {parsed.truncated && <MetaChip>结果已截断</MetaChip>}
+            <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2 px-0 text-[11px] leading-4 text-[var(--fg-muted)]">
+                    {parsed.summary && <span>{parsed.summary}</span>}
+                    {parsed.truncated && (
+                        <span className="text-[var(--warning-fg)]">结果已截断，建议使用更精确的模式</span>
+                    )}
                 </div>
                 <VirtualList
                     items={rows}
-                    estimateSize={30}
+                    estimateSize={28}
+                    frame={framed}
                     getKey={(row, index) => row.kind === "file"
                         ? `file-${row.file}`
                         : `match-${row.file}-${row.line}-${index}`}
                     renderItem={row => row.kind === "file" ? (
-                        <div className="flex items-start gap-2 border-b border-[var(--border)] bg-[var(--fill-soft)] px-2.5 py-1.5 font-mono text-[11px] leading-5 text-[var(--fg)]">
-                            <FileTextIcon className="mt-0.5 h-3 w-3 shrink-0 text-[var(--fg-faint)]"/>
+                        <div className="mt-1 flex items-start gap-2 px-0 pt-1 font-mono text-[12px] font-medium leading-5 text-[var(--fg)]">
+                            <FileTextIcon className="mt-1 h-3 w-3 shrink-0 text-[var(--fg-faint)]"/>
                             <span className="min-w-0 break-all">{row.file}</span>
                         </div>
                     ) : (
-                        <div className="flex items-start gap-2 px-2.5 py-1.5">
-                            <span className="mt-0.5 shrink-0 rounded-[3px] border border-[var(--border)] px-1 font-mono text-[10px] leading-4 text-[var(--fg-faint)]">
-                                L{row.line}
+                        <div className="flex items-start gap-2 py-0.5 pl-5 pr-0">
+                            <span className="w-9 shrink-0 font-mono text-[11px] leading-5 text-[var(--fg-faint)]">
+                                {row.line}
                             </span>
-                            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-[var(--fg-muted)]">
+                            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-[var(--fg-muted)]">
                                 {row.text}
                             </span>
                         </div>
                     )}
                 />
-                {parsed.truncated && (
-                    <div className="text-[10px] leading-4 text-[var(--warning-fg)]">
-                        结果超过 100 条，建议使用更精确的模式或过滤条件
-                    </div>
-                )}
             </div>
         ),
     };

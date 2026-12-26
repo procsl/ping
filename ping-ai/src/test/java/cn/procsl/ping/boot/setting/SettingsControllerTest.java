@@ -1,0 +1,165 @@
+package cn.procsl.ping.boot.setting;
+
+import cn.procsl.ping.boot.ai.AgentApplication;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@SpringBootTest(
+    classes = AgentApplication.class,
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = {
+        "spring.datasource.url=jdbc:h2:mem:settings-rest-test;DB_CLOSE_DELAY=-1",
+        "spring.jpa.hibernate.ddl-auto=create-drop"
+    }
+)
+@DisplayName("设置 REST 接口")
+class SettingsControllerTest {
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private SettingsFactory factory;
+
+    private RestClient rest;
+
+    @BeforeEach
+    void setUp() {
+        rest = RestClient.builder()
+            .baseUrl("http://127.0.0.1:" + port)
+            .build();
+    }
+
+    private Settings prepare(String system) {
+        Settings settings = factory.open(system);
+        settings.registerScopes(List.of(
+            new Settings.ScopeSeed("global", 0, "全局"),
+            new Settings.ScopeSeed("project", 1, "项目"),
+            new Settings.ScopeSeed("session", 2, "会话")));
+        settings.registerDefinitions(List.of(
+            new Settings.DefinitionSeed("demo.flag", "boolean", "布尔开关", false),
+            new Settings.DefinitionSeed("demo.limit", "integer", "整数限制", 10)));
+        return settings;
+    }
+
+    @Test
+    @DisplayName("定义、作用域、值读写、生效查询与清除")
+    @SuppressWarnings("unchecked")
+    void restfulFlow() {
+        prepare("rest_sys");
+
+        List<Map<String, Object>> definitions = rest.get()
+            .uri("/v1/ai/settings/{sys}/definitions", "rest_sys")
+            .retrieve()
+            .body(List.class);
+        assertNotNull(definitions);
+        assertEquals(2, definitions.size());
+        assertTrue(definitions.stream().anyMatch(item -> "demo.flag".equals(item.get("key"))));
+
+        List<Map<String, Object>> scopes = rest.get()
+            .uri("/v1/ai/settings/{sys}/scopes", "rest_sys")
+            .retrieve()
+            .body(List.class);
+        assertNotNull(scopes);
+        assertEquals("global", scopes.get(0).get("name"));
+        assertEquals(2, scopes.get(2).get("sort_order"));
+
+        Map<String, Object> put = rest.put()
+            .uri("/v1/ai/settings/{sys}/values/{key}?scope=session&scope_id=s1",
+                "rest_sys", "demo.limit")
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("value", 99))
+            .retrieve()
+            .body(Map.class);
+        assertNotNull(put);
+        assertEquals(99, ((Map<String, Object>) put.get("values")).get("demo.limit"));
+
+        Map<String, Object> patched = rest.patch()
+            .uri("/v1/ai/settings/{sys}/values?scope=session&scope_id=s1", "rest_sys")
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("values", Map.of("demo.flag", true), "clear", List.of("demo.limit")))
+            .retrieve()
+            .body(Map.class);
+        assertNotNull(patched);
+        Map<String, Object> patchedValues = (Map<String, Object>) patched.get("values");
+        assertEquals(true, patchedValues.get("demo.flag"));
+        assertTrue(!patchedValues.containsKey("demo.limit"));
+
+        Map<String, Object> effective = rest.get()
+            .uri("/v1/ai/settings/{sys}/effective?scope=global&scope_id=&scope=project&scope_id=p1&scope=session&scope_id=s1",
+                "rest_sys")
+            .retrieve()
+            .body(Map.class);
+        assertNotNull(effective);
+        Map<String, Object> effectiveValues = (Map<String, Object>) effective.get("effective");
+        assertEquals(true, effectiveValues.get("demo.flag"));
+        assertEquals(10, effectiveValues.get("demo.limit"));
+        assertEquals("session", ((Map<String, Object>) effective.get("sources")).get("demo.flag"));
+        assertEquals("default", ((Map<String, Object>) effective.get("sources")).get("demo.limit"));
+
+        ResponseEntity<Void> deleted = rest.delete()
+            .uri("/v1/ai/settings/{sys}/values/{key}?scope=session&scope_id=s1",
+                "rest_sys", "demo.flag")
+            .retrieve()
+            .toBodilessEntity();
+        assertEquals(HttpStatus.NO_CONTENT, deleted.getStatusCode());
+
+        Map<String, Object> values = rest.get()
+            .uri("/v1/ai/settings/{sys}/values?scope=session&scope_id=s1", "rest_sys")
+            .retrieve()
+            .body(Map.class);
+        assertNotNull(values);
+        assertTrue(((Map<String, Object>) values.get("values")).isEmpty());
+    }
+
+    @Test
+    @DisplayName("系统标识与设置值校验错误")
+    void validationErrors() {
+        prepare("rest_validation");
+        RestClientResponseException invalidSystem = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.get().uri("/v1/ai/settings/{sys}/definitions", "AI")
+                .retrieve().body(List.class));
+        assertEquals(400, invalidSystem.getStatusCode().value());
+        assertTrue(invalidSystem.getResponseBodyAsString().contains("SETTING_INVALID_SYSTEM"));
+
+        RestClientResponseException invalidKey = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.put()
+                .uri("/v1/ai/settings/{sys}/values/{key}?scope=session&scope_id=s1",
+                    "rest_validation", "Bad.Key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("value", "x"))
+                .retrieve().body(Map.class));
+        assertEquals(400, invalidKey.getStatusCode().value());
+        assertTrue(invalidKey.getResponseBodyAsString().contains("SETTING_INVALID_KEY"));
+
+        RestClientResponseException invalidValue = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.put()
+                .uri("/v1/ai/settings/{sys}/values/{key}?scope=session&scope_id=s1",
+                    "rest_validation", "demo.limit")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("value", "not-number"))
+                .retrieve().body(Map.class));
+        assertEquals(400, invalidValue.getStatusCode().value());
+        assertTrue(invalidValue.getResponseBodyAsString().contains("SETTING_INVALID_VALUE"));
+    }
+}

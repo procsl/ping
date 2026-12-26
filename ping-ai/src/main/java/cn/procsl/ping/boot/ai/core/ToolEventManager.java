@@ -35,10 +35,17 @@ final class ToolEventManager implements ToolCallingManager {
 
     private final ToolCallingManager delegate;
     private final Sinks.Many<StreamEvent> events;
+    private final ToolPermissionPolicy permissionPolicy;
 
     ToolEventManager(ToolCallingManager delegate, Sinks.Many<StreamEvent> events) {
+        this(delegate, events, null);
+    }
+
+    ToolEventManager(ToolCallingManager delegate, Sinks.Many<StreamEvent> events,
+                     ToolPermissionPolicy permissionPolicy) {
         this.delegate = Objects.requireNonNull(delegate, "delegate 不能为空");
         this.events = Objects.requireNonNull(events, "events 不能为空");
+        this.permissionPolicy = permissionPolicy;
     }
 
     @Override
@@ -86,8 +93,13 @@ final class ToolEventManager implements ToolCallingManager {
 
         for (int i = 0; i < size; i++) {
             AssistantMessage.ToolCall call = calls.get(i);
-            String invalidMessage = invalidCallReason(call, attached, availableNames);
-            if (invalidMessage != null) {
+            String denial = permissionDenial(call);
+            String invalidMessage = denial == null
+                ? invalidCallReason(call, attached, availableNames) : null;
+            if (denial != null) {
+                merged[i] = new ToolResponseMessage.ToolResponse(
+                    safeId(call), call.name(), denial);
+            } else if (invalidMessage != null) {
                 merged[i] = new ToolResponseMessage.ToolResponse(
                     safeId(call), call.name(), ToolErrors.PREFIX + invalidMessage);
             } else {
@@ -232,6 +244,18 @@ final class ToolEventManager implements ToolCallingManager {
             .conversationHistory(history)
             .returnDirect(returnDirect)
             .build();
+    }
+
+    private String permissionDenial(AssistantMessage.ToolCall call) {
+        if (permissionPolicy == null) {
+            return null;
+        }
+        PermissionEffect effect = permissionPolicy.effectOf(call.name(), call.arguments(), null);
+        if (effect != PermissionEffect.DENY) {
+            return null;
+        }
+        return ToolCallDecision.deny(safeId(call), "权限策略拒绝执行该工具调用（deny 规则命中）")
+            .denyMessage();
     }
 
     private static List<ToolResponseMessage.ToolResponse> responsesOf(ToolExecutionResult result) {

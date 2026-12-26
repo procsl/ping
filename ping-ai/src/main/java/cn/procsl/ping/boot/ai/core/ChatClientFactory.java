@@ -92,7 +92,21 @@ public class ChatClientFactory {
                              String reasoningEffort,
                              Map<String, Boolean> toolConfirmations,
                              Sinks.Many<StreamEvent> toolEvents) {
-        ToolCallingManager manager = toolCallingManager(toolConfirmations, toolEvents);
+        return create(agent, modelIdOverride, modelNameOverride, reasoningEffort,
+            ToolPermissionPolicy.fromConfirmations(toolConfirmations), toolEvents);
+    }
+
+    public ChatClient create(AgentConfig agent, ToolPermissionPolicy permissionPolicy,
+                             Sinks.Many<StreamEvent> toolEvents) {
+        return create(agent, null, null, null, permissionPolicy, toolEvents);
+    }
+
+    public ChatClient create(AgentConfig agent, Long modelIdOverride,
+                             String modelNameOverride,
+                             String reasoningEffort,
+                             ToolPermissionPolicy permissionPolicy,
+                             Sinks.Many<StreamEvent> toolEvents) {
+        ToolCallingManager manager = toolCallingManager(permissionPolicy, toolEvents);
         return ChatClient.builder(resolveModel(agent, modelIdOverride, modelNameOverride, reasoningEffort))
             .defaultSystem(systemPrompt(agent))
             .defaultTools(toolCallbacks.toArray())
@@ -108,22 +122,17 @@ public class ChatClientFactory {
             .build();
     }
 
-    private ToolCallingManager toolCallingManager(Map<String, Boolean> confirmations,
+    private ToolCallingManager toolCallingManager(ToolPermissionPolicy permissionPolicy,
                                                    Sinks.Many<StreamEvent> toolEvents) {
+        ToolPermissionPolicy policy = permissionPolicy == null
+            ? ToolPermissionPolicy.fromConfirmations(Map.of()) : permissionPolicy;
         ToolCallingManager manager = fixedManager != null
-            ? fixedManager : managerProvider.create(confirmationPolicy(confirmations));
-        return toolEvents == null ? manager : new ToolEventManager(manager, toolEvents);
+            ? fixedManager : managerProvider.create(policy.asConfirmationPolicy());
+        return toolEvents == null ? manager : new ToolEventManager(manager, toolEvents, policy);
     }
 
     static ToolCallConfirmationPolicy confirmationPolicy(Map<String, Boolean> confirmations) {
-        return (toolCall, toolMetadata) -> {
-            Boolean configured = confirmations == null
-                ? null : confirmations.get(toolCall.name());
-            if (configured != null) {
-                return configured;
-            }
-            return toolMetadata != null && toolMetadata.requiresConfirmation();
-        };
+        return ToolPermissionPolicy.fromConfirmations(confirmations).asConfirmationPolicy();
     }
 
     private static String systemPrompt(AgentConfig agent) {

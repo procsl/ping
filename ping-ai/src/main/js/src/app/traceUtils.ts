@@ -12,18 +12,19 @@ export type ToolLineInfo = {
 export function toolLineOf(toolName: string, argsText: string | undefined): ToolLineInfo {
     const args = safeParseArgs(argsText);
     const name = toolName || "Tool";
-    let prefix = toolTitleOf(name);
+    const prefix = toolTitleOf(name);
     let text = "";
     let tags: string[] = [];
     let directory: string | undefined;
     let fullPath: string | undefined;
 
-    if (name === "shell") {
+    if (name === "shell" || name === "bash") {
         text = pickString(args, ["command", "cmd"]);
     } else if (name === "read" || name === "write" || name === "edit") {
         const filePath = pickString(args, ["path", "file_path", "filePath"]);
+        const fileId = pickString(args, ["file_id", "fileId"]);
         fullPath = filePath || undefined;
-        text = filePath ? baseNameOf(filePath) : "";
+        text = filePath ? baseNameOf(filePath) : (fileId ? `附件 ${fileId.slice(0, 8)}` : "");
         directory = filePath ? dirNameOf(filePath) : undefined;
         if (name === "read") {
             const offset = numberValue(args.offset);
@@ -33,15 +34,17 @@ export function toolLineOf(toolName: string, argsText: string | undefined): Tool
         }
     } else if (name === "glob") {
         directory = pickString(args, ["path"]) || ".";
-        text = directory;
         const pattern = pickString(args, ["pattern", "glob"]);
-        if (pattern) tags.push(`pattern=${pattern}`);
+        text = pattern || directory;
+        fullPath = pattern ? `${directory} · ${pattern}` : directory;
+        if (pattern && directory !== ".") tags.push(`path=${directory}`);
     } else if (name === "grep") {
         directory = pickString(args, ["path"]) || ".";
-        text = directory;
         const pattern = pickString(args, ["pattern", "regex", "query"]);
         const include = pickString(args, ["include", "glob"]);
-        if (pattern) tags.push(`pattern=${pattern}`);
+        text = pattern || directory;
+        fullPath = pattern ? `${directory} · ${pattern}` : directory;
+        if (pattern && directory !== ".") tags.push(`path=${directory}`);
         if (include) tags.push(`include=${include}`);
     } else {
         text = pickString(args, ["description", "query", "url", "path", "filePath", "pattern", "name", "title"]);
@@ -179,21 +182,9 @@ export function toolTitleOf(toolName: string): string {
     return labels[toolName] ?? `调用了 ${toolName || "Tool"}`;
 }
 
-export function shellDetailText(argsText: string | undefined, resultText: string): {command: string; output: string} {
-    const args = safeParseArgs(argsText);
-    const command = pickString(args, ["command", "cmd"]) || (argsText ?? "").trim();
-    const output = stripAnsi(resultText).replace(/\r\n?/g, "\n").trimEnd();
-    return {command, output};
-}
-
 export function reasoningDurationSeconds(timing?: {startedAt: number; completedAt?: number}): number | undefined {
     if (!timing || timing.completedAt === undefined || timing.completedAt < timing.startedAt) {
         return undefined;
     }
     return Math.max(1, Math.round((timing.completedAt - timing.startedAt) / 1000));
-}
-
-function stripAnsi(text: string): string {
-    // eslint-disable-next-line no-control-regex
-    return text.replace(/\u001b\[[0-?]*[ -\/]*[@-~]/g, "");
 }

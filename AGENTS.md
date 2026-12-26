@@ -58,3 +58,16 @@
 
 - `ping-apt` 为 `@Entity` 生成 `<pkg>.repository.XxxRepository` 和 `Xxx_`，别手写同名 Repository
 - 资源过滤定界符是 `@...@`（不是 `${}`）
+
+## 设置架构
+
+- 设置模块位于 `ping-ai` 源码下的 `cn.procsl.ping.boot.setting` 包，保持通用，不引用 `ai.core` / `ai.domain` / `ai.api`；类与表不带 AI 前缀
+- 设置定义与值全部存数据库，不使用 Spring Boot 配置属性定义设置项；实体主键统一使用 `Long id`
+- 不同系统通过内部 `system` 字段隔离；`Settings` 实例由 `SettingsFactory.open(system)` 创建并绑定系统，实例方法不再接收系统标识；系统标识校验 `^[a-z][a-z0-9_-]*$`
+- 作用域名称自定义，顺序由初始化代码写入 `setting_scope`；REST 路径为 `/v1/ai/settings/{sys}/...`，作用域作为参数，不写死作用域名
+- 设置 key 统一校验 `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`；每个设置项必须有非空 `description` 与 `value_type`（string/integer/long/decimal/boolean/json）
+- 作用域与设置项定义的注册/写入必须幂等；设置值写入必须幂等，未实际变化时不更新 `updated_at`、不触发回调
+- Java / HTTP / WebSocket 都收敛到绑定的 `Settings` 实例；适配器只做协议转换，禁止绕过入口直接访问 Repository
+- 设置修改回调仅保留机制与测试，不实现具体业务回调；回调在事务提交后同步触发，异常不影响写入；禁止用回调做缓存失效或 Bean 刷新
+- 设置读取不做模块内缓存；运行时在回合边界解析不可变快照；缓存 key 必须包含影响它的设置值，禁止清理缓存、禁止 `@RefreshScope`
+- 开发阶段不做设置历史格式兼容；所有设置项（含会话 Agent/模型/推理强度、工具确认、权限规则）统一由设置引擎存储，权限策略与匹配语义保持现有实现

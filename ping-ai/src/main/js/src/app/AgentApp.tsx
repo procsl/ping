@@ -29,6 +29,7 @@ import ChatThread from "./ChatThread";
 import ConfirmDialog from "./ConfirmDialog";
 import ConfigDialog from "./ConfigDialog";
 import SessionConfigDialog from "./SessionConfigDialog";
+import { mergeSessionUpdate } from "./settingsUi";
 import AgentAvatar from "./AgentAvatar";
 import ThemeSwitcher from "./ThemeSwitcher";
 import { resolveModelDisplayLabel } from "./modelPickerUtils";
@@ -291,15 +292,7 @@ function AgentWorkspace({
     ): Promise<SessionView> => {
         const task = configSaveChainRef.current.then(async () => {
             const current = await sessionApi.findSession(sessionId);
-            const merged: SessionUpdateInput = {
-                agentId: input.agentId !== undefined ? input.agentId : current.agentId,
-                modelId: input.modelId !== undefined ? input.modelId : current.modelId ?? null,
-                modelName: input.modelName !== undefined ? input.modelName : current.modelName ?? null,
-                reasoningEffort: input.reasoningEffort !== undefined
-                    ? input.reasoningEffort : current.reasoningEffort ?? "default",
-                toolConfirmations: input.toolConfirmations !== undefined
-                    ? input.toolConfirmations : current.toolConfirmations ?? {},
-            };
+            const merged = mergeSessionUpdate(current, input);
             const saved = await sessionApi.updateSession(sessionId, merged);
             if (saved.modelId !== undefined || input.modelId !== undefined) {
                 applyModelState(

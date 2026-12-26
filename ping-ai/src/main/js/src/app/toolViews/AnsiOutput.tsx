@@ -7,6 +7,7 @@ type Props = {
     text: string;
     error?: boolean;
     copyable?: boolean;
+    frame?: boolean;
     className?: string;
 };
 
@@ -14,6 +15,7 @@ export default function AnsiOutput({
     text,
     error = false,
     copyable = true,
+    frame = true,
     className = "",
 }: Props) {
     const normalized = useMemo(() => text.replace(/\r\n?/g, "\n"), [text]);
@@ -24,9 +26,13 @@ export default function AnsiOutput({
             return null;
         }
     }, [normalized]);
-    const boxClass = error
-        ? "border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)]"
-        : "border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)]";
+    const boxClass = frame
+        ? error
+            ? "rounded-[8px] border border-[var(--danger-border)] bg-[var(--danger-bg)] text-[var(--danger-fg)] sm:rounded-[6px]"
+            : "rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] text-[var(--fg-muted)] sm:rounded-[6px]"
+        : error
+            ? "text-[var(--danger-fg)]"
+            : "text-[var(--fg-muted)]";
     return (
         <div className="relative">
             {copyable && (
@@ -37,9 +43,11 @@ export default function AnsiOutput({
             )}
             <ResizableBox
                 minHeight={40}
-                className={`rounded-[8px] border sm:rounded-[6px] ${boxClass} ${className}`}
+                className={`${boxClass} ${className}`}
             >
-                <pre className={`whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-[12px] leading-[20px] sm:px-2.5 sm:py-2 sm:text-[11px] sm:leading-5 ${
+                <pre className={`m-0 whitespace-pre-wrap break-words font-mono text-[12px] leading-[20px] ${
+                    frame ? "px-3 py-2.5 sm:px-2.5 sm:py-2 sm:text-[11px] sm:leading-5" : "px-0 py-0.5 text-[12px]"
+                } ${
                     copyable ? "pr-10" : ""
                 }`}>
                     <code>

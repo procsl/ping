@@ -110,6 +110,18 @@ public class SessionManager {
     private final Set<String> pausedInbox = ConcurrentHashMap.newKeySet();
     private final Map<String, Sinks.Empty<Void>> cancellations = new ConcurrentHashMap<>();
     private final Map<String, ActiveTurn> activeTurns = new ConcurrentHashMap<>();
+    private PermissionRuleService permissionRules;
+    private AgentSettings agentSettings;
+
+    @Autowired(required = false)
+    public void setPermissionRuleService(PermissionRuleService permissionRules) {
+        this.permissionRules = permissionRules;
+    }
+
+    @Autowired(required = false)
+    public void setAgentSettings(AgentSettings agentSettings) {
+        this.agentSettings = agentSettings;
+    }
 
     public SessionManager(ChatModel chatModel, SessionService sessions, TurnService turns,
                           ToolCallingManager tools, List<ToolCallbackProvider> providers) {
@@ -165,32 +177,86 @@ public class SessionManager {
     public Session createSession(String title, Long agentId,
                                  Map<String, Boolean> toolConfirmations,
                                  Map<String, Object> inheritedMetadata) {
+        return createSession(title, agentId, toolConfirmations, inheritedMetadata, null, null);
+    }
+
+    public Session createSession(String title, Long agentId,
+                                 Map<String, Boolean> toolConfirmations,
+                                 Map<String, Object> inheritedMetadata,
+                                 List<PermissionRule> permissionRules,
+                                 Boolean archived) {
         String sessionTitle = title == null || title.isBlank() ? DEFAULT_TITLE : title.trim();
         AgentConfig agent = resolveCreateAgent(agentId);
+        boolean settingsBacked = agentSettings != null;
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put(AGENT_METADATA, AGENT_METADATA_VALUE);
         metadata.put(TITLE_METADATA, sessionTitle);
-        if (agent != null) {
+        if (agent != null && !settingsBacked) {
             metadata.put(AGENT_ID_METADATA, String.valueOf(agent.getId()));
         }
-        if (toolConfirmations != null && toolSettings != null) {
-            Map<String, Boolean> normalized =
-                toolSettings.normalizeSessionConfirmations(toolConfirmations);
-            if (!normalized.isEmpty()) {
-                metadata.put(ToolSettingService.TOOL_CONFIRMATIONS_METADATA, normalized);
+        Map<String, Boolean> normalizedConfirmations = toolConfirmations != null && toolSettings != null
+            ? toolSettings.normalizeSessionConfirmations(toolConfirmations) : Map.of();
+        if (!settingsBacked && !normalizedConfirmations.isEmpty()) {
+            metadata.put(ToolSettingService.TOOL_CONFIRMATIONS_METADATA, normalizedConfirmations);
+        }
+        List<PermissionRule> effectiveRules = permissionRules;
+        if (settingsBacked && (effectiveRules == null || effectiveRules.isEmpty())
+            && inheritedMetadata != null) {
+            List<PermissionRule> inheritedRules =
+                PermissionRuleService.parseMetadataRules(inheritedMetadata);
+            if (!inheritedRules.isEmpty()) {
+                effectiveRules = inheritedRules;
             }
         }
-        if (inheritedMetadata != null) {
-            for (String key : List.of(MODEL_ID_METADATA, MODEL_NAME_METADATA, REASONING_EFFORT_METADATA)) {
-                Object value = inheritedMetadata.get(key);
-                if (value != null) {
-                    metadata.put(key, value);
+        if (!settingsBacked) {
+            if (inheritedMetadata != null) {
+                for (String key : List.of(MODEL_ID_METADATA, MODEL_NAME_METADATA,
+                        REASONING_EFFORT_METADATA, PermissionRuleService.METADATA_KEY)) {
+                    Object value = inheritedMetadata.get(key);
+                    if (value != null) {
+                        metadata.put(key, value);
+                    }
                 }
             }
+            if (effectiveRules != null && !effectiveRules.isEmpty()) {
+                metadata.put(PermissionRuleService.METADATA_KEY,
+                    PermissionRuleService.normalizeForStorage(effectiveRules));
+            }
         }
-        return sessions.create(CreateSessionRequest.builder()
+        if (Boolean.TRUE.equals(archived)) {
+            metadata.put(ARCHIVED_METADATA, true);
+        }
+        Session created = sessions.create(CreateSessionRequest.builder()
             .metadata(metadata)
             .build());
+        if (settingsBacked) {
+            Map<String, Object> values = new LinkedHashMap<>();
+            if (agent != null) {
+                values.put(AgentSettings.AGENT_DEFAULT_ID, agent.getId());
+            }
+            Long modelId = longValue(inheritedMetadata == null ? null
+                : inheritedMetadata.get(MODEL_ID_METADATA));
+            String modelName = stringValue(inheritedMetadata == null ? null
+                : inheritedMetadata.get(MODEL_NAME_METADATA));
+            if (modelId != null || modelName != null) {
+                values.put(AgentSettings.MODEL_DEFAULT_REF,
+                    AgentSettings.modelRefValue(modelId, modelName));
+            }
+            String effort = normalizeReasoningEffort(stringValue(inheritedMetadata == null ? null
+                : inheritedMetadata.get(REASONING_EFFORT_METADATA)));
+            if (effort != null) {
+                values.put(AgentSettings.REASONING_EFFORT, effort);
+            }
+            if (!normalizedConfirmations.isEmpty()) {
+                values.put(AgentSettings.TOOLS_CONFIRMATIONS, normalizedConfirmations);
+            }
+            if (effectiveRules != null && !effectiveRules.isEmpty()) {
+                values.put(AgentSettings.PERMISSIONS_RULES,
+                    PermissionRuleService.normalizeForStorage(effectiveRules));
+            }
+            agentSettings.writeSession(created.id(), values, List.of());
+        }
+        return created;
     }
 
     private AgentConfig resolveCreateAgent(Long agentId) {
@@ -198,6 +264,15 @@ public class SessionManager {
             return null;
         }
         if (agentId == null) {
+            if (agentSettings != null) {
+                Long defaultAgentId = agentSettings.defaultRuntime().agentId();
+                if (defaultAgentId != null) {
+                    AgentConfig configured = agentConfigs.findOrNull(defaultAgentId);
+                    if (configured != null) {
+                        return configured;
+                    }
+                }
+            }
             return agentConfigs.findDefault();
         }
         AgentConfig agent = agentConfigs.findOrNull(agentId);
@@ -208,7 +283,14 @@ public class SessionManager {
     }
 
     public Long sessionAgentId(String sessionId) {
-        return agentIdOf(requireSession(sessionId));
+        return sessionAgentIdOf(requireSession(sessionId));
+    }
+
+    private Long sessionAgentIdOf(Session session) {
+        if (agentSettings != null) {
+            return agentSettings.runtime(session.id()).agentId();
+        }
+        return agentIdOf(session);
     }
 
     public static Long agentIdOf(Session session) {
@@ -219,7 +301,10 @@ public class SessionManager {
         if (session.metadata() == null) {
             return null;
         }
-        Object value = session.metadata().get(key);
+        return longValue(session.metadata().get(key));
+    }
+
+    private static Long longValue(Object value) {
         if (value instanceof Number number) {
             return number.longValue();
         }
@@ -233,11 +318,19 @@ public class SessionManager {
         }
     }
 
+    private static String stringValue(Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = value.toString().trim();
+        return text.isEmpty() ? null : text;
+    }
+
     private AgentConfig resolveAgent(Session session) {
         if (agentConfigs == null || session == null) {
             return null;
         }
-        Long agentId = agentIdOf(session);
+        Long agentId = sessionAgentIdOf(session);
         AgentConfig agent = agentId == null ? null : agentConfigs.findOrNull(agentId);
         return agent != null ? agent : agentConfigs.findDefault();
     }
@@ -248,9 +341,40 @@ public class SessionManager {
 
     public SessionConfig sessionConfig(Session session) {
         Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
-            : toolSettings.effectiveSessionConfirmations(session.metadata());
+            : toolSettings.effectiveSessionConfirmations(session.id());
+        if (agentSettings != null) {
+            AgentSettings.RuntimeSettings runtime = agentSettings.runtime(session.id());
+            AgentSettings.ModelRef modelRef = runtime.modelRef();
+            return new SessionConfig(runtime.agentId(),
+                modelRef == null ? null : modelRef.configId(),
+                modelRef == null ? null : modelRef.modelName(),
+                confirmations, runtime.reasoningEffort());
+        }
         return new SessionConfig(agentIdOf(session), modelIdOf(session), modelNameOf(session),
             confirmations, reasoningEffortOf(session));
+    }
+
+    private Long sessionModelIdOf(Session session) {
+        if (agentSettings != null) {
+            AgentSettings.ModelRef ref = agentSettings.runtime(session.id()).modelRef();
+            return ref == null ? null : ref.configId();
+        }
+        return modelIdOf(session);
+    }
+
+    private String sessionModelNameOf(Session session) {
+        if (agentSettings != null) {
+            AgentSettings.ModelRef ref = agentSettings.runtime(session.id()).modelRef();
+            return ref == null ? null : ref.modelName();
+        }
+        return modelNameOf(session);
+    }
+
+    private String sessionReasoningEffortOf(Session session) {
+        if (agentSettings != null) {
+            return agentSettings.runtime(session.id()).reasoningEffort();
+        }
+        return reasoningEffortOf(session);
     }
 
     public SessionConfig updateSessionConfig(String sessionId, Long agentId,
@@ -322,12 +446,102 @@ public class SessionManager {
     }
 
     public Page findAgentSessions(int offset, int limit) {
-        List<Session> all = sessions.findByMetadata(AGENT_METADATA, AGENT_METADATA_VALUE).stream()
-            .sorted(Comparator.comparing(Session::createdAt).reversed())
-            .toList();
+        List<Session> all = allAgentSessionsSorted();
         int start = Math.min(Math.max(offset, 0), all.size());
         int end = Math.min(start + Math.max(limit, 1), all.size());
         return new Page(all.size(), all.subList(start, end));
+    }
+
+    public Session findLatestAgentSession(boolean includeArchived) {
+        for (Session session : allAgentSessionsSorted()) {
+            if (includeArchived || !isArchived(session)) {
+                return session;
+            }
+        }
+        return null;
+    }
+
+    public static boolean isArchived(Session session) {
+        return session.metadata() != null
+            && Boolean.TRUE.equals(session.metadata().get(ARCHIVED_METADATA));
+    }
+
+    public List<PermissionRule> sessionPermissionRules(String sessionId) {
+        Session session = requireSession(sessionId);
+        if (agentSettings != null) {
+            if (permissionRules != null) {
+                return permissionRules.sessionRules(sessionId);
+            }
+            return PermissionRuleService.parseRulesValue(
+                agentSettings.sessionOverrides(sessionId).get(AgentSettings.PERMISSIONS_RULES));
+        }
+        return PermissionRuleService.parseMetadataRules(session.metadata());
+    }
+
+    public Session updatePermissionRules(String sessionId, List<PermissionRule> rules) {
+        requireSession(sessionId);
+        requireSessionIdle(sessionId);
+        if (agentSettings != null) {
+            if (permissionRules != null) {
+                permissionRules.updateSessionRules(sessionId, rules);
+            } else {
+                List<Map<String, String>> stored = PermissionRuleService.normalizeForStorage(rules);
+                if (stored.isEmpty()) {
+                    agentSettings.writeSession(sessionId, Map.of(),
+                        List.of(AgentSettings.PERMISSIONS_RULES));
+                } else {
+                    agentSettings.writeSession(sessionId,
+                        Map.of(AgentSettings.PERMISSIONS_RULES, stored), List.of());
+                }
+            }
+            return requireSession(sessionId);
+        }
+        if (sessionRepository == null) {
+            throw new IllegalStateException("sessionRepository 不能为空");
+        }
+        Session current = requireSession(sessionId);
+        Map<String, Object> metadata = current.metadata() == null
+            ? new LinkedHashMap<>() : new LinkedHashMap<>(current.metadata());
+        List<Map<String, String>> stored = PermissionRuleService.normalizeForStorage(rules);
+        if (stored.isEmpty()) {
+            metadata.remove(PermissionRuleService.METADATA_KEY);
+        } else {
+            metadata.put(PermissionRuleService.METADATA_KEY, stored);
+        }
+        return sessionRepository.save(Session.builder()
+            .id(current.id())
+            .createdAt(current.createdAt())
+            .expiresAt(current.expiresAt())
+            .metadata(metadata)
+            .build());
+    }
+
+    public Session updateRunConfig(String sessionId, Long agentId, Long modelId,
+                                   String modelName, Boolean archived) {
+        Set<String> provided = new java.util.HashSet<>();
+        if (agentId != null) {
+            provided.add("agentId");
+        }
+        if (modelId != null) {
+            provided.add("modelId");
+        }
+        if (modelName != null && !modelName.isBlank()) {
+            provided.add("modelName");
+        }
+        if (archived != null) {
+            provided.add("archived");
+        }
+        if (provided.isEmpty()) {
+            return requireSession(sessionId);
+        }
+        return updateSession(sessionId, new SessionUpdate(provided, null, agentId, modelId,
+            modelName, null, null, archived));
+    }
+
+    private List<Session> allAgentSessionsSorted() {
+        return sessions.findByMetadata(AGENT_METADATA, AGENT_METADATA_VALUE).stream()
+            .sorted(Comparator.comparing(Session::createdAt).reversed())
+            .toList();
     }
 
     public Session findSession(String sessionId) {
@@ -344,25 +558,39 @@ public class SessionManager {
         if (update.has("title")) {
             validateSessionTitle(update.title());
         }
-        Long nextAgentId = update.has("agentId") ? update.agentId() : agentIdOf(session);
+        AgentSettings.RuntimeSettings currentRuntime = agentSettings == null
+            ? null : agentSettings.runtime(sessionId);
+        Long currentAgentId = currentRuntime != null ? currentRuntime.agentId()
+            : agentIdOf(session);
+        AgentSettings.ModelRef currentModelRef = currentRuntime == null ? null
+            : currentRuntime.modelRef();
+        Long currentModelId = currentRuntime != null
+            ? (currentModelRef == null ? null : currentModelRef.configId())
+            : modelIdOf(session);
+        String currentModelName = currentRuntime != null
+            ? (currentModelRef == null ? null : currentModelRef.modelName())
+            : modelNameOf(session);
+        String currentEffort = currentRuntime != null ? currentRuntime.reasoningEffort()
+            : reasoningEffortOf(session);
+        Long nextAgentId = update.has("agentId") ? update.agentId() : currentAgentId;
         if (update.has("agentId") && nextAgentId != null
             && (agentConfigs == null || agentConfigs.findOrNull(nextAgentId) == null)) {
             throw new ServiceException(404, "AGENT_NOT_FOUND", "Agent 配置不存在: " + nextAgentId);
         }
-        Long nextModelId = update.has("modelId") ? update.modelId() : modelIdOf(session);
+        Long nextModelId = update.has("modelId") ? update.modelId() : currentModelId;
         if (configTouched && nextModelId != null && !chatClients.hasModel(nextModelId)) {
             throw new ServiceException(404, "MODEL_NOT_FOUND", "模型配置不存在: " + nextModelId);
         }
         String nextModelName;
         if (update.has("modelName")) {
             nextModelName = normalizeModelName(nextModelId, update.modelName());
-        } else if (update.has("modelId") && !Objects.equals(modelIdOf(session), nextModelId)) {
+        } else if (update.has("modelId") && !Objects.equals(currentModelId, nextModelId)) {
             nextModelName = null;
         } else {
-            nextModelName = normalizeModelName(nextModelId, modelNameOf(session));
+            nextModelName = normalizeModelName(nextModelId, currentModelName);
         }
         String nextEffort = update.has("reasoningEffort")
-            ? normalizeReasoningEffort(update.reasoningEffort()) : reasoningEffortOf(session);
+            ? normalizeReasoningEffort(update.reasoningEffort()) : currentEffort;
         if (sessionRepository == null) {
             throw new IllegalStateException("sessionRepository 不能为空");
         }
@@ -372,27 +600,30 @@ public class SessionManager {
             metadata.put(TITLE_METADATA, update.title().trim());
         }
         if (configTouched) {
-            if (nextAgentId == null) {
-                metadata.remove(AGENT_ID_METADATA);
-            } else {
-                metadata.put(AGENT_ID_METADATA, String.valueOf(nextAgentId));
+            if (agentSettings == null) {
+                if (nextAgentId == null) {
+                    metadata.remove(AGENT_ID_METADATA);
+                } else {
+                    metadata.put(AGENT_ID_METADATA, String.valueOf(nextAgentId));
+                }
+                if (nextModelId == null) {
+                    metadata.remove(MODEL_ID_METADATA);
+                } else {
+                    metadata.put(MODEL_ID_METADATA, String.valueOf(nextModelId));
+                }
+                if (nextModelName == null) {
+                    metadata.remove(MODEL_NAME_METADATA);
+                } else {
+                    metadata.put(MODEL_NAME_METADATA, nextModelName);
+                }
+                if (nextEffort == null) {
+                    metadata.remove(REASONING_EFFORT_METADATA);
+                } else {
+                    metadata.put(REASONING_EFFORT_METADATA, nextEffort);
+                }
             }
-            if (nextModelId == null) {
-                metadata.remove(MODEL_ID_METADATA);
-            } else {
-                metadata.put(MODEL_ID_METADATA, String.valueOf(nextModelId));
-            }
-            if (nextModelName == null) {
-                metadata.remove(MODEL_NAME_METADATA);
-            } else {
-                metadata.put(MODEL_NAME_METADATA, nextModelName);
-            }
-            if (nextEffort == null) {
-                metadata.remove(REASONING_EFFORT_METADATA);
-            } else {
-                metadata.put(REASONING_EFFORT_METADATA, nextEffort);
-            }
-            if (update.has("toolConfirmations") && update.toolConfirmations() != null && toolSettings != null) {
+            if (agentSettings == null && update.has("toolConfirmations")
+                && update.toolConfirmations() != null && toolSettings != null) {
                 Map<String, Boolean> normalized =
                     toolSettings.normalizeSessionConfirmations(update.toolConfirmations());
                 if (normalized.isEmpty()) {
@@ -409,12 +640,50 @@ public class SessionManager {
                 metadata.remove(ARCHIVED_METADATA);
             }
         }
-        return sessionRepository.save(Session.builder()
+        Session saved = sessionRepository.save(Session.builder()
             .id(session.id())
             .createdAt(session.createdAt())
             .expiresAt(session.expiresAt())
             .metadata(metadata)
             .build());
+        if (agentSettings != null && configTouched) {
+            Map<String, Object> settingValues = new LinkedHashMap<>();
+            List<String> settingClear = new ArrayList<>();
+            if (update.has("agentId")) {
+                if (nextAgentId == null) {
+                    settingClear.add(AgentSettings.AGENT_DEFAULT_ID);
+                } else {
+                    settingValues.put(AgentSettings.AGENT_DEFAULT_ID, nextAgentId);
+                }
+            }
+            if (update.has("modelId") || update.has("modelName")) {
+                if (nextModelId == null && nextModelName == null) {
+                    settingClear.add(AgentSettings.MODEL_DEFAULT_REF);
+                } else {
+                    settingValues.put(AgentSettings.MODEL_DEFAULT_REF,
+                        AgentSettings.modelRefValue(nextModelId, nextModelName));
+                }
+            }
+            if (update.has("reasoningEffort")) {
+                if (nextEffort == null) {
+                    settingClear.add(AgentSettings.REASONING_EFFORT);
+                } else {
+                    settingValues.put(AgentSettings.REASONING_EFFORT, nextEffort);
+                }
+            }
+            if (update.has("toolConfirmations") && update.toolConfirmations() != null
+                && toolSettings != null) {
+                Map<String, Boolean> normalized =
+                    toolSettings.normalizeSessionConfirmations(update.toolConfirmations());
+                if (normalized.isEmpty()) {
+                    settingClear.add(AgentSettings.TOOLS_CONFIRMATIONS);
+                } else {
+                    settingValues.put(AgentSettings.TOOLS_CONFIRMATIONS, normalized);
+                }
+            }
+            agentSettings.writeSession(sessionId, settingValues, settingClear);
+        }
+        return saved;
     }
 
     public Session generateSessionTitle(String sessionId) {
@@ -459,6 +728,9 @@ public class SessionManager {
         }
         inboxCache.remove(sessionId);
         pausedInbox.remove(sessionId);
+        if (agentSettings != null) {
+            agentSettings.clearSession(sessionId);
+        }
         sessions.delete(sessionId);
     }
 
@@ -515,15 +787,38 @@ public class SessionManager {
     public Session branch(String sessionId, int userMessageIndex) {
         Session source = requireSession(sessionId);
         requireSessionIdle(sessionId);
-        List<SessionEvent> prefix = prefixEvents(sessionId, userMessageIndex, true);
+        return copySessionToNew(source, prefixEvents(sessionId, userMessageIndex, true));
+    }
+
+    @Transactional
+    public Session fork(String sessionId) {
+        Session source = requireSession(sessionId);
+        requireSessionIdle(sessionId);
+        return copySessionToNew(source, timelineEvents(sessionId));
+    }
+
+    private Session copySessionToNew(Session source, List<SessionEvent> events) {
         AgentConfig sourceAgent = resolveAgent(source);
         Map<String, Boolean> sourceConfirmations = toolSettings == null ? null
-            : toolSettings.sessionOverrides(source.metadata());
+            : toolSettings.sessionOverrides(source.id());
+        List<PermissionRule> sourceRules = sessionPermissionRules(source.id());
         Map<String, Object> inherited = source.metadata() == null
             ? Map.of() : source.metadata();
         Session branch = createSession(branchTitle(source),
-            sourceAgent == null ? null : sourceAgent.getId(), sourceConfirmations, inherited);
-        copyEvents(branch.id(), prefix);
+            sourceAgent == null ? null : sourceAgent.getId(), sourceConfirmations, inherited,
+            sourceRules, null);
+        if (agentSettings != null) {
+            Map<String, Object> sourceOverrides = agentSettings.sessionOverrides(source.id());
+            Map<String, Object> copied = new LinkedHashMap<>();
+            for (String key : List.of(AgentSettings.AGENT_DEFAULT_ID,
+                    AgentSettings.MODEL_DEFAULT_REF, AgentSettings.REASONING_EFFORT)) {
+                if (sourceOverrides.containsKey(key)) {
+                    copied.put(key, sourceOverrides.get(key));
+                }
+            }
+            agentSettings.writeSession(branch.id(), copied, List.of());
+        }
+        copyEvents(branch.id(), events);
         return branch;
     }
 
@@ -825,14 +1120,13 @@ public class SessionManager {
         List<String> fileIds = invocation.fileIds();
         List<String> modelFileIds = invocation.modelFileIds();
         ChatClient chatClient;
+        ToolPermissionPolicy policy = permissionPolicyOf(sessionId);
         if (sessionRepository == null) {
-            chatClient = chatClients.create(null, Map.of(), toolEvents);
+            chatClient = chatClients.create(null, policy, toolEvents);
         } else {
             Session session = requireSession(sessionId);
-            Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
-                : toolSettings.effectiveSessionConfirmations(session.metadata());
-            chatClient = chatClients.create(resolveAgent(session), modelIdOf(session),
-                modelNameOf(session), reasoningEffortOf(session), confirmations, toolEvents);
+            chatClient = chatClients.create(resolveAgent(session), sessionModelIdOf(session),
+                sessionModelNameOf(session), sessionReasoningEffortOf(session), policy, toolEvents);
         }
         ChatClient.ChatClientRequestSpec spec = chatClient.prompt();
         if (newTurn) {
@@ -1242,11 +1536,11 @@ public class SessionManager {
         }
         Session session = requireSession(sessionId);
         AgentConfig agent = resolveAgent(session);
-        Long configId = modelIdOf(session);
+        Long configId = sessionModelIdOf(session);
         if (configId == null && agent != null) {
             configId = agent.getModelId();
         }
-        String modelName = modelNameOf(session);
+        String modelName = sessionModelNameOf(session);
         if (modelName == null && modelConfigs != null && configId != null) {
             ModelConfig config = modelConfigs.findOrNull(configId);
             modelName = config == null ? null : config.getModel();
@@ -1444,6 +1738,15 @@ public class SessionManager {
             current = next;
         }
         return null;
+    }
+
+    private ToolPermissionPolicy permissionPolicyOf(String sessionId) {
+        if (permissionRules != null) {
+            return permissionRules.policyForSession(requireSession(sessionId), List.of());
+        }
+        Map<String, Boolean> confirmations = toolSettings == null ? Map.of()
+            : toolSettings.effectiveSessionConfirmations(sessionId);
+        return ToolPermissionPolicy.fromConfirmations(confirmations);
     }
 
     private static void emitToolEvent(Sinks.Many<StreamEvent> sink, StreamEvent event) {

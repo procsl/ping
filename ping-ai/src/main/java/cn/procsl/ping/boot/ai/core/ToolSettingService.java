@@ -1,19 +1,13 @@
 package cn.procsl.ping.boot.ai.core;
 
-import cn.procsl.ping.boot.ai.domain.ToolConfirmationSetting;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
-/** 全局与按会话的工具确认设置。 */
 @Service
 @Transactional
 public class ToolSettingService {
@@ -21,12 +15,11 @@ public class ToolSettingService {
     public static final String TOOL_CONFIRMATIONS_METADATA = "tool_confirmations";
 
     private final ToolRegistry registry;
-    private final JpaRepository<ToolConfirmationSetting, String> settings;
+    private final AgentSettings agentSettings;
 
-    public ToolSettingService(ToolRegistry registry,
-                              JpaRepository<ToolConfirmationSetting, String> settings) {
+    public ToolSettingService(ToolRegistry registry, AgentSettings agentSettings) {
         this.registry = Objects.requireNonNull(registry, "toolRegistry 不能为空");
-        this.settings = Objects.requireNonNull(settings, "toolSettingRepository 不能为空");
+        this.agentSettings = Objects.requireNonNull(agentSettings, "agentSettings 不能为空");
     }
 
     @Transactional(readOnly = true)
@@ -46,19 +39,13 @@ public class ToolSettingService {
             throw invalid("tools 不能为空");
         }
         Map<String, Boolean> normalized = normalize(confirmations);
-        Map<String, ToolConfirmationSetting> existing = settings.findAll().stream()
-            .collect(Collectors.toMap(ToolConfirmationSetting::getToolName, Function.identity()));
-        Instant now = Instant.now();
-        for (Map.Entry<String, Boolean> entry : normalized.entrySet()) {
-            ToolConfirmationSetting setting = existing.get(entry.getKey());
-            if (setting == null) {
-                setting = new ToolConfirmationSetting();
-                setting.setToolName(entry.getKey());
-            }
-            setting.setRequiresConfirmation(entry.getValue());
-            setting.setUpdatedAt(now);
-            settings.save(setting);
+        if (normalized.isEmpty()) {
+            return listGlobal();
         }
+        Map<String, Boolean> merged = new LinkedHashMap<>(storedSettings());
+        merged.putAll(normalized);
+        agentSettings.writeGlobal(
+            Map.of(AgentSettings.TOOLS_CONFIRMATIONS, merged), List.of());
         return listGlobal();
     }
 
@@ -78,9 +65,9 @@ public class ToolSettingService {
         return normalize(confirmations);
     }
 
-    public Map<String, Boolean> effectiveSessionConfirmations(Map<String, Object> metadata) {
+    public Map<String, Boolean> effectiveSessionConfirmations(String sessionId) {
         Map<String, Boolean> effective = new LinkedHashMap<>(globalConfirmations());
-        Map<String, Boolean> overrides = sessionOverrides(metadata);
+        Map<String, Boolean> overrides = sessionOverrides(sessionId);
         for (Map.Entry<String, Boolean> entry : overrides.entrySet()) {
             if (effective.containsKey(entry.getKey())) {
                 effective.put(entry.getKey(), entry.getValue());
@@ -89,11 +76,9 @@ public class ToolSettingService {
         return effective;
     }
 
-    public Map<String, Boolean> sessionOverrides(Map<String, Object> metadata) {
-        if (metadata == null) {
-            return Map.of();
-        }
-        Object raw = metadata.get(TOOL_CONFIRMATIONS_METADATA);
+    public Map<String, Boolean> sessionOverrides(String sessionId) {
+        Object raw = agentSettings.sessionOverrides(sessionId)
+            .get(AgentSettings.TOOLS_CONFIRMATIONS);
         if (!(raw instanceof Map<?, ?> map)) {
             return Map.of();
         }
@@ -129,9 +114,19 @@ public class ToolSettingService {
     }
 
     private Map<String, Boolean> storedSettings() {
+        Object raw = agentSettings.globalOverrides().get(AgentSettings.TOOLS_CONFIRMATIONS);
+        if (!(raw instanceof Map<?, ?> map)) {
+            return new LinkedHashMap<>();
+        }
         Map<String, Boolean> result = new LinkedHashMap<>();
-        for (ToolConfirmationSetting setting : settings.findAll()) {
-            result.put(setting.getToolName(), setting.isRequiresConfirmation());
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getKey() == null) {
+                continue;
+            }
+            Boolean value = booleanValue(entry.getValue());
+            if (value != null) {
+                result.put(entry.getKey().toString(), value);
+            }
         }
         return result;
     }

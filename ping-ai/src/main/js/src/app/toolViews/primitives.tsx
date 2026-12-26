@@ -48,22 +48,28 @@ export function SectionLabel({children}: {children: ReactNode}) {
     );
 }
 
-export function CodeBlock({children, error = false, className = ""}: {
+export function CodeBlock({children, error = false, frame = true, className = ""}: {
     children: ReactNode;
     error?: boolean;
+    frame?: boolean;
     className?: string;
 }) {
+    const boxClass = frame
+        ? `rounded-[8px] border sm:rounded-[6px] ${
+            error
+                ? "border-[var(--danger-border)] bg-[var(--danger-bg)]"
+                : "border-[var(--border)] bg-[var(--bg-deep)]"
+        }`
+        : "";
     return (
         <ResizableBox
             minHeight={32}
-            className={`rounded-[8px] border sm:rounded-[6px] ${
-                error
-                    ? "border-[var(--danger-border)] bg-[var(--danger-bg)]"
-                    : "border-[var(--border)] bg-[var(--bg-deep)]"
-            } ${className}`}
+            className={`${boxClass} ${className}`}
         >
-            <pre className={`whitespace-pre-wrap break-words px-3 py-2.5 font-mono text-[12px] leading-[20px] sm:px-2.5 sm:py-2 sm:text-[11px] sm:leading-5 ${
-                error ? "text-[var(--danger-fg)]" : "text-[var(--fg-muted)]"
+            <pre className={`m-0 whitespace-pre-wrap break-words font-mono text-[12px] leading-[20px] ${
+                frame ? "px-3 py-2.5 sm:px-2.5 sm:py-2 sm:text-[11px] sm:leading-5" : "px-0 py-0.5"
+            } ${
+                error ? "text-[var(--danger-fg)]" : frame ? "text-[var(--fg-muted)]" : "text-[var(--fg)]"
             }`}>
                 {children}
             </pre>
@@ -71,9 +77,9 @@ export function CodeBlock({children, error = false, className = ""}: {
     );
 }
 
-export function ErrorBlock({text}: {text: string}) {
+export function ErrorBlock({text, frame = true}: {text: string; frame?: boolean}) {
     return (
-        <CodeBlock error>
+        <CodeBlock error frame={frame}>
             {text || "执行失败"}
         </CodeBlock>
     );
@@ -90,7 +96,7 @@ export function PendingHint({text}: {text: string}) {
 
 export function MetaChip({children, mono = false}: {children: ReactNode; mono?: boolean}) {
     return (
-        <span className={`inline-flex max-w-full items-center rounded-[4px] border border-[var(--border)] bg-[var(--bg-deep)] px-1.5 py-0.5 text-[10px] leading-4 text-[var(--fg-muted)] ${
+        <span className={`inline-flex max-w-full items-center rounded-[4px] bg-[var(--fill-soft)] px-1.5 py-0.5 text-[10px] leading-4 text-[var(--fg-muted)] ${
             mono ? "font-mono" : ""
         }`}>
             <span className="truncate">{children}</span>
@@ -100,7 +106,7 @@ export function MetaChip({children, mono = false}: {children: ReactNode; mono?: 
 
 export function EmptyState({text}: {text: string}) {
     return (
-        <div className="rounded-[8px] border border-dashed border-[var(--border)] px-3 py-3 text-center text-[11px] text-[var(--fg-muted)]">
+        <div className="py-1 text-[12px] leading-5 text-[var(--fg-muted)]">
             {text}
         </div>
     );

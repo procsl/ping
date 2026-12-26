@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState, type ReactNode} from "react";
+import {useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode} from "react";
 import {
     INTERNAL,
     useAuiState,
@@ -8,21 +8,16 @@ import {
 import MarkdownText from "./MarkdownText";
 import {
     AudioIcon,
-    CheckIcon,
     ChevronDownIcon,
-    CopyIcon,
     FileTextIcon,
     VideoIcon,
 } from "./icons";
-import {copyText} from "./clipboard";
 import {parseToolArgs, resolveToolView, resultTextOf} from "./toolViews/registry";
 import {extractToolMedia, type ToolMediaItem} from "./toolViews/mediaResult";
-import {iconButtonClassName} from "./ui";
 import {useMediaPreview} from "./media/MediaPreviewContext";
 import type {PreviewItem} from "./media/mediaTypes";
 import {
     reasoningDurationSeconds,
-    shellDetailText,
     toolLineOf,
     toolTitleOf,
     traceHeaderLabel,
@@ -64,10 +59,8 @@ export function TraceGroup({indices, children}: {
                 <ChevronDownIcon className={`h-3.5 w-3.5 text-[var(--fg-muted)] transition-transform duration-150 ${open ? "" : "-rotate-90"}`}/>
             </button>
             {open && (
-                <div className="ml-1 mt-2 border-l border-[var(--border)] pl-3.5 sm:pl-4">
-                    <div className="flex flex-col gap-3 py-0.5">
-                        {children}
-                    </div>
+                <div className="mt-2 flex flex-col gap-2">
+                    {children}
                 </div>
             )}
         </div>
@@ -124,9 +117,8 @@ export function ReasoningTraceLeaf({text, status, timing}: ReasoningMessagePartP
 export function TraceToolLeaf(part: ToolCallMessagePartProps) {
     const hasResult = part.result !== undefined && part.result !== null;
     const isError = part.isError === true;
-    const [open, setOpen] = useState(isError);
-    const [copied, setCopied] = useState(false);
     const toolName = part.toolName || "Tool";
+    const [open, setOpen] = useState(() => isError || toolName === "read");
     const args = useMemo(() => parseToolArgs(part.argsText), [part.argsText]);
     const resultText = useMemo(() => resultTextOf(part.result), [part.result]);
     const mediaResult = useMemo(() => extractToolMedia(resultText), [resultText]);
@@ -143,210 +135,83 @@ export function TraceToolLeaf(part: ToolCallMessagePartProps) {
     }), [args, hasResult, isError, mediaResult.cleanText, part.argsText, part.result, toolName]);
 
     const info = useMemo(() => toolLineOf(toolName, part.argsText), [toolName, part.argsText]);
-    const running = part.status.type === "running" || (!hasResult && !isError);
-    const isShell = toolName === "shell" || toolName === "bash";
-    const isRead = toolName === "read";
+    const running = !hasResult && !isError;
     const title = toolTitleOf(toolName);
-    const shellDetail = useMemo(
-        () => isShell ? shellDetailText(part.argsText, hasResult ? resultText : "") : null,
-        [hasResult, isShell, part.argsText, resultText],
-    );
+    const summary = info.text;
+    const tint = toolTintColor(toolName);
 
-    const copyShell = (event: React.MouseEvent) => {
-        event.stopPropagation();
-        if (!shellDetail) {
-            return;
+    useEffect(() => {
+        if (isError) {
+            setOpen(true);
         }
-        const content = `$ ${shellDetail.command}${shellDetail.output ? `\n\n${shellDetail.output}` : ""}`;
-        void copyText(content).then(ok => {
-            if (ok) {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 1500);
-            }
-        });
+    }, [isError]);
+
+    const headerStyle: CSSProperties = {
+        backgroundColor: isError
+            ? "color-mix(in oklab, var(--danger) 13%, var(--bg-surface))"
+            : `color-mix(in oklab, ${tint} 14%, var(--bg-surface))`,
     };
 
-    const arrow = (
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center">
-            <ChevronDownIcon className={`h-4 w-4 text-[var(--fg-faint)] transition-all duration-150 ${
-                open ? "rotate-0 opacity-100" : "-rotate-90 opacity-0 group-hover/tool:opacity-100"
-            }`}/>
-        </span>
-    );
-
-    if (isRead) {
-        const readRowInner = (
-            <span className="flex min-w-0 items-baseline gap-2 overflow-hidden" title={info.fullPath}>
-                <span className={`shrink-0 font-sans text-[14px] font-medium leading-5 ${
+    return (
+        <div className="group/tool min-w-0 overflow-hidden rounded-[8px] bg-[var(--bg-deep)]">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen(prev => !prev)}
+                className="flex min-h-[36px] w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:brightness-[0.98]"
+                style={headerStyle}
+            >
+                <span className={`shrink-0 font-sans text-[13px] font-medium leading-5 sm:text-[14px] ${
                     isError ? "text-[var(--danger-fg)]" : "text-[var(--fg)]"
                 } ${running ? "animate-pulse" : ""}`}>
                     {title}
                 </span>
-                {!isError && info.text && (
-                    <span className="shrink-0 max-w-[45%] truncate text-[14px] leading-5 text-[var(--fg-muted)]">
-                        {info.text}
-                    </span>
-                )}
-                {!running && !isError && info.args.map(arg => (
-                    <span key={arg} className="shrink-0 text-[14px] leading-5 text-[var(--fg-muted)]">{arg}</span>
-                ))}
-            </span>
-        );
-        return (
-            <div className="group/tool min-w-0">
-                {isError ? (
-                    <>
-                        <button
-                            type="button"
-                            aria-expanded={open}
-                            onClick={() => setOpen(prev => !prev)}
-                            className="flex h-8 w-full items-center justify-between gap-2 rounded-[4px] text-left"
-                        >
-                            {readRowInner}
-                            {arrow}
-                        </button>
-                        {open && (
-                            <pre className="m-0 mt-1 max-h-[240px] overflow-y-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-[var(--danger-fg)]">
-                                {mediaResult.cleanText || resultText}
-                            </pre>
-                        )}
-                    </>
-                ) : (
-                    <div className="flex h-8 w-full min-w-0 items-center justify-start rounded-[4px]">
-                        {readRowInner}
-                    </div>
-                )}
-                {mediaResult.media.length > 0 && (
-                    <ToolMediaPreview items={mediaResult.media}/>
-                )}
-            </div>
-        );
-    }
-
-    if (isShell) {
-        const bodyText = shellDetail
-            ? `$ ${shellDetail.command}${shellDetail.output ? `\n\n${shellDetail.output}` : ""}`
-            : "";
-        return (
-            <div className="group/tool min-w-0">
-                <button
-                    type="button"
-                    aria-expanded={open}
-                    disabled={running}
-                    onClick={() => {
-                        if (!running) {
-                            setOpen(prev => !prev);
-                        }
-                    }}
-                    className={`flex h-8 w-full items-center justify-between gap-2 rounded-[4px] text-left transition-colors ${
-                        running ? "cursor-default" : "cursor-pointer"
-                    }`}
-                >
-                    <span className="flex min-w-0 items-baseline gap-2">
-                        <span className={`shrink-0 font-sans text-[14px] font-medium leading-5 ${
-                            isError ? "text-[var(--danger-fg)]" : "text-[var(--fg)]"
-                        } ${running ? "animate-pulse" : ""}`}>
-                            {title}
-                        </span>
-                        {!open && info.text && (
-                            <span className={`min-w-0 truncate font-sans text-[13px] leading-5 ${
-                                isError ? "text-[var(--danger-fg)]" : "text-[var(--fg-muted)]"
-                            }`}>
-                                {info.text}
-                            </span>
-                        )}
-                    </span>
-                    {!running && arrow}
-                </button>
-                {open && (
-                    <div className="group/bash relative mt-1 overflow-hidden rounded-[6px] border border-[var(--border)] bg-transparent">
-                        <div className="absolute right-1 top-1 z-10 opacity-0 transition-opacity focus-within:opacity-100 group-hover/bash:opacity-100">
-                            <button
-                                type="button"
-                                aria-label={copied ? "已复制" : "复制命令与输出"}
-                                onClick={copyShell}
-                                className={`${iconButtonClassName("sm")} bg-[var(--bg-surface)]`}
-                            >
-                                {copied ? <CheckIcon className="h-3.5 w-3.5"/> : <CopyIcon className="h-3.5 w-3.5"/>}
-                            </button>
-                        </div>
-                        <div className="no-scrollbar max-h-[240px] overflow-y-auto">
-                            <pre className="m-0 p-3 font-mono text-[13px] leading-[22px] whitespace-pre-wrap break-words text-[var(--fg)]">
-                                <code>{bodyText}</code>
-                            </pre>
-                        </div>
-                    </div>
-                )}
-            </div>
-        );
-    }
-
-    const plainOutput = toolName === "glob" || toolName === "grep";
-    const bodyContent = open ? (
-        isError ? (
-            <pre className="m-0 max-h-[240px] overflow-y-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-[var(--danger-fg)]">
-                {mediaResult.cleanText || resultText}
-            </pre>
-        ) : plainOutput ? (
-            hasResult ? (
-                <div className="no-scrollbar max-h-[240px] overflow-y-auto py-0.5">
-                    <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[12px] leading-5 text-[var(--fg)]">
-                        {mediaResult.cleanText}
-                    </pre>
-                </div>
-            ) : null
-        ) : view.body ? (
-            <div className="mt-0.5 min-w-0">{view.body}</div>
-        ) : null
-    ) : null;
-
-    const hasBody = isError || (plainOutput ? hasResult && Boolean(mediaResult.cleanText) : Boolean(view.body));
-
-    return (
-        <div className="group/tool min-w-0">
-            <button
-                type="button"
-                aria-expanded={hasBody ? open : false}
-                disabled={running || !hasBody}
-                onClick={() => {
-                    if (!running && hasBody) {
-                        setOpen(prev => !prev);
-                    }
-                }}
-                className={`flex h-8 w-full items-center justify-between gap-2 rounded-[4px] text-left transition-colors ${
-                    running || !hasBody ? "cursor-default" : "cursor-pointer"
-                }`}
-            >
-                <span className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden" title={info.fullPath}>
-                    <span className={`shrink-0 font-sans text-[14px] font-medium leading-5 ${
-                        isError ? "text-[var(--danger-fg)]" : "text-[var(--fg)]"
-                    } ${running ? "animate-pulse" : ""}`}>
-                        {title}
-                    </span>
-                    {info.text && (
-                        <span className={`shrink-0 max-w-[45%] truncate font-sans text-[14px] leading-5 ${
+                {summary && (
+                    <span
+                        title={info.fullPath ?? summary}
+                        className={`min-w-0 flex-1 truncate font-mono text-[12px] leading-5 ${
                             isError ? "text-[var(--danger-fg)]" : "text-[var(--fg-muted)]"
-                        }`}>
-                            {info.text}
-                        </span>
-                    )}
-                    {!running && !plainOutput && info.directory && info.text && (
-                        <span className="hidden min-w-0 truncate font-sans text-[12px] leading-5 text-[var(--fg-faint)] sm:inline">
-                            {info.directory}
-                        </span>
-                    )}
-                    {!running && info.args.map(arg => (
-                        <span key={arg} className="min-w-0 truncate font-sans text-[14px] leading-5 text-[var(--fg-muted)]">
-                            {arg}
-                        </span>
-                    ))}
-                </span>
-                {!running && hasBody && arrow}
+                        }`}
+                    >
+                        {summary}
+                    </span>
+                )}
+                {!summary && <span className="min-w-0 flex-1"/>}
+                {info.args.length > 0 && (
+                    <span className="hidden shrink-0 items-center gap-1.5 font-mono text-[11px] leading-4 text-[var(--fg-faint)] md:flex">
+                        {info.args.slice(0, 2).map(arg => <span key={arg}>{arg}</span>)}
+                    </span>
+                )}
+                {running && (
+                    <span className="shrink-0 text-[11px] leading-4 text-[var(--fg-muted)]">执行中</span>
+                )}
+                {isError && (
+                    <span className="shrink-0 text-[11px] font-medium leading-4 text-[var(--danger-fg)]">失败</span>
+                )}
+                <ChevronDownIcon className={`h-3 w-3 shrink-0 text-[var(--fg-muted)] transition-transform duration-150 ${
+                    open ? "rotate-0" : "-rotate-90"
+                }`}/>
             </button>
-            {open && bodyContent}
-            {open && mediaResult.media.length > 0 && <ToolMediaPreview items={mediaResult.media}/>}
+
+            {open && (
+                <div className="min-w-0 space-y-1.5 px-3 pt-2 pb-2.5">
+                    {view.body}
+                    {mediaResult.media.length > 0 && (
+                        <ToolMediaPreview items={mediaResult.media}/>
+                    )}
+                </div>
+            )}
         </div>
     );
+}
+
+function toolTintColor(toolName: string): string {
+    if (toolName === "read") return "#0d9488";
+    if (toolName === "shell" || toolName === "bash") return "#6366f1";
+    if (toolName === "glob") return "#0284c7";
+    if (toolName === "grep") return "#9333ea";
+    if (toolName === "write" || toolName === "edit") return "#d97706";
+    return "#64748b";
 }
 
 function ToolMediaPreview({items}: {items: ToolMediaItem[]}) {
@@ -356,7 +221,7 @@ function ToolMediaPreview({items}: {items: ToolMediaItem[]}) {
         .map(toPreviewItem);
 
     return (
-        <div className="mt-1.5 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
             {items.map(item => {
                 const target = toPreviewItem(item);
                 if (item.contentType.startsWith("image/")) {

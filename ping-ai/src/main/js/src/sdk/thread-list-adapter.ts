@@ -107,7 +107,11 @@ export function createThreadListAdapter(options: ThreadListAdapterOptions): Remo
 
         async generateTitle(remoteId) {
             const title = await report(async () => {
-                const updated = await options.sessionApi.generateSessionTitle(remoteId);
+                let updated = await options.sessionApi.generateSessionTitle(remoteId);
+                for (let attempt = 0; attempt < 10 && isUntitled(updated.title); attempt++) {
+                    await new Promise(resolve => setTimeout(resolve, 200));
+                    updated = await options.sessionApi.generateSessionTitle(remoteId);
+                }
                 return updated.title || DEFAULT_TITLE;
             });
             return createAssistantStream(async (controller) => {

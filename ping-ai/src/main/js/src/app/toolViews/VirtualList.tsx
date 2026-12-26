@@ -7,6 +7,7 @@ type Props<T> = {
     estimateSize: number;
     renderItem: (item: T, index: number) => ReactNode;
     getKey?: (item: T, index: number) => string | number;
+    frame?: boolean;
     className?: string;
 };
 
@@ -15,6 +16,7 @@ export default function VirtualList<T>({
     estimateSize,
     renderItem,
     getKey,
+    frame = true,
     className = "",
 }: Props<T>) {
     const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -28,7 +30,7 @@ export default function VirtualList<T>({
         <ResizableBox
             minHeight={Math.min(48, Math.max(24, items.length * estimateSize))}
             scrollRef={scrollRef}
-            className={`rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)] ${className}`}
+            className={`${frame ? "rounded-[8px] border border-[var(--border)] bg-[var(--bg-deep)]" : ""} ${className}`}
         >
             <div style={{height: virtualizer.getTotalSize(), position: "relative", width: "100%"}}>
                 {virtualizer.getVirtualItems().map(row => {
