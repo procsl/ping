@@ -16,7 +16,7 @@ export class ThreadSessionPool {
     getForThread(localThreadId: string): SessionManager {
         let sdk = this.byLocalId.get(localThreadId);
         if (!sdk) {
-            const options: SessionManagerOptions = {api: this.api, channel: this.channel};
+            const options: SessionManagerOptions = {api: this.api, channel: this.channel, ownsChannel: false};
             sdk = new SessionManager(options);
             this.byLocalId.set(localThreadId, sdk);
         }

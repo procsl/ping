@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.turn.ToolDecision;
 import cn.procsl.ping.boot.ai.turn.SessionState;
@@ -236,7 +238,7 @@ class SessionManagerTest {
             .toolExecutionExceptionProcessor(ToolErrors::format)
             .maxTotalToolCalls(5)
             .build();
-        SessionManager agent = new SessionManager(model, sessions, turns, manager,
+        SessionManager agent = TestSessionManagers.create(model, sessions, turns, manager,
             List.of(ToolCallbackProvider.from(ToolCallbacks.from(tool))));
 
         List<StreamEvent> received = new CopyOnWriteArrayList<>();
@@ -490,8 +492,8 @@ class SessionManagerTest {
     }
 
     @Test
-    @DisplayName("前端订阅取消不中断后端模型请求，重连后可按偏移续传")
-    void survivesSubscriberCancelAndResumesFromOffset() throws Exception {
+    @DisplayName("前端订阅取消不中断后端模型请求，后台完成后可重新读取完整历史")
+    void survivesSubscriberCancelAndContinuesInBackground() throws Exception {
         Sinks.Many<ChatResponse> modelSink = Sinks.many().unicast().onBackpressureBuffer();
         AtomicBoolean sourceCancelled = new AtomicBoolean();
         Flux<ChatResponse> source = modelSink.asFlux()
@@ -516,29 +518,27 @@ class SessionManagerTest {
         assertFalse(sourceCancelled.get(), "前端断开订阅不应取消后端模型流");
         assertTrue(turns.status("1").isRunning());
 
-        CompletableFuture<List<StreamEvent>> resumedFuture = CompletableFuture.supplyAsync(() ->
-            agent.resume("1", 1).collectList().block(TIMEOUT));
-
         modelSink.tryEmitNext(text("第二段"));
         modelSink.tryEmitComplete();
 
-        List<StreamEvent> resumed = resumedFuture.get(10, TimeUnit.SECONDS);
-        assertFalse(sourceCancelled.get(), "正常完成不应触发模型流取消");
-        assertTrue(resumed.stream().noneMatch(event ->
-            "llm.text.delta".equals(event.type())
-                && "第一段".equals(event.payload().get("text"))));
-        assertTrue(resumed.stream().anyMatch(event ->
-            "llm.text.delta".equals(event.type())
-                && "第二段".equals(event.payload().get("text"))));
-        assertEquals("llm.done", resumed.get(resumed.size() - 1).type());
-        assertEquals(StopReason.END_TURN, turns.status("1").stopReason());
-
-        deadline = System.nanoTime() + TIMEOUT.toNanos();
-        while (!agent.resume("1", 0).collectList().block(TIMEOUT).isEmpty()
-            && System.nanoTime() < deadline) {
-            Thread.sleep(10);
+        long finishDeadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (turns.status("1").isRunning() && System.nanoTime() < finishDeadline) {
+            Thread.sleep(20);
         }
-        assertTrue(agent.resume("1", 0).collectList().block(TIMEOUT).isEmpty());
+        assertFalse(sourceCancelled.get(), "正常完成不应触发模型流取消");
+        assertEquals(StopReason.END_TURN, turns.status("1").stopReason());
+        String text = sessions.getActiveMessages("1").stream()
+            .filter(message -> message.getMessageType() == MessageType.ASSISTANT)
+            .map(Message::getText)
+            .collect(java.util.stream.Collectors.joining());
+        assertTrue(text.contains("第一段第二段"), () -> "后台完成后历史应包含完整回复: " + text);
+        model.then(text("下一轮回复"));
+        String nextTurn = agent.chat("1", "下一轮")
+            .filter(event -> "llm.text.delta".equals(event.type()))
+            .map(event -> String.valueOf(event.payload().get("text")))
+            .collect(java.util.stream.Collectors.joining())
+            .block(TIMEOUT);
+        assertEquals("下一轮回复", nextTurn);
     }
 
     @Test
@@ -618,7 +618,7 @@ class SessionManagerTest {
             .toolExecutionExceptionProcessor(ToolErrors::format)
             .maxTotalToolCalls(5)
             .build();
-        return new SessionManager(model, sessions, turns, manager, providers);
+        return TestSessionManagers.create(model, sessions, turns, manager, providers);
     }
 
     private static ChatResponse text(String text) {

@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.turn.ToolDecision;
 import cn.procsl.ping.boot.ai.turn.PendingApproval;
@@ -534,7 +536,7 @@ class OpenAiMockExtendedTest {
 
     private SessionManager agent(ChatModel model, List<ToolCallbackProvider> providers,
                                  ToolCallingManager manager) {
-        return new SessionManager(model, sessions, turns, manager, providers);
+        return TestSessionManagers.create(model, sessions, turns, manager, providers);
     }
 
     private List<StreamEvent> chat(SessionManager agent, String text) {

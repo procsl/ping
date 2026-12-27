@@ -64,6 +64,17 @@ export type ChannelResponse = {
     body: unknown;
 };
 
+export class ChannelRemoteError extends Error {
+    constructor(
+        message: string,
+        readonly statusCode: number,
+        readonly code?: string,
+    ) {
+        super(message);
+        this.name = "ChannelRemoteError";
+    }
+}
+
 /**
  * 入站分发组件：不依赖 WebSocket。
  * 传输层负责构造 ChannelExchange，这里只负责查找 handler、执行、写回。
@@ -198,7 +209,8 @@ export class ChannelRequester {
             if (finalFrame) {
                 pending.done = true;
                 if (status >= 400) {
-                    pending.error = new Error(errorMessage(frame));
+                    pending.error = new ChannelRemoteError(
+                        errorMessage(frame), status, remoteErrorCode(frame.body));
                 }
                 pending.waiters?.splice(0).forEach(wake => wake());
                 this.pending.delete(id);
@@ -209,7 +221,8 @@ export class ChannelRequester {
         if (!finalFrame) return false;
         this.pending.delete(id);
         if (status >= 400) {
-            pending.reject?.(new Error(errorMessage(frame)));
+            pending.reject?.(new ChannelRemoteError(
+                errorMessage(frame), status, remoteErrorCode(frame.body)));
         } else {
             pending.resolve?.(frame.body);
         }
@@ -827,6 +840,14 @@ function stringRecord(value: unknown): Record<string, string> {
         result[key] = String(item);
     }
     return result;
+}
+
+function remoteErrorCode(body: unknown): string | undefined {
+    if (body && typeof body === "object" && "error_code" in body) {
+        const code = (body as Record<string, unknown>).error_code;
+        return typeof code === "string" ? code : undefined;
+    }
+    return undefined;
 }
 
 function errorMessage(frame: ChannelResponse): string {

@@ -7,8 +7,8 @@ import {
     type AssistantRuntime,
     type AttachmentAdapter,
 } from "@assistant-ui/react";
-import { toThreadMessage } from "../sdk";
-import { readAttachmentModelMeta } from "../sdk/attachment-adapter";
+import { toThreadMessage } from "../adapters";
+import { readAttachmentModelMeta } from "../adapters/attachment-adapter";
 import type { FileAttachment } from "../sdk/types";
 import type { SessionManager } from "../sdk/session-manager";
 import type { ThreadSessionPool } from "./threadSessionPool";

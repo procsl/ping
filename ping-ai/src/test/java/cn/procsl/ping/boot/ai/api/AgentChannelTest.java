@@ -1,5 +1,7 @@
 package cn.procsl.ping.boot.ai.api;
 
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
+
 import cn.procsl.ping.boot.ai.channel.Dispatcher;
 import cn.procsl.ping.boot.ai.channel.Exchange;
 import cn.procsl.ping.boot.ai.channel.Requester;
@@ -61,7 +63,7 @@ class AgentChannelTest {
         ScriptedChatModel model = new ScriptedChatModel();
         model.then(toolCall("call-1", "sampleTool", "{}"));
         model.then(text("时间已获取"));
-        SessionManager agent = new SessionManager(model, sessions, turns, manager(), List.of(TestToolProvider.provider()));
+        SessionManager agent = TestSessionManagers.create(model, sessions, turns, manager(), List.of(TestToolProvider.provider()));
 
         List<Map<String, Object>> pausedFrames = new CopyOnWriteArrayList<>();
         Dispatcher dispatcher = dispatcher(new AgentChannel(agent));
@@ -84,18 +86,20 @@ class AgentChannelTest {
         List<Map<String, Object>> resumedFrames = new CopyOnWriteArrayList<>();
         dispatcher.handle(new Exchange(
             new Exchange.Parameters("ws-1", "request-2", "POST",
-                "/v1/ai/sessions/1/decisions", Map.of(),
+                "/v1/ai/sessions/1/messages", Map.of(),
                 JSON.readTree("""
                     {
-                      "question_id": "%s",
-                      "decisions": [
-                        {"tool_call_id": "call-1", "approved": true, "message": ""}
-                      ]
+                      "approval": {
+                        "question_id": "%s",
+                        "decisions": [
+                          {"tool_call_id": "call-1", "approved": true, "message": ""}
+                        ]
+                      }
                     }
                     """.formatted(questionId))),
             resumedFrames::add, requester));
 
-        assertEquals(4, resumedFrames.size());
+        assertEquals(4, resumedFrames.size(), () -> String.valueOf(resumedFrames));
         StreamEvent textEvent = (StreamEvent) resumedFrames.get(1).get("body");
         assertEquals("llm.text.delta", textEvent.type());
         assertEquals("时间已获取", textEvent.payload().get("text"));
@@ -115,7 +119,7 @@ class AgentChannelTest {
         TurnService turns = new TurnService(sessions);
         ScriptedChatModel model = new ScriptedChatModel();
         model.then(Flux.never());
-        SessionManager agent = new SessionManager(model, sessions, turns, manager(), List.of(TestToolProvider.provider()));
+        SessionManager agent = TestSessionManagers.create(model, sessions, turns, manager(), List.of(TestToolProvider.provider()));
         Dispatcher dispatcher = dispatcher(new AgentChannel(agent));
         List<Map<String, Object>> frames = new CopyOnWriteArrayList<>();
         List<Map<String, Object>> cancelFrames = new CopyOnWriteArrayList<>();
@@ -137,42 +141,77 @@ class AgentChannelTest {
         assertTrue(turns.status("1").isRunning());
 
         dispatcher.handle(new Exchange(
-            new Exchange.Parameters("ws-1", "request-2", "POST",
-                "/v1/ai/sessions/1/cancel", Map.of(), null),
+            new Exchange.Parameters("ws-1", "request-2", "PUT",
+                "/v1/ai/sessions/1", Map.of(), JSON.readTree("{\"cancel\":true}")),
             cancelFrames::add, requester));
 
         assertFalse(turns.status("1").isRunning());
         assertEquals(StopReason.STOPPED, turns.status("1").stopReason());
+        assertEquals(1, cancelFrames.size());
         assertEquals(true, headers(cancelFrames.get(0)).get("is_final"));
+        assertEquals("STOPPED",
+            ((cn.procsl.ping.boot.ai.session.SessionView)
+                cancelFrames.get(0).get("body")).stopReason());
         running.get(5, TimeUnit.SECONDS);
         assertTrue(frames.stream().anyMatch(frame ->
             Boolean.TRUE.equals(headers(frame).get("is_final"))));
     }
 
     @Test
-    @DisplayName("resume 通道校验偏移并续传会话流")
-    void resumesSessionStream() {
+    @DisplayName("运行中发送消息自动进入队列，不再走新回合 chat")
+    void runningSendMessageAutoQueues() {
         SessionManager sessions = org.mockito.Mockito.mock(SessionManager.class);
-        org.mockito.Mockito.when(sessions.resume("1", 2L)).thenReturn(Flux.empty());
+        org.mockito.Mockito.when(sessions.sendMessage(org.mockito.ArgumentMatchers.eq("1"),
+                org.mockito.ArgumentMatchers.any()))
+            .thenReturn(Flux.just(StreamEvent.of(
+                cn.procsl.ping.boot.ai.session.SessionSendService.MESSAGE_QUEUED,
+                Map.of("status", "queued"))));
         AgentChannel channel = new AgentChannel(sessions);
         Dispatcher dispatcher = dispatcher(channel);
 
         List<Map<String, Object>> frames = new CopyOnWriteArrayList<>();
         dispatcher.handle(new Exchange(
-            new Exchange.Parameters("ws-1", "resume-1", "POST",
-                "/v1/ai/sessions/1/resume", Map.of(), JSON.readTree("{\"offset\":2}")),
+            new Exchange.Parameters("ws-1", "msg-queue-1", "POST",
+                "/v1/ai/sessions/1/messages", Map.of(), JSON.readTree("{\"text\":\"排队吧\"}")),
             frames::add, null));
 
-        assertEquals(1, frames.size());
-        assertEquals(true, headers(frames.get(0)).get("is_final"));
-        org.mockito.Mockito.verify(sessions).resume("1", 2L);
+        assertEquals(2, frames.size());
+        StreamEvent event = (StreamEvent) frames.get(0).get("body");
+        assertEquals(cn.procsl.ping.boot.ai.session.SessionSendService.MESSAGE_QUEUED, event.type());
+        assertEquals("queued", event.payload().get("status"));
+        assertEquals(true, headers(frames.get(1)).get("is_final"));
+        org.mockito.ArgumentCaptor<cn.procsl.ping.boot.ai.session.SendMessageCommand> captor =
+            org.mockito.ArgumentCaptor.forClass(
+                cn.procsl.ping.boot.ai.session.SendMessageCommand.class);
+        org.mockito.Mockito.verify(sessions).sendMessage(
+            org.mockito.ArgumentMatchers.eq("1"), captor.capture());
+        assertEquals("排队吧", captor.getValue().text());
+    }
 
-        frames.clear();
-        dispatcher.handle(new Exchange(
-            new Exchange.Parameters("ws-1", "resume-2", "POST",
-                "/v1/ai/sessions/1/resume", Map.of(), JSON.readTree("{\"offset\":-1}")),
-            frames::add, null));
-        assertEquals(400, headers(frames.get(0)).get("status_code"));
+    @Test
+    @DisplayName("旧 /resume 与 /branch 与 /inbox 通道已移除")
+    void legacySplitRoutesAreGone() {
+        SessionManager sessions = org.mockito.Mockito.mock(SessionManager.class);
+        Dispatcher dispatcher = dispatcher(new AgentChannel(sessions));
+
+        for (String path : List.of("/v1/ai/sessions/1/resume", "/v1/ai/sessions/1/branch",
+                "/v1/ai/sessions/1/inbox", "/v1/ai/sessions/1/decisions",
+                "/v1/ai/sessions/1/cancel", "/v1/ai/sessions/1/rewind",
+                "/v1/ai/sessions/1/title/generate")) {
+            List<Map<String, Object>> frames = new CopyOnWriteArrayList<>();
+            dispatcher.handle(new Exchange(
+                new Exchange.Parameters("ws-1", "gone", "POST", path, Map.of(), JSON.readTree("{}")),
+                frames::add, null));
+            assertEquals(404, headers(frames.get(0)).get("status_code"));
+        }
+        for (String method : List.of("GET", "PATCH")) {
+            List<Map<String, Object>> stateFrames = new CopyOnWriteArrayList<>();
+            dispatcher.handle(new Exchange(
+                new Exchange.Parameters("ws-1", "gone-state", method,
+                    "/v1/ai/sessions/1/state", Map.of(), JSON.readTree("{}")),
+                stateFrames::add, null));
+            assertEquals(404, headers(stateFrames.get(0)).get("status_code"));
+        }
     }
 
     private static ToolCallingManager manager() {

@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.turn.ToolDecision;
 import cn.procsl.ping.boot.ai.tool.builtin.WriteTool;
@@ -185,7 +187,7 @@ class ToolExecutionEdgeCaseTest {
         model.then(new ChatResponse(List.of(new Generation(truncatedMsg,
             ChatGenerationMetadata.builder().finishReason("length").build()))));
         model.then(text("参数过长已改为分步写入"));
-        SessionManager agent = new SessionManager(model, sessions, turns, manager,
+        SessionManager agent = TestSessionManagers.create(model, sessions, turns, manager,
             List.of(ToolCallbackProvider.from(ToolCallbacks.from(write))));
         try {
             List<StreamEvent> events = agent.chat("1", "写文件").collectList().block();
@@ -425,7 +427,7 @@ class ToolExecutionEdgeCaseTest {
 
     private SessionManager agent(ChatModel model, ToolCallingManager manager,
                                  List<ToolCallbackProvider> providers) {
-        return new SessionManager(model, sessions, turns, manager, providers);
+        return TestSessionManagers.create(model, sessions, turns, manager, providers);
     }
 
     private static ToolCallbackProvider providerOf(Object... beans) {

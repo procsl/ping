@@ -32,7 +32,7 @@ final class PingAiHttpClient {
     private final Duration requestTimeout;
 
     PingAiHttpClient(String server, Duration requestTimeout) {
-        this.server = server;
+        this.server = httpBaseUrl(server);
         this.json = JsonMapper.builder().build();
         this.http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -115,6 +115,36 @@ final class PingAiHttpClient {
                 }
             }
         }
+    }
+
+    static String httpBaseUrl(String server) {
+        String value = server == null || server.isBlank() ? "http://127.0.0.1:10001" : server.trim();
+        while (value.endsWith("/")) {
+            value = value.substring(0, value.length() - 1);
+        }
+        if (value.endsWith("/v1/channel/ai")) {
+            value = value.substring(0, value.length() - "/v1/channel/ai".length());
+        }
+        if (value.startsWith("wss://")) {
+            return "https://" + value.substring("wss://".length());
+        }
+        if (value.startsWith("ws://")) {
+            return "http://" + value.substring("ws://".length());
+        }
+        return value;
+    }
+
+    static String wsUrl(String server) {
+        String base = httpBaseUrl(server);
+        String wsBase;
+        if (base.startsWith("https://")) {
+            wsBase = "wss://" + base.substring("https://".length());
+        } else if (base.startsWith("http://")) {
+            wsBase = "ws://" + base.substring("http://".length());
+        } else {
+            wsBase = base;
+        }
+        return wsBase + "/v1/channel/ai";
     }
 
     String errorMessageOf(String body) {

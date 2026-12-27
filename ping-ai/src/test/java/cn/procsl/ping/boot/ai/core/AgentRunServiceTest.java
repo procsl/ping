@@ -1,5 +1,7 @@
 package cn.procsl.ping.boot.ai.core;
 
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
+
 import cn.procsl.ping.boot.ai.runtime.RuntimeSnapshot;
 
 import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
@@ -172,12 +174,14 @@ class AgentRunServiceTest {
         assertEquals(base.id(), forked.forkedFrom());
         assertNotEquals(base.id(), forked.sessionId());
         assertTrue(rig.sessions.getActiveMessages(forked.sessionId()).size() > baseMessagesBefore);
-        assertEquals(1, rig.sessionManager.sessionPermissionRules(forked.sessionId()).size());
+        assertEquals(0, rig.sessionManager.sessionPermissionRules(forked.sessionId()).size(),
+            "单次运行传入的权限规则不应持久化到分叉会话配置");
 
         rig.model.then(text("已有会话加规则"));
         rig.runService.runBlocking(command("再来").sessionId(base.id())
             .permissions(List.of(PermissionRule.of("danger", "*", "allow"))).build(), null);
-        assertEquals(1, rig.sessionManager.sessionPermissionRules(base.id()).size());
+        assertEquals(0, rig.sessionManager.sessionPermissionRules(base.id()).size(),
+            "已有会话上运行级权限规则不应写进持久化设置");
 
         assertThrows(ServiceException.class, () -> rig.runService.runBlocking(
             command("x").sessionId(base.id()).continueSession(true).build(), null));
@@ -223,7 +227,7 @@ class AgentRunServiceTest {
 
         AgentRunService service = new AgentRunService(mockSessions, rules, Duration.ofSeconds(5));
 
-        when(mockSessions.chat(eq("s1"), any(), any(), any())).thenReturn(Flux.empty());
+        when(mockSessions.chat(eq("s1"), any(), any(), any(), any())).thenReturn(Flux.empty());
         AgentRunService.RunResult cancelled = service.runBlocking(
             command("hi").sessionId("s1").build(), null);
         assertEquals(AgentRunService.STATUS_CANCELLED, cancelled.status());
@@ -232,7 +236,7 @@ class AgentRunServiceTest {
         reset(mockSessions);
         when(mockSessions.findSession("s1")).thenReturn(s);
         when(mockSessions.updateRunConfig(eq("s1"), any(), any(), any(), any())).thenReturn(s);
-        when(mockSessions.chat(eq("s1"), any(), any(), any()))
+        when(mockSessions.chat(eq("s1"), any(), any(), any(), any()))
             .thenReturn(Flux.error(new ServiceException(409, "AGENT_BUSY", "会话忙")));
         List<StreamEvent> emitted = new ArrayList<>();
         AgentRunService.RunResult busy = service.runBlocking(
@@ -249,7 +253,7 @@ class AgentRunServiceTest {
         reset(mockSessions);
         when(mockSessions.findSession("s1")).thenReturn(s);
         when(mockSessions.updateRunConfig(eq("s1"), any(), any(), any(), any())).thenReturn(s);
-        when(mockSessions.chat(eq("s1"), any(), any(), any())).thenReturn(Flux.just(emptyApproval));
+        when(mockSessions.chat(eq("s1"), any(), any(), any(), any())).thenReturn(Flux.just(emptyApproval));
         AgentRunService.RunResult emptyRes = service.runBlocking(
             command("hi").sessionId("s1").build(), null);
         assertEquals("APPROVAL_EMPTY", emptyRes.errorCode());
@@ -261,8 +265,8 @@ class AgentRunServiceTest {
         reset(mockSessions);
         when(mockSessions.findSession("s1")).thenReturn(s);
         when(mockSessions.updateRunConfig(eq("s1"), any(), any(), any(), any())).thenReturn(s);
-        when(mockSessions.chat(eq("s1"), any(), any(), any())).thenReturn(Flux.just(approval));
-        when(mockSessions.decide(eq("s1"), eq("q1"), any())).thenReturn(Flux.just(approval));
+        when(mockSessions.chat(eq("s1"), any(), any(), any(), any())).thenReturn(Flux.just(approval));
+        when(mockSessions.decide(eq("s1"), eq("q1"), any(), any())).thenReturn(Flux.just(approval));
         AgentRunService.RunResult loop = service.runBlocking(
             command("hi").sessionId("s1").build(), null);
         assertEquals("APPROVAL_LOOP_LIMIT", loop.errorCode());
@@ -286,7 +290,7 @@ class AgentRunServiceTest {
         when(mockSessions.updateRunConfig(eq("s1"), any(), any(), any(), any())).thenReturn(s);
         reactor.core.publisher.Sinks.Many<StreamEvent> turnSink =
             reactor.core.publisher.Sinks.many().multicast().onBackpressureBuffer();
-        when(mockSessions.chat(eq("s1"), any(), any(), any())).thenReturn(turnSink.asFlux());
+        when(mockSessions.chat(eq("s1"), any(), any(), any(), any())).thenReturn(turnSink.asFlux());
         AgentRunService cancellable = new AgentRunService(mockSessions, rules);
         var disposable = cancellable.runStream(
             command("hi").sessionId("s1").build()).subscribe();
@@ -451,7 +455,7 @@ class AgentRunServiceTest {
             }).when(runtimeSettings).writeSession(anyString(), any(), any());
             permissionRules = new PermissionRuleService(
                 toolSettings, JsonMapper.builder().build(), runtimeSettings);
-            sessionManager = new SessionManager(sessions, turns, chatClients, null,
+            sessionManager = TestSessionManagers.create(sessions, turns, chatClients, null,
                 toolSettings, repository, null, null, null, permissionRules, runtimeSettings);
             runService = new AgentRunService(sessionManager, permissionRules, Duration.ofSeconds(20));
         }

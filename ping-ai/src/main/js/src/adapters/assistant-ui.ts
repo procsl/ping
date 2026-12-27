@@ -1,5 +1,5 @@
 import type {ThreadMessageLike} from "@assistant-ui/react";
-import type {ChatMessage, ChatMessagePart, ToolCall} from "./types";
+import type {ChatMessage, ChatMessagePart, ToolCall} from "../sdk/types";
 
 export function toThreadMessage(message: ChatMessage): ThreadMessageLike {
     if (message.role === "user") {

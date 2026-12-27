@@ -1,28 +1,16 @@
 package cn.procsl.ping.boot.ai.session;
 
-import cn.procsl.ping.boot.ai.agent.AgentConfigService;
 import cn.procsl.ping.boot.ai.common.ServiceException;
 import cn.procsl.ping.boot.ai.common.SessionMetadata;
-import cn.procsl.ping.boot.ai.media.MediaFileService;
-import cn.procsl.ping.boot.ai.model.ChatClientFactory;
-import cn.procsl.ping.boot.ai.model.ModelConfigService;
-import cn.procsl.ping.boot.ai.model.ProviderModelService;
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
-import cn.procsl.ping.boot.ai.permission.PermissionRuleService;
-import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
-import cn.procsl.ping.boot.ai.tool.ToolSettingService;
 import cn.procsl.ping.boot.ai.turn.ConversationService;
 import cn.procsl.ping.boot.ai.turn.SessionState;
 import cn.procsl.ping.boot.ai.turn.ToolDecision;
-import org.springaicommunity.session.turn.TurnService;
-import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.model.tool.ToolCallingManager;
 import org.springframework.ai.session.Session;
-import org.springframework.ai.session.SessionRepository;
-import org.springframework.ai.tool.ToolCallbackProvider;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.ai.session.SessionEvent;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
@@ -45,109 +33,136 @@ public class SessionManager {
     private final SessionHistoryService historyService;
     private final InboxService inboxService;
     private final ConversationService conversationService;
+    private final SessionQueryService queryService;
+    private final SessionSendService sendService;
 
-    @Autowired
     public SessionManager(SessionLifecycleService sessionService,
                           SessionConfigService configService,
                           SessionHistoryService historyService,
                           InboxService inboxService,
-                          ConversationService conversationService) {
+                          ConversationService conversationService,
+                          SessionQueryService queryService,
+                          SessionSendService sendService) {
         this.sessionService = sessionService;
         this.configService = configService;
         this.historyService = historyService;
         this.inboxService = inboxService;
         this.conversationService = conversationService;
+        this.queryService = queryService;
+        this.sendService = sendService;
     }
 
-    public SessionManager(ChatModel chatModel, org.springframework.ai.session.SessionService sessions, TurnService turns,
-                          ToolCallingManager tools, List<ToolCallbackProvider> providers) {
-        this(components(sessions, turns,
-            new ChatClientFactory(chatModel, null, sessions, tools, providers),
-            null, null, null, null, null, null, null, null));
+    public SessionView createSessionView(SessionCreateCommand cmd) {
+        SessionCreateCommand command = cmd == null
+            ? new SessionCreateCommand(null, null, null, null, null, null, null, null, null) : cmd;
+        if (command.sourceSessionId() != null && !command.sourceSessionId().isBlank()) {
+            if (command.agentId() != null || command.modelId() != null || command.modelName() != null
+                    || command.reasoningEffort() != null || command.toolConfirmations() != null
+                    || (command.permissionRules() != null && !command.permissionRules().isEmpty())) {
+                throw new ServiceException(400, "INVALID_ARGUMENT",
+                    "fork 创建不支持同时指定运行配置覆盖，请创建后再更新");
+            }
+            String sourceId = command.sourceSessionId().trim();
+            Session forked = command.userMessageIndex() != null
+                ? branch(sourceId, command.userMessageIndex())
+                : fork(sourceId);
+            if (command.title() != null && !command.title().isBlank()) {
+                updateSession(forked.id(), SessionUpdate.titleOnly(command.title().trim()));
+                forked = findSession(forked.id());
+            }
+            return queryService.toView(forked);
+        }
+        return queryService.toView(create(command));
     }
 
-    public SessionManager(org.springframework.ai.session.SessionService sessions, TurnService turns,
-                          ChatClientFactory chatClients, AgentConfigService agentConfigs,
-                          ToolSettingService toolSettings, SessionRepository sessionRepository) {
-        this(components(sessions, turns, chatClients, agentConfigs, toolSettings,
-            sessionRepository, null, null, null, null, null));
+    public Session create(SessionCreateCommand cmd) {
+        SessionCreateCommand command = cmd == null
+            ? new SessionCreateCommand(null, null, null, null, null, null, null, null, null) : cmd;
+        String title = command.title() == null || command.title().isBlank()
+            ? "新会话" : command.title().trim();
+        Session created = sessionService.createRaw(title, command.archived());
+        configService.applyInitialSettings(created.id(), command.agentId(), command.modelId(),
+            command.modelName(), command.reasoningEffort(), command.toolConfirmations(),
+            command.permissionRules());
+        return created;
     }
 
-    public SessionManager(org.springframework.ai.session.SessionService sessions, TurnService turns,
-                          ChatClientFactory chatClients, AgentConfigService agentConfigs,
-                          ToolSettingService toolSettings, SessionRepository sessionRepository,
-                          MediaFileService mediaFiles) {
-        this(components(sessions, turns, chatClients, agentConfigs, toolSettings,
-            sessionRepository, mediaFiles, null, null, null, null));
+    @Transactional
+    public SessionView updateSessionView(String sessionId, SessionUpdateCommand cmd) {
+        SessionUpdateCommand command = cmd == null
+            ? new SessionUpdateCommand(null, null, null, null, null, null, null, null, false, null, false)
+            : cmd;
+        state(sessionId);
+        if (command.userMessageIndex() != null && command.userMessageIndex() < 0) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "user_message_index 不能小于 0");
+        }
+        if (command.cancel()) {
+            cancel(sessionId);
+        }
+        if (command.userMessageIndex() != null) {
+            rewind(sessionId, command.userMessageIndex());
+        }
+        if (!command.provided().isEmpty()) {
+            updateSession(sessionId, new SessionUpdate(
+                command.provided(), command.title(), command.agentId(), command.modelId(),
+                command.modelName(), command.reasoningEffort(),
+                command.toolConfirmations(), command.archived()));
+        }
+        if (command.generateTitle()) {
+            generateSessionTitle(sessionId);
+        }
+        return queryService.toView(findSession(sessionId));
     }
 
-    public SessionManager(org.springframework.ai.session.SessionService sessions, TurnService turns,
-                          ChatClientFactory chatClients, AgentConfigService agentConfigs,
-                          ToolSettingService toolSettings, SessionRepository sessionRepository,
-                          MediaFileService mediaFiles, ModelConfigService modelConfigs,
-                          ProviderModelService providerModels) {
-        this(components(sessions, turns, chatClients, agentConfigs, toolSettings,
-            sessionRepository, mediaFiles, modelConfigs, providerModels, null, null));
+    public SessionPage findSessionPage(int offset, int limit) {
+        return queryService.findSessions(offset, limit);
     }
 
-    public SessionManager(org.springframework.ai.session.SessionService sessions, TurnService turns,
-                          ChatClientFactory chatClients, AgentConfigService agentConfigs,
-                          ToolSettingService toolSettings, SessionRepository sessionRepository,
-                          MediaFileService mediaFiles, ModelConfigService modelConfigs,
-                          ProviderModelService providerModels, PermissionRuleService permissionRules) {
-        this(components(sessions, turns, chatClients, agentConfigs, toolSettings,
-            sessionRepository, mediaFiles, modelConfigs, providerModels, permissionRules, null));
+    public SessionView findSessionView(String sessionId, boolean runtimeOnly) {
+        return queryService.findSession(sessionId, runtimeOnly);
     }
 
-    public SessionManager(org.springframework.ai.session.SessionService sessions, TurnService turns,
-                          ChatClientFactory chatClients, AgentConfigService agentConfigs,
-                          ToolSettingService toolSettings, SessionRepository sessionRepository,
-                          MediaFileService mediaFiles, ModelConfigService modelConfigs,
-                          ProviderModelService providerModels, PermissionRuleService permissionRules,
-                          RuntimeSettingsResolver runtimeSettings) {
-        this(components(sessions, turns, chatClients, agentConfigs, toolSettings,
-            sessionRepository, mediaFiles, modelConfigs, providerModels, permissionRules, runtimeSettings));
+    public List<MessageView> findMessageViews(String sessionId, String view) {
+        return queryService.findMessages(sessionId, view);
     }
 
-    private SessionManager(Components components) {
-        this(components.sessionService(), components.configService(), components.historyService(),
-            components.inboxService(), components.conversationService());
+    public Flux<StreamEvent> sendMessage(String sessionId, SendMessageCommand cmd) {
+        return sendService.sendMessage(sessionId, cmd);
     }
 
-    private static Components components(org.springframework.ai.session.SessionService sessions, TurnService turns,
-                                         ChatClientFactory chatClients,
-                                         AgentConfigService agentConfigs,
-                                         ToolSettingService toolSettings,
-                                         SessionRepository sessionRepository,
-                                         MediaFileService mediaFiles,
-                                         ModelConfigService modelConfigs,
-                                         ProviderModelService providerModels,
-                                         PermissionRuleService permissionRules,
-                                         RuntimeSettingsResolver runtimeSettings) {
-        SessionLifecycleService sessionService = new SessionLifecycleService(sessions, sessionRepository, turns);
-        SessionConfigService configService = new SessionConfigService(sessionService,
-            runtimeSettings, agentConfigs, toolSettings, permissionRules, modelConfigs);
-        SessionHistoryService historyService = new SessionHistoryService(sessionService);
-        InboxService inboxService = new InboxService(sessionService, sessions, turns, mediaFiles);
-        ConversationService conversationService = new ConversationService(sessionService,
-            configService, inboxService, sessions, turns, chatClients, mediaFiles,
-            modelConfigs, providerModels);
-        inboxService.setConversationService(conversationService);
-        return new Components(sessionService, configService, historyService,
-            inboxService, conversationService);
+    public List<MessageView> reorderMessages(String sessionId, List<String> orderedIds) {
+        inboxService.inboxAction(sessionId, null, "reorder", orderedIds);
+        return queryService.findMessages(sessionId, "all");
+    }
+
+    public List<MessageView> updateMessageStatus(String sessionId, String messageId, String status) {
+        String value = status == null ? "" : status.trim().toLowerCase();
+        String action = switch (value) {
+            case "queue", "queued", "retry" -> "to_queue";
+            case "steer" -> "steer_now";
+            default -> throw new ServiceException(400, "INVALID_ARGUMENT",
+                "status 只能是 queued、retry 或 steer");
+        };
+        inboxService.inboxAction(sessionId, messageId, action, null);
+        return queryService.findMessages(sessionId, "all");
+    }
+
+    public List<MessageView> removeMessage(String sessionId, String messageId) {
+        inboxService.inboxAction(sessionId, messageId, "remove", null);
+        return queryService.findMessages(sessionId, "all");
     }
 
     public Session createSession(String title) {
-        return createSession(title, null, null);
+        return createDomainSession(title, null, null, null, null, null);
     }
 
     public Session createSession(String title, Long agentId) {
-        return createSession(title, agentId, null);
+        return createDomainSession(title, agentId, null, null, null, null);
     }
 
     public Session createSession(String title, Long agentId,
                                  Map<String, Boolean> toolConfirmations) {
-        return createSession(title, agentId, toolConfirmations, null);
+        return createDomainSession(title, agentId, toolConfirmations, null, null, null);
     }
 
     public Session createSession(String title, Long agentId,
@@ -161,10 +176,33 @@ public class SessionManager {
                                  Map<String, Object> inheritedMetadata,
                                  List<PermissionRule> permissionRules,
                                  Boolean archived) {
-        Session created = sessionService.createRaw(title, archived);
-        configService.applyInitialSettings(created.id(), agentId, inheritedMetadata,
-            toolConfirmations, permissionRules);
-        return created;
+        return createDomainSession(title, agentId, toolConfirmations,
+            inheritedMetadata, permissionRules, archived);
+    }
+
+    private Session createDomainSession(String title, Long agentId,
+                                        Map<String, Boolean> toolConfirmations,
+                                        Map<String, Object> inherited,
+                                        List<PermissionRule> rules, Boolean archived) {
+        Long modelId = inherited == null ? null : longValue(inherited.get(SessionMetadata.MODEL_ID));
+        String modelName = inherited == null || inherited.get(SessionMetadata.MODEL_NAME) == null
+            ? null : inherited.get(SessionMetadata.MODEL_NAME).toString();
+        String effort = inherited == null || inherited.get(SessionMetadata.REASONING_EFFORT) == null
+            ? null : inherited.get(SessionMetadata.REASONING_EFFORT).toString();
+        return create(new SessionCreateCommand(title, agentId, toolConfirmations,
+            modelId, modelName, effort, null, null, rules, archived));
+    }
+
+    private static Long longValue(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value == null) return null;
+        try {
+            return Long.valueOf(value.toString());
+        } catch (NumberFormatException error) {
+            return null;
+        }
     }
 
     public Long sessionAgentId(String sessionId) {
@@ -246,6 +284,7 @@ public class SessionManager {
         }
         inboxService.clear(sessionId);
         configService.clearSessionSettings(sessionId);
+        sendService.clearSession(sessionId);
         sessionService.delete(sessionId);
     }
 
@@ -266,7 +305,7 @@ public class SessionManager {
         return copySessionToNew(source, sessionService.timelineEvents(sessionId));
     }
 
-    private Session copySessionToNew(Session source, List<org.springframework.ai.session.SessionEvent> events) {
+    private Session copySessionToNew(Session source, List<SessionEvent> events) {
         Session branch = sessionService.createRaw(SessionLifecycleService.branchTitle(source), null);
         configService.copySessionSettings(source.id(), branch.id());
         sessionService.copyEvents(branch.id(), events);
@@ -290,20 +329,30 @@ public class SessionManager {
         return conversationService.chat(sessionId, text, fileIds, modelFileIds);
     }
 
+    public Flux<StreamEvent> chat(String sessionId, String text, List<String> fileIds,
+                                  List<String> modelFileIds, List<PermissionRule> extraRules) {
+        return conversationService.chat(sessionId, text, fileIds, modelFileIds, extraRules);
+    }
+
     public Flux<StreamEvent> decide(String sessionId, String questionId, List<ToolDecision> decisions) {
         return conversationService.decide(sessionId, questionId, decisions);
+    }
+
+    public Flux<StreamEvent> decide(String sessionId, String questionId, List<ToolDecision> decisions,
+                                    List<PermissionRule> extraRules) {
+        return conversationService.decide(sessionId, questionId, decisions, extraRules);
     }
 
     public SessionState state(String sessionId) {
         return conversationService.state(sessionId);
     }
 
-    public void cancel(String sessionId) {
-        conversationService.cancel(sessionId);
+    public SessionState stateOf(String sessionId) {
+        return conversationService.stateOf(sessionId);
     }
 
-    public Flux<StreamEvent> resume(String sessionId, long offset) {
-        return conversationService.resume(sessionId, offset);
+    public void cancel(String sessionId) {
+        conversationService.cancel(sessionId);
     }
 
     public List<InboxItem> inbox(String sessionId) {
@@ -322,12 +371,5 @@ public class SessionManager {
 
     public static ServiceException toServiceException(Throwable error, String sessionId) {
         return ConversationService.toServiceException(error, sessionId);
-    }
-
-    private record Components(SessionLifecycleService sessionService,
-                              SessionConfigService configService,
-                              SessionHistoryService historyService,
-                              InboxService inboxService,
-                              ConversationService conversationService) {
     }
 }

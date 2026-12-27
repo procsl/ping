@@ -1,7 +1,7 @@
 import type { RemoteThreadListAdapter } from "@assistant-ui/react";
 import { createAssistantStream } from "assistant-stream";
-import type { SessionApi } from "./session-api";
-import type { SessionUpdateInput, SessionView } from "./types";
+import type { SessionApi } from "../sdk/session-api";
+import type { PermissionRuleInput, SessionUpdateInput, SessionView } from "../sdk/types";
 
 type ThreadMeta = Awaited<ReturnType<RemoteThreadListAdapter["list"]>>["threads"][number];
 
@@ -11,6 +11,7 @@ export type DraftThreadConfig = {
     modelName?: string | null;
     reasoningEffort?: string;
     toolConfirmations?: Record<string, boolean> | null;
+    permissionRules?: PermissionRuleInput[] | null;
 };
 
 export type ThreadListAdapterOptions = {
@@ -59,6 +60,8 @@ export function createThreadListAdapter(options: ThreadListAdapterOptions): Remo
             const toolConfirmations = isBooleanMap(custom.toolConfirmations)
                 ? custom.toolConfirmations
                 : draft.toolConfirmations ?? null;
+            const permissionRules = permissionRulesInput(custom.permissionRules)
+                ?? draft.permissionRules ?? null;
             const created = await report(() => options.sessionApi.createSession({
                 title: DEFAULT_TITLE,
                 agentId,
@@ -66,6 +69,7 @@ export function createThreadListAdapter(options: ThreadListAdapterOptions): Remo
                 modelName,
                 reasoningEffort,
                 toolConfirmations,
+                ...(permissionRules != null ? {permissionRules} : {}),
             }));
             return {remoteId: created.id};
         },
@@ -157,6 +161,20 @@ function numberOrNull(value: unknown): number | null {
 
 function stringOrNull(value: unknown): string | null {
     return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+function permissionRulesInput(value: unknown): PermissionRuleInput[] | null {
+    if (!Array.isArray(value)) {
+        return null;
+    }
+    return value.map(item => {
+        const record = isRecord(item) ? item : {};
+        return {
+            tool: stringOrNull(record.tool) ?? "*",
+            resource: stringOrNull(record.resource) ?? "*",
+            effect: stringOrNull(record.effect) ?? "ask",
+        };
+    });
 }
 
 function isBooleanMap(value: unknown): value is Record<string, boolean> {

@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.model.ChatClientFactory;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
@@ -221,7 +223,7 @@ class SessionInboxTest {
             .build();
         ChatClientFactory factory = new ChatClientFactory(
             model, null, sessions, manager, List.of(TestToolProvider.provider()));
-        return new SessionManager(sessions, turns, factory, null, null, repository, null, null, null);
+        return TestSessionManagers.create(sessions, turns, factory, null, null, repository, null, null, null);
     }
 
     private static ChatModel simpleModel() {

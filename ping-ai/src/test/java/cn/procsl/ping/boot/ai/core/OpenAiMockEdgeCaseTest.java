@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.turn.ToolDecision;
 import cn.procsl.ping.boot.ai.stream.EventMapper;
@@ -225,7 +227,7 @@ class OpenAiMockEdgeCaseTest {
     }
 
     private SessionManager agent(org.springframework.ai.chat.model.ChatModel model) {
-        return new SessionManager(model, sessions, turns, tools,
+        return TestSessionManagers.create(model, sessions, turns, tools,
             List.of(TestToolProvider.provider()));
     }
 

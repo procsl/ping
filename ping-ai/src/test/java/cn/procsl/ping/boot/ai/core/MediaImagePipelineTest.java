@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.model.ChatClientFactory;
 import cn.procsl.ping.boot.ai.tool.builtin.ReadTool;
@@ -164,7 +166,7 @@ class MediaImagePipelineTest {
         SessionService sessions = DefaultSessionService.builder().sessionRepository(repository).build();
         TurnService turns = new TurnService(sessions);
         ChatClientFactory factory = new ChatClientFactory(model, null, sessions, tm, providers);
-        SessionManager sm = new SessionManager(sessions, turns, factory, null, null, null, files);
+        SessionManager sm = TestSessionManagers.create(sessions, turns, factory, null, null, null, files);
         List<StreamEvent> events = sm.chat("1", "看下附件", List.of()).collectList().block();
         assertNotNull(events);
         assertTrue(prompts.size() >= 2);
@@ -234,7 +236,7 @@ class MediaImagePipelineTest {
             ToolCallingManager tm = ToolCallingManager.builder()
                 .toolCallConfirmationPolicy((call, meta) -> false).build();
             ChatClientFactory factory = new ChatClientFactory(model, null, sessions, tm, List.of());
-            SessionManager sm = new SessionManager(sessions, new TurnService(sessions),
+            SessionManager sm = TestSessionManagers.create(sessions, new TurnService(sessions),
                 factory, null, null, null, files);
 
             sm.chat("1", "看图", List.of(stored.id())).collectList().block();

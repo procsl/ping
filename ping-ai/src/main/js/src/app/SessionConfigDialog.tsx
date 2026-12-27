@@ -9,6 +9,7 @@ import type {
     SettingsApi,
     ToolConfigView,
 } from "../sdk";
+import type { PermissionRuleInput } from "../sdk";
 import { SettingsIcon } from "./icons";
 import PermissionRulesEditor from "./settings/PermissionRulesEditor";
 import {
@@ -42,6 +43,7 @@ type Props = {
     initialModelName?: string | null;
     initialReasoningEffort?: string;
     initialToolConfirmations: Record<string, boolean> | null;
+    initialPermissionRules?: PermissionRuleInput[] | null;
     onClose: () => void;
     onSaveConfig?: (sessionId: string, input: Partial<SessionUpdateInput>) => Promise<SessionView>;
     onSaved: (saved: {
@@ -91,6 +93,7 @@ export default function SessionConfigDialog({
     initialModelName = null,
     initialReasoningEffort = "default",
     initialToolConfirmations,
+    initialPermissionRules = null,
     onClose,
     onSaveConfig,
     onSaved,
@@ -224,6 +227,7 @@ export default function SessionConfigDialog({
                     ? draftEffort
                     : (globalEffort !== "default" ? globalEffort : draftEffort);
                 nextToolOverrides = parseBooleanMap(initialToolConfirmations ?? {});
+                nextPermissionRules = parsePermissionRules(initialPermissionRules);
             }
 
             const nextInitial: InitialState = {
@@ -327,8 +331,7 @@ export default function SessionConfigDialog({
 
         return {
             input,
-            permissionsChanged: settingsApi !== undefined
-                && sessionId !== null
+            permissionsChanged: (sessionId === null || settingsApi !== undefined)
                 && !samePermissionRules(permissionRules, initial.permissionRules),
         };
     }, [agentChoice, effortChoice, initial, modelChoice, models, permissionRules, sessionId, settingsApi, toolOverrides]);
@@ -386,7 +389,7 @@ export default function SessionConfigDialog({
                     );
                 }
             }
-            if (Object.keys(todo.input).length > 0) {
+            if (Object.keys(todo.input).length > 0 || (!sessionId && todo.permissionsChanged)) {
                 if (sessionId) {
                     const saved = onSaveConfig
                         ? await onSaveConfig(sessionId, todo.input)

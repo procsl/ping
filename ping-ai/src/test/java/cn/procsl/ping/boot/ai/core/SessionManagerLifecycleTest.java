@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.session.SessionUpdate;
 import cn.procsl.ping.boot.ai.model.ChatClientFactory;
@@ -91,7 +93,7 @@ class SessionManagerLifecycleTest {
             new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
         when(runtimeSettings.sessionOverrides(anyString())).thenReturn(Map.of());
         when(runtimeSettings.globalOverrides()).thenReturn(Map.of());
-        manager = new SessionManager(sessions, turns, chatClients, null,
+        manager = TestSessionManagers.create(sessions, turns, chatClients, null,
             null, repository, null, null, null, permissionRules, runtimeSettings);
     }
 

@@ -2,7 +2,6 @@ package cn.procsl.ping.boot.ai.session;
 
 import cn.procsl.ping.boot.ai.agent.AgentConfigService;
 import cn.procsl.ping.boot.ai.common.ServiceException;
-import cn.procsl.ping.boot.ai.common.SessionMetadata;
 import cn.procsl.ping.boot.ai.config.AgentSettingKeys;
 import cn.procsl.ping.boot.ai.domain.AgentConfig;
 import cn.procsl.ping.boot.ai.model.ModelConfigService;
@@ -58,9 +57,18 @@ public class SessionConfigService {
     }
 
     public ToolPermissionPolicy permissionPolicy(RuntimeSnapshot snapshot) {
+        return permissionPolicy(snapshot, List.of());
+    }
+
+    public ToolPermissionPolicy permissionPolicy(RuntimeSnapshot snapshot,
+                                                 List<PermissionRule> extraRules) {
         Map<String, Boolean> confirmations = toolSettings == null ? snapshot.toolConfirmations()
             : toolSettings.effectiveConfirmations(snapshot);
-        return new ToolPermissionPolicy(snapshot.permissionRules(), confirmations);
+        List<PermissionRule> merged = new ArrayList<>(snapshot.permissionRules());
+        if (extraRules != null && !extraRules.isEmpty()) {
+            merged.addAll(extraRules);
+        }
+        return new ToolPermissionPolicy(merged, confirmations);
     }
 
     public Long sessionAgentId(String sessionId) {
@@ -106,9 +114,9 @@ public class SessionConfigService {
     }
 
     public void applyInitialSettings(String sessionId, Long agentId,
-                                     Map<String, Object> input,
-                                     Map<String, Boolean> toolConfirmations,
-                                     List<PermissionRule> rules) {
+                                      Long modelId, String modelName, String reasoningEffort,
+                                      Map<String, Boolean> toolConfirmations,
+                                      List<PermissionRule> rules) {
         if (runtimeSettings == null) {
             return;
         }
@@ -117,14 +125,11 @@ public class SessionConfigService {
         if (agent != null) {
             values.put(AgentSettingKeys.AGENT_DEFAULT_ID, agent.getId());
         }
-        Long modelId = longValue(input == null ? null : input.get(SessionMetadata.MODEL_ID));
-        String modelName = stringValue(input == null ? null : input.get(SessionMetadata.MODEL_NAME));
-        if (modelId != null || modelName != null) {
+        if (modelId != null || (modelName != null && !modelName.isBlank())) {
             values.put(AgentSettingKeys.MODEL_DEFAULT_REF,
-                RuntimeSettingsResolver.modelRefValue(modelId, modelName));
+                RuntimeSettingsResolver.modelRefValue(modelId, modelName == null ? null : modelName.trim()));
         }
-        String effort = normalizeReasoningEffort(stringValue(
-            input == null ? null : input.get(SessionMetadata.REASONING_EFFORT)));
+        String effort = normalizeReasoningEffort(reasoningEffort);
         if (effort != null) {
             values.put(AgentSettingKeys.REASONING_EFFORT, effort);
         }
@@ -347,25 +352,4 @@ public class SessionConfigService {
         return modelName;
     }
 
-    private static Long longValue(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        if (value == null) {
-            return null;
-        }
-        try {
-            return Long.valueOf(value.toString());
-        } catch (NumberFormatException error) {
-            return null;
-        }
-    }
-
-    private static String stringValue(Object value) {
-        if (value == null) {
-            return null;
-        }
-        String text = value.toString().trim();
-        return text.isEmpty() ? null : text;
-    }
 }

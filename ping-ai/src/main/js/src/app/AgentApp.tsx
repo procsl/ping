@@ -9,29 +9,33 @@ import type { Attachment } from "@assistant-ui/react";
 import {
     createConfigApi,
     createFileApi,
-    createMediaAttachmentAdapter,
     createSessionApi,
     createSettingsApi,
-    createThreadListAdapter,
-    readAttachmentModelMeta,
     type AgentConfigView,
     type ConfigApi,
     type FileApi,
-    type DraftThreadConfig,
     type ModelConfigView,
+    type PermissionRuleInput,
     type SessionApi,
     type SessionUpdateInput,
     type SessionView,
     type SettingsApi,
 } from "../sdk";
+import {
+    createMediaAttachmentAdapter,
+    createThreadListAdapter,
+    readAttachmentModelMeta,
+    type DraftThreadConfig,
+} from "../adapters";
 import type { ProviderCatalogGroup } from "../sdk";
 import { WebSocketChannel } from "../channel/websocketChannel";
+import { RestfulChannel } from "../channel/restfulChannel";
+import { FallbackChannel } from "../channel/fallbackChannel";
 import SessionSidebar from "./SessionSidebar";
 import ChatThread from "./ChatThread";
 import ConfirmDialog from "./ConfirmDialog";
 import ConfigDialog from "./ConfigDialog";
 import SessionConfigDialog from "./SessionConfigDialog";
-import { mergeSessionUpdate } from "./settingsUi";
 import {
     GLOBAL_SCOPE,
     SETTING_KEYS,
@@ -65,11 +69,16 @@ type WorkspaceProps = {
 };
 
 export default function AgentApp() {
-    const sessionApi = useMemo(() => createSessionApi(), []);
+    const channel = useMemo(() => {
+        const ws = new WebSocketChannel(wsUrl());
+        const rest = new RestfulChannel();
+        const restPreferred = new URLSearchParams(window.location.search).get("transport") === "rest";
+        return restPreferred ? new FallbackChannel(rest, ws) : new FallbackChannel(ws, rest);
+    }, []);
+    const sessionApi = useMemo(() => createSessionApi({transport: channel}), [channel]);
     const configApi = useMemo(() => createConfigApi(), []);
     const settingsApi = useMemo(() => createSettingsApi(), []);
     const fileApi = useMemo(() => createFileApi(), []);
-    const channel = useMemo(() => new WebSocketChannel(wsUrl()), []);
     const attachmentAdapter = useMemo(() => createMediaAttachmentAdapter(fileApi), [fileApi]);
     const pool = useMemo(() => new ThreadSessionPool({api: sessionApi, channel}), [sessionApi, channel]);
     const draftConfigRef = useRef<DraftThreadConfig>({});
@@ -101,8 +110,11 @@ export default function AgentApp() {
     }, []);
 
     useEffect(() => {
-        return () => pool.dispose();
-    }, [pool]);
+        return () => {
+            pool.dispose();
+            channel.close();
+        };
+    }, [pool, channel]);
 
     const threadListAdapter = useMemo(() => createThreadListAdapter({
         sessionApi,
@@ -165,6 +177,8 @@ function AgentWorkspace({
     const [reasoningEffort, setReasoningEffort] = useState("default");
     const [draftConfirmations, setDraftConfirmations] =
         useState<Record<string, boolean> | null>(null);
+    const [draftPermissionRules, setDraftPermissionRules] =
+        useState<PermissionRuleInput[] | null>(null);
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [configOpen, setConfigOpen] = useState(false);
     const [sessionConfigOpen, setSessionConfigOpen] = useState(false);
@@ -202,6 +216,7 @@ function AgentWorkspace({
         modelName: selectedModelName,
         reasoningEffort,
         toolConfirmations: draftConfirmations,
+        permissionRules: draftPermissionRules,
     };
 
     const loadConfig = useCallback(async () => {
@@ -309,9 +324,7 @@ function AgentWorkspace({
         input: Partial<SessionUpdateInput>,
     ): Promise<SessionView> => {
         const task = configSaveChainRef.current.then(async () => {
-            const current = await sessionApi.findSession(sessionId);
-            const merged = mergeSessionUpdate(current, input);
-            const saved = await sessionApi.updateSession(sessionId, merged);
+            const saved = await sessionApi.updateSession(sessionId, input);
             if (saved.modelId !== undefined || input.modelId !== undefined) {
                 applyModelState(
                     saved.modelId ?? null,
@@ -389,23 +402,15 @@ function AgentWorkspace({
     }, [aui]);
 
     const handleBranch = useCallback(async (messageId: string) => {
-        const sessionId = activeRemoteId ?? activeSdk.getSnapshot().sessionId;
-        if (!sessionId) return;
-        const userMessages = activeSdk.getSnapshot().messages.filter(m => m.role === "user");
-        const index = userMessages.findIndex(m => m.id === messageId);
-        if (index < 0) {
-            onErrorChange("只能从已保存的用户消息创建新会话");
-            return;
-        }
         try {
-            const created = await sessionApi.branchSession(sessionId, index);
+            const created = await activeSdk.branchFromMessage(messageId);
             await aui.threads.reload();
             aui.threads.switchToThread(created.id);
             onErrorChange("");
         } catch (cause) {
             onErrorChange(cause instanceof Error ? cause.message : String(cause));
         }
-    }, [activeRemoteId, activeSdk, aui, sessionApi, onErrorChange]);
+    }, [activeSdk, aui, onErrorChange]);
 
     const handleRewind = useCallback(async (messageId: string) => {
         try {
@@ -469,11 +474,13 @@ function AgentWorkspace({
         modelId: number | null;
         modelName: string | null;
         reasoningEffort: string;
+        permissionRules?: PermissionRuleInput[];
     }) => {
         applyModelState(saved.modelId ?? null, saved.modelName ?? null,
             saved.reasoningEffort || "default");
         if (!activeRemoteId) {
             setDraftConfirmations(saved.toolConfirmations ?? null);
+            setDraftPermissionRules(saved.permissionRules ?? null);
         }
         if (saved.agentId !== null) {
             setSelectedAgentId(saved.agentId);
@@ -629,6 +636,7 @@ function AgentWorkspace({
                 initialModelName={selectedModelName}
                 initialReasoningEffort={reasoningEffort}
                 initialToolConfirmations={draftConfirmations}
+                initialPermissionRules={draftPermissionRules}
                 onClose={() => setSessionConfigOpen(false)}
                 onSaveConfig={saveSessionConfigViaQueue}
                 onSaved={handleSessionConfigSaved}

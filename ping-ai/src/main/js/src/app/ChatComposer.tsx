@@ -13,7 +13,7 @@ import ModelPicker from "./ModelPicker";
 import AgentSelect from "./AgentSelect";
 import AttachmentRichInput from "./AttachmentRichInput";
 import {isInlineAttachmentLabel} from "./attachmentMentions";
-import {hasUploadingAttachment} from "../sdk/attachment-adapter";
+import {hasUploadingAttachment} from "../adapters/attachment-adapter";
 import PromptQueueTray from "./PromptQueueTray";
 
 type Props = {

@@ -129,7 +129,7 @@ class SessionControllerTest {
         assertEquals(StopReason.STOPPED, stopped.stopReason());
 
         Map<String, Object> state = rest.get()
-            .uri("/v1/ai/sessions/{id}/state", id)
+            .uri("/v1/ai/sessions/{id}", id)
             .retrieve()
             .body(Map.class);
         assertNotNull(state);
@@ -276,7 +276,9 @@ class SessionControllerTest {
         assertEquals("运行中改名", noop.get("title"));
 
         sessions.appendMessage(id, new UserMessage("帮我整理季度复盘报告 重点放在研发效率"));
-        Map<String, Object> generated = rest.post().uri("/v1/ai/sessions/{id}/title/generate", id)
+        Map<String, Object> generated = rest.put().uri("/v1/ai/sessions/{id}", id)
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("generate_title", true))
             .retrieve().body(Map.class);
         assertNotNull(generated);
         assertEquals("帮我整理季度复盘报告 重点放在研发效率", generated.get("title"));

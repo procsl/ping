@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /** ping-ai 非交互命令行入口（attach 到常驻服务，不启动 Spring 容器）。 */
 public final class PingAiCli {
@@ -33,6 +34,7 @@ public final class PingAiCli {
               --fork                 从目标会话分叉（需配合 --session 或 --continue）
           -f, --file <路径>          上传并附加文件（可多次指定，支持代码/文本/图片/PDF/音视频）
               --format <default|json> 输出格式：default 输出助手文本，json 原样输出 NDJSON 事件流
+              --transport <auto|ws|rest> 通道模式：auto 优先 WS 失败后回退 REST，ws 仅 WS，rest 优先 REST 失败后回退 WS
               --auto                 自动批准非 deny 的待确认工具调用（默认拒绝需确认项）
               --archived             将会话创建为归档状态（不干扰日常会话列表与 -c 查找）
               --permission <规则>     追加权限规则 tool:resource:effect（可多次指定，如 "shell:git *:allow"）
@@ -134,7 +136,7 @@ public final class PingAiCli {
 
             RunSummary summary = new RunSummary();
             boolean jsonFormat = "json".equals(options.format());
-            client.streamRun(body, line -> {
+            streamRun(options, client, body, line -> {
                 if (jsonFormat) {
                     out.println(line);
                     out.flush();
@@ -174,6 +176,65 @@ public final class PingAiCli {
             err.println("运行失败: " + rootMessage(error));
             return 1;
         }
+    }
+
+    private void streamRun(CliRunOptions options, PingAiHttpClient httpClient,
+                           Map<String, Object> body, Consumer<String> consumer)
+            throws Exception {
+        PingAiWebSocketClient wsClient = new PingAiWebSocketClient(options.server(), requestTimeout);
+        List<RunStreamCall> candidates = switch (options.transport()) {
+            case "ws" -> List.of(wsClient::streamRun);
+            case "rest" -> List.of(httpClient::streamRun, wsClient::streamRun);
+            default -> List.of(wsClient::streamRun, httpClient::streamRun);
+        };
+
+        for (int index = 0; index < candidates.size(); index++) {
+            RunStreamCall candidate = candidates.get(index);
+            boolean hasNext = index + 1 < candidates.size();
+            boolean[] emitted = {false};
+            try {
+                candidate.run(body, line -> {
+                    emitted[0] = true;
+                    consumer.accept(line);
+                });
+                return;
+            } catch (PingAiHttpClient.HttpFailure error) {
+                if (hasNext && !emitted[0]
+                        && unsupportedTransportStatus(error.status(), error.body())) {
+                    continue;
+                }
+                throw error;
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw error;
+            } catch (Exception error) {
+                if (hasNext && !emitted[0]) {
+                    continue;
+                }
+                throw error;
+            }
+        }
+    }
+
+    private static boolean unsupportedTransportStatus(int status, String body) {
+        if (status == 405 || status == 501 || status == 502 || status == 503 || status == 504) {
+            return true;
+        }
+        if (status != 404) {
+            return false;
+        }
+        try {
+            tools.jackson.databind.JsonNode node = JsonMapper.builder().build().readTree(body);
+            tools.jackson.databind.JsonNode code = node == null ? null : node.get("error_code");
+            return code == null || code.isNull() || "NOT_FOUND".equals(code.asString());
+        } catch (RuntimeException error) {
+            return true;
+        }
+    }
+
+    @FunctionalInterface
+    private interface RunStreamCall {
+        void run(Map<String, Object> body, Consumer<String> consumer) throws Exception;
     }
 
     private void handleEventLine(String line, String format, PrintStream out, PrintStream err,

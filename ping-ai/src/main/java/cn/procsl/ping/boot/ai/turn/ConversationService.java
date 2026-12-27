@@ -6,6 +6,7 @@ import cn.procsl.ping.boot.ai.media.MediaHydrationAdvisor;
 import cn.procsl.ping.boot.ai.model.ChatClientFactory;
 import cn.procsl.ping.boot.ai.model.ModelConfigService;
 import cn.procsl.ping.boot.ai.model.ProviderModelService;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
 import cn.procsl.ping.boot.ai.permission.ToolPermissionPolicy;
 import cn.procsl.ping.boot.ai.runtime.ModelRef;
 import cn.procsl.ping.boot.ai.runtime.RuntimeSnapshot;
@@ -76,7 +77,6 @@ public class ConversationService {
     private final ModelConfigService modelConfigs;
     private final ProviderModelService providerModels;
     private final Map<String, Sinks.Empty<Void>> cancellations = new ConcurrentHashMap<>();
-    private final Map<String, ActiveTurn> activeTurns = new ConcurrentHashMap<>();
 
     public ConversationService(SessionLifecycleService sessionService,
                                SessionConfigService configService,
@@ -108,6 +108,11 @@ public class ConversationService {
 
     public Flux<StreamEvent> chat(String sessionId, String text, List<String> fileIds,
                                   List<String> modelFileIds) {
+        return chat(sessionId, text, fileIds, modelFileIds, List.of());
+    }
+
+    public Flux<StreamEvent> chat(String sessionId, String text, List<String> fileIds,
+                                  List<String> modelFileIds, List<PermissionRule> extraRules) {
         sessionService.requireSession(sessionId);
         if (mediaFiles == null && ((fileIds != null && !fileIds.isEmpty())
             || (modelFileIds != null && !modelFileIds.isEmpty()))) {
@@ -123,15 +128,20 @@ public class ConversationService {
             throw new ServiceException(409, "AGENT_BUSY", "会话正在运行中: " + sessionId);
         }
         inboxService.resume(sessionId);
-        return execute(TurnInvocation.start(sessionId, text, attachments, modelAttachments));
+        return execute(TurnInvocation.start(sessionId, text, attachments, modelAttachments, extraRules));
     }
 
     public Flux<StreamEvent> executeQueuedTurn(String sessionId, String text,
                                                List<String> fileIds, List<String> modelFileIds) {
-        return execute(TurnInvocation.start(sessionId, text, fileIds, modelFileIds));
+        return execute(TurnInvocation.start(sessionId, text, fileIds, modelFileIds, List.of()));
     }
 
     public Flux<StreamEvent> decide(String sessionId, String questionId, List<ToolDecision> decisions) {
+        return decide(sessionId, questionId, decisions, List.of());
+    }
+
+    public Flux<StreamEvent> decide(String sessionId, String questionId, List<ToolDecision> decisions,
+                                    List<PermissionRule> extraRules) {
         sessionService.requireSession(sessionId);
         requireQuestionId(questionId);
         requireDecisions(decisions);
@@ -141,7 +151,7 @@ public class ConversationService {
         }
         ToolConfirmationQuestion question = ToolConfirmationQuestion.from(pending);
         ToolCallDecisions decisionSet = toDecisions(question, decisions);
-        return execute(TurnInvocation.resume(sessionId, decisionSet));
+        return execute(TurnInvocation.resume(sessionId, decisionSet, extraRules));
     }
 
     private static void requireQuestionId(String questionId) {
@@ -171,6 +181,10 @@ public class ConversationService {
 
     public SessionState state(String sessionId) {
         sessionService.requireSession(sessionId);
+        return stateOf(sessionId);
+    }
+
+    public SessionState stateOf(String sessionId) {
         TurnStatus status = turns.status(sessionId);
         PendingApproval pending = status.isParked()
             ? pendingApproval(sessionId) : null;
@@ -215,36 +229,17 @@ public class ConversationService {
 
     private Flux<StreamEvent> execute(TurnInvocation invocation) {
         String sessionId = invocation.sessionId();
-        Sinks.Empty<Void> cancellation = registerCancellation(sessionId);
-        AtomicReference<ActiveTurn> activeRef = new AtomicReference<>();
-        Flux<StreamEvent> events = Flux.defer(() -> stream(invocation))
-            .onErrorResume(error -> mapError(error, sessionId))
-            .takeUntilOther(cancellation.asMono())
-            .doFinally(signal -> {
-                cancellations.remove(sessionId, cancellation);
-                ActiveTurn active = activeRef.get();
-                if (active != null) {
-                    activeTurns.remove(sessionId, active);
-                }
-                inboxService.scheduleDrainCheck(sessionId);
-            })
-            .cache();
-        ActiveTurn active = new ActiveTurn(events);
-        activeRef.set(active);
-        if (activeTurns.putIfAbsent(sessionId, active) != null) {
-            cancellations.remove(sessionId, cancellation);
-            throw new ServiceException(409, "AGENT_BUSY", "会话正在运行中: " + sessionId);
-        }
-        return events;
-    }
-
-    public Flux<StreamEvent> resume(String sessionId, long offset) {
-        sessionService.requireSession(sessionId);
-        ActiveTurn active = activeTurns.get(sessionId);
-        if (active == null) {
-            return Flux.empty();
-        }
-        return active.events().skip(Math.max(0L, offset));
+        Flux<StreamEvent> source = Flux.defer(() -> {
+            Sinks.Empty<Void> cancellation = registerCancellation(sessionId);
+            return Flux.defer(() -> stream(invocation))
+                .onErrorResume(error -> mapError(error, sessionId))
+                .takeUntilOther(cancellation.asMono())
+                .doFinally(signal -> {
+                    cancellations.remove(sessionId, cancellation);
+                    inboxService.scheduleDrainCheck(sessionId);
+                });
+        });
+        return source.publish().autoConnect(1);
     }
 
     private Sinks.Empty<Void> registerCancellation(String sessionId) {
@@ -320,7 +315,7 @@ public class ConversationService {
         List<String> fileIds = invocation.fileIds();
         List<String> modelFileIds = invocation.modelFileIds();
         RuntimeSnapshot snapshot = configService.snapshot(sessionId);
-        ToolPermissionPolicy policy = configService.permissionPolicy(snapshot);
+        ToolPermissionPolicy policy = configService.permissionPolicy(snapshot, invocation.extraRules());
         sessionService.requireSession(sessionId);
         ModelRef modelRef = snapshot.modelRef();
         ChatClient chatClient = chatClients.create(configService.resolveAgent(snapshot),
@@ -558,21 +553,24 @@ public class ConversationService {
         private final AtomicReference<String> finishReason = new AtomicReference<>();
     }
 
-    private record ActiveTurn(Flux<StreamEvent> events) {
-    }
-
     private record TurnInvocation(String sessionId, String text,
                                   ToolCallDecisions resumeDecisions,
                                   List<String> fileIds, List<String> modelFileIds,
-                                  boolean newTurn) {
+                                  boolean newTurn, List<PermissionRule> extraRules) {
 
-        static TurnInvocation start(String sessionId, String text,
-                                    List<String> fileIds, List<String> modelFileIds) {
-            return new TurnInvocation(sessionId, text, null, fileIds, modelFileIds, true);
+        TurnInvocation {
+            extraRules = extraRules == null ? List.of() : List.copyOf(extraRules);
         }
 
-        static TurnInvocation resume(String sessionId, ToolCallDecisions resumeDecisions) {
-            return new TurnInvocation(sessionId, null, resumeDecisions, List.of(), List.of(), false);
+        static TurnInvocation start(String sessionId, String text,
+                                    List<String> fileIds, List<String> modelFileIds,
+                                    List<PermissionRule> extraRules) {
+            return new TurnInvocation(sessionId, text, null, fileIds, modelFileIds, true, extraRules);
+        }
+
+        static TurnInvocation resume(String sessionId, ToolCallDecisions resumeDecisions,
+                                     List<PermissionRule> extraRules) {
+            return new TurnInvocation(sessionId, null, resumeDecisions, List.of(), List.of(), false, extraRules);
         }
     }
 

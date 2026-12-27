@@ -118,14 +118,14 @@ class HunyuanLiveE2ETest {
             String questionId = approval.path("question_id").asString();
             List<Map<String, Object>> decisions = decisions(approval, true, "");
 
-            List<JsonNode> invalidQuestion = awaitFrames(session, handler,
-                "approve-invalid", 409, "/v1/ai/sessions/" + sessionId + "/decisions",
-                decisionsBody("expired-question", decisions));
+            List<JsonNode> invalidQuestion = awaitStateFrames(session, handler,
+                "approve-invalid", 409, sessionId,
+                Map.of("approval", decisionsBody("expired-question", decisions)));
             assertChannelError(invalidQuestion, "APPROVAL_EXPIRED");
 
-            List<JsonNode> missingDecision = awaitFrames(session, handler,
-                "approve-missing", 400, "/v1/ai/sessions/" + sessionId + "/decisions",
-                decisionsBody(questionId, List.of()));
+            List<JsonNode> missingDecision = awaitStateFrames(session, handler,
+                "approve-missing", 400, sessionId,
+                Map.of("approval", decisionsBody(questionId, List.of())));
             assertChannelError(missingDecision, "INVALID_DECISIONS");
 
             JsonNode parkedState = getState(rest, sessionId);
@@ -134,8 +134,8 @@ class HunyuanLiveE2ETest {
                 parkedState.path("pending_approval").path("question_id").asString());
 
             sendRequest(session, "approve-2", "POST",
-                "/v1/ai/sessions/" + sessionId + "/decisions",
-                decisionsBody(questionId, decisions));
+                "/v1/ai/sessions/" + sessionId + "/messages",
+                Map.of("approval", decisionsBody(questionId, decisions)));
             List<JsonNode> events = events(awaitFrames(handler, "approve-2", 200));
             assertNoError(events);
             JsonNode toolResult = findEvent(events, "llm.tool_result");
@@ -178,16 +178,16 @@ class HunyuanLiveE2ETest {
                 sessionId, "deny-1");
             String questionId = approval.path("question_id").asString();
 
-            sendRequest(session, "deny-cancel", "POST",
-                "/v1/ai/sessions/" + sessionId + "/cancel", Map.of());
+            sendRequest(session, "deny-cancel", "PUT",
+                "/v1/ai/sessions/" + sessionId, Map.of("cancel", true));
             List<JsonNode> cancelFrames = awaitFrames(handler, "deny-cancel", 409);
             assertChannelError(cancelFrames, "APPROVAL_PENDING");
 
             String denyReason = "用户拒绝调用工具";
             List<Map<String, Object>> decisions = decisions(approval, false, denyReason);
             sendRequest(session, "deny-2", "POST",
-                "/v1/ai/sessions/" + sessionId + "/decisions",
-                decisionsBody(questionId, decisions));
+                "/v1/ai/sessions/" + sessionId + "/messages",
+                Map.of("approval", decisionsBody(questionId, decisions)));
             List<JsonNode> events = events(awaitFrames(handler, "deny-2", 200));
             assertNoError(events);
             JsonNode toolResult = findEvent(events, "llm.tool_result");
@@ -262,8 +262,8 @@ class HunyuanLiveE2ETest {
                     .toBodilessEntity());
             assertEquals(409, deleteBusy.getStatusCode().value());
 
-            sendRequest(controlSession, "cancel-1", "POST",
-                "/v1/ai/sessions/" + sessionId + "/cancel", Map.of());
+            sendRequest(controlSession, "cancel-1", "PUT",
+                "/v1/ai/sessions/" + sessionId, Map.of("cancel", true));
             awaitFrames(controlHandler, "cancel-1", 200);
 
             awaitFinal(streamHandler, "cancel-long", frames, 200);
@@ -322,15 +322,12 @@ class HunyuanLiveE2ETest {
             Map<String, Object> nullDecisions = new LinkedHashMap<>();
             nullDecisions.put("question_id", "q");
             nullDecisions.put("decisions", null);
-            List<JsonNode> nullDecisionFrames = awaitFrames(session, handler,
-                "invalid-decisions", 400,
-                "/v1/ai/sessions/" + sessionId + "/decisions", nullDecisions);
+            List<JsonNode> nullDecisionFrames = awaitStateFrames(session, handler,
+                "invalid-decisions", 400, sessionId, Map.of("approval", nullDecisions));
             assertChannelError(nullDecisionFrames, "INVALID_ARGUMENT");
 
-            List<JsonNode> idleDecision = awaitFrames(session, handler,
-                "idle-decision", 409,
-                "/v1/ai/sessions/" + sessionId + "/decisions",
-                decisionsBody("q", List.of()));
+            List<JsonNode> idleDecision = awaitStateFrames(session, handler,
+                "idle-decision", 409, sessionId, Map.of("approval", decisionsBody("q", List.of())));
             assertChannelError(idleDecision, "NOT_WAITING_APPROVAL");
 
             List<JsonNode> missingSession = awaitFrames(session, handler,
@@ -339,10 +336,10 @@ class HunyuanLiveE2ETest {
                 Map.of("text", "你好"));
             assertChannelError(missingSession, "SESSION_NOT_FOUND");
 
-            sendRequest(session, "cancel-idle", "POST",
-                "/v1/ai/sessions/" + sessionId + "/cancel", Map.of());
+            sendRequest(session, "cancel-idle", "PUT",
+                "/v1/ai/sessions/" + sessionId, Map.of("cancel", true));
             List<JsonNode> cancelFrames = awaitFrames(handler, "cancel-idle", 200);
-            assertTrue(cancelFrames.get(0).path("body").isNull());
+            assertEquals(sessionId, cancelFrames.get(0).path("body").path("id").asString());
 
             JsonNode idleState = getState(rest, sessionId);
             assertEquals("IDLE", idleState.path("status").asString());
@@ -427,7 +424,7 @@ class HunyuanLiveE2ETest {
 
     private static JsonNode getState(RestClient rest, String sessionId) {
         JsonNode state = rest.get()
-            .uri("/v1/ai/sessions/{id}/state", sessionId)
+            .uri("/v1/ai/sessions/{id}", sessionId)
             .retrieve()
             .body(JsonNode.class);
         assertNotNull(state);
@@ -494,6 +491,17 @@ class HunyuanLiveE2ETest {
         frame.put("headers", Map.of());
         frame.put("body", body);
         session.sendMessage(new TextMessage(JSON.writeValueAsString(frame)));
+    }
+
+    private static List<JsonNode> awaitStateFrames(WebSocketSession session,
+                                                   CollectingHandler handler,
+                                                   String requestId,
+                                                   int expectedStatus,
+                                                   String sessionId,
+                                                   Object body) throws Exception {
+        sendRequest(session, requestId, "POST",
+            "/v1/ai/sessions/" + sessionId + "/messages", body);
+        return awaitFrames(handler, requestId, expectedStatus);
     }
 
     private static List<JsonNode> awaitFrames(WebSocketSession session,

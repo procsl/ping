@@ -118,6 +118,7 @@ class FrontendE2ETest {
         Path outDir = module.resolve("target/channel-e2e");
         List<String> testSources = List.of(
             "src/test/ts/reconnect-recovery.test.ts",
+            "src/test/ts/transport-fallback.test.ts",
             "src/test/ts/settings-ui.test.ts",
             "src/test/ts/settings-ui-components.test.ts");
         for (String source : testSources) {

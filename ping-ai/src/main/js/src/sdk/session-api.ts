@@ -1,23 +1,22 @@
-import { createJsonRequester, type HttpClientOptions } from "./http";
-import { parseInboxList, parsePendingApproval, parseUsage } from "./protocol";
+import { createJsonRequester, type HttpClientOptions, type JsonRequester } from "./http";
+import type { Channel } from "./channel";
+import { parsePendingApproval, parseUsage } from "./protocol";
 import type {
     MessagePartView,
     MessageView,
-    InboxItem,
+    PermissionRuleInput,
     SessionPage,
-    SessionUpdateInput,
     SessionState,
+    SessionUpdateInput,
     SessionView,
 } from "./types";
 
 export interface SessionApi {
     findSessions(offset?: number, limit?: number): Promise<SessionPage>;
 
-    createSession(input: SessionCreateInput): Promise<SessionView>;
+    createSession(input?: SessionCreateInput): Promise<SessionView>;
 
     updateSession(sessionId: string, patch: SessionUpdateInput): Promise<SessionView>;
-
-    renameSession(sessionId: string, title: string): Promise<SessionView>;
 
     generateSessionTitle(sessionId: string): Promise<SessionView>;
 
@@ -25,40 +24,71 @@ export interface SessionApi {
 
     deleteSession(sessionId: string): Promise<void>;
 
-    branchSession(
-        sessionId: string,
-        userMessageIndex: number,
-    ): Promise<SessionView>;
-
-    rewindSession(sessionId: string, userMessageIndex: number): Promise<void>;
-
     state(sessionId: string): Promise<SessionState>;
 
-    findMessages(sessionId: string): Promise<MessageView[]>;
+    findMessages(sessionId: string, view?: "all" | "pending" | "history"): Promise<MessageView[]>;
 
-    inbox(sessionId: string): Promise<InboxItem[]>;
+    reorderMessages(sessionId: string, orderedIds: string[]): Promise<MessageView[]>;
 
-    addInbox(sessionId: string, input: {
-        text: string;
-        fileIds?: string[];
-        modelFileIds?: string[];
-        delivery: "queue" | "steer";
-        first?: boolean;
-    }): Promise<InboxItem[]>;
+    updateMessageStatus(
+        sessionId: string,
+        messageId: string,
+        status: "queued" | "steer",
+    ): Promise<MessageView[]>;
 
-    inboxAction(sessionId: string, input: {
-        itemId: string;
-        action: "remove" | "undo" | "reorder" | "to_queue" | "steer_now";
-        orderedIds?: string[];
-    }): Promise<InboxItem[]>;
+    removeMessage(sessionId: string, messageId: string): Promise<MessageView[]>;
 }
 
-export type SessionApiOptions = HttpClientOptions;
+export type SessionApiOptions = HttpClientOptions & {
+    transport?: Pick<Channel, "request">;
+};
 
 const SESSION_ROOT = "/v1/ai/sessions";
 
 export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
-    const request = createJsonRequester(options);
+    const transport = options.transport;
+    const httpRequest = createJsonRequester(options);
+    const request: JsonRequester = transport
+        ? async <T>(path: string, init?: RequestInit): Promise<T> => {
+            const method = init?.method ?? "GET";
+            const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
+            return await transport.request(method, path, body) as T;
+        }
+        : httpRequest;
+
+    const findMessages = async (sessionId: string, view?: "all" | "pending" | "history"): Promise<MessageView[]> => {
+        const query = view && view !== "all" ? `?view=${encodeURIComponent(view)}` : "";
+        const wire = await request<WireMessageView[]>(`${sessionPath(sessionId)}/messages${query}`);
+        return (wire ?? []).map(toMessageView);
+    };
+
+    const findSession = async (sessionId: string): Promise<SessionView> => {
+        const wire = await request<WireSession>(sessionPath(sessionId));
+        return toSessionView(wire);
+    };
+
+    const updateSession = async (sessionId: string, patch: SessionUpdateInput): Promise<SessionView> => {
+        const wire = await request<WireSession>(sessionPath(sessionId), {
+            method: "PUT",
+            body: JSON.stringify({
+                ...(patch.title !== undefined ? {title: patch.title} : {}),
+                ...(patch.agentId !== undefined ? {agent_id: patch.agentId} : {}),
+                ...(patch.modelId !== undefined ? {model_id: patch.modelId} : {}),
+                ...(patch.modelName !== undefined ? {model_name: patch.modelName} : {}),
+                ...(patch.reasoningEffort !== undefined
+                    ? {reasoning_effort: patch.reasoningEffort} : {}),
+                ...(patch.toolConfirmations !== undefined
+                    ? {tool_confirmations: patch.toolConfirmations} : {}),
+                ...(patch.archived !== undefined ? {archived: patch.archived} : {}),
+                ...(patch.cancel !== undefined ? {cancel: patch.cancel} : {}),
+                ...(patch.userMessageIndex !== undefined
+                    ? {user_message_index: patch.userMessageIndex} : {}),
+                ...(patch.generateTitle !== undefined
+                    ? {generate_title: patch.generateTitle} : {}),
+            }),
+        });
+        return toSessionView(wire);
+    };
 
     return {
         async findSessions(offset = 1, limit = 50) {
@@ -70,7 +100,7 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
                 items: wire.items.map(toSessionView),
             };
         },
-        async createSession(input) {
+        async createSession(input: SessionCreateInput = {}) {
             const wire = await request<WireSession>(SESSION_ROOT, {
                 method: "POST",
                 body: JSON.stringify({
@@ -80,101 +110,57 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
                     model_name: input.modelName ?? null,
                     reasoning_effort: input.reasoningEffort ?? null,
                     tool_confirmations: input.toolConfirmations ?? null,
+                    ...(input.sourceSessionId != null
+                        ? {source_session_id: input.sourceSessionId} : {}),
+                    ...(input.userMessageIndex != null
+                        ? {user_message_index: input.userMessageIndex} : {}),
+                    ...(input.permissionRules != null
+                        ? {permission_rules: input.permissionRules} : {}),
                 }),
             });
             return toSessionView(wire);
         },
-        async updateSession(sessionId, patch) {
-            const wire = await request<WireSession>(sessionPath(sessionId), {
-                method: "PUT",
-                body: JSON.stringify({
-                    ...(patch.title !== undefined ? {title: patch.title} : {}),
-                    ...(patch.agentId !== undefined ? {agent_id: patch.agentId} : {}),
-                    ...(patch.modelId !== undefined ? {model_id: patch.modelId} : {}),
-                    ...(patch.modelName !== undefined ? {model_name: patch.modelName} : {}),
-                    ...(patch.reasoningEffort !== undefined
-                        ? {reasoning_effort: patch.reasoningEffort} : {}),
-                    ...(patch.toolConfirmations !== undefined
-                        ? {tool_confirmations: patch.toolConfirmations} : {}),
-                    ...(patch.archived !== undefined ? {archived: patch.archived} : {}),
-                }),
-            });
-            return toSessionView(wire);
-        },
-        async renameSession(sessionId, title) {
-            return this.updateSession(sessionId, {title});
-        },
+        updateSession,
         async generateSessionTitle(sessionId) {
-            const wire = await request<WireSession>(
-                `${sessionPath(sessionId)}/title/generate`,
-                {method: "POST"},
-            );
-            return toSessionView(wire);
+            return updateSession(sessionId, {generateTitle: true});
         },
-        async findSession(sessionId) {
-            const wire = await request<WireSession>(sessionPath(sessionId));
-            return toSessionView(wire);
-        },
+        findSession,
         async deleteSession(sessionId) {
             await request<void>(sessionPath(sessionId), { method: "DELETE" });
         },
-        async branchSession(sessionId, userMessageIndex) {
-            const wire = await request<WireSession>(
-                `${sessionPath(sessionId)}/branch`,
+        async state(sessionId): Promise<SessionState> {
+            const wire = await request<WireSession>(`${sessionPath(sessionId)}?projection=runtime`);
+            return {
+                status: wire.status ?? "IDLE",
+                stopReason: wire.stop_reason ?? null,
+                pendingApproval: parsePendingApproval(wire.pending_approval),
+                title: wire.title ?? null,
+            };
+        },
+        findMessages,
+        async reorderMessages(sessionId, orderedIds) {
+            const wire = await request<WireMessageView[]>(`${sessionPath(sessionId)}/messages`, {
+                method: "PATCH",
+                body: JSON.stringify({ ordered_ids: orderedIds }),
+            });
+            return (wire ?? []).map(toMessageView);
+        },
+        async updateMessageStatus(sessionId, messageId, status) {
+            const wire = await request<WireMessageView[]>(
+                `${messagePath(sessionId, messageId)}`,
                 {
-                    method: "POST",
-                    body: JSON.stringify({
-                        user_message_index: userMessageIndex,
-                    }),
+                    method: "PATCH",
+                    body: JSON.stringify({ status }),
                 },
             );
-            return toSessionView(wire);
+            return (wire ?? []).map(toMessageView);
         },
-        async rewindSession(sessionId, userMessageIndex) {
-            await request<void>(`${sessionPath(sessionId)}/rewind`, {
-                method: "POST",
-                body: JSON.stringify({ user_message_index: userMessageIndex }),
-            });
-        },
-        async state(sessionId) {
-            const wire = await request<WireSessionState>(
-                `${sessionPath(sessionId)}/state`,
-            );
-            return toSessionState(wire);
-        },
-        async findMessages(sessionId) {
+        async removeMessage(sessionId, messageId) {
             const wire = await request<WireMessageView[]>(
-                `${sessionPath(sessionId)}/messages`,
+                `${messagePath(sessionId, messageId)}`,
+                { method: "DELETE" },
             );
-            return wire.map(toMessageView);
-        },
-        async inbox(sessionId) {
-            const wire = await request<unknown>(`${sessionPath(sessionId)}/inbox`);
-            return parseInboxList(wire);
-        },
-        async addInbox(sessionId, input) {
-            const wire = await request<unknown>(`${sessionPath(sessionId)}/inbox`, {
-                method: "POST",
-                body: JSON.stringify({
-                    text: input.text,
-                    ...(input.fileIds?.length ? {file_ids: input.fileIds} : {}),
-                    ...(input.modelFileIds?.length ? {model_file_ids: input.modelFileIds} : {}),
-                    delivery: input.delivery,
-                    first: input.first === true,
-                }),
-            });
-            return parseInboxList(wire);
-        },
-        async inboxAction(sessionId, input) {
-            const wire = await request<unknown>(`${sessionPath(sessionId)}/inbox/action`, {
-                method: "POST",
-                body: JSON.stringify({
-                    item_id: input.itemId,
-                    action: input.action,
-                    ...(input.orderedIds ? {ordered_ids: input.orderedIds} : {}),
-                }),
-            });
-            return parseInboxList(wire);
+            return (wire ?? []).map(toMessageView);
         },
     };
 }
@@ -190,6 +176,9 @@ type WireSession = {
     archived?: boolean;
     created_at: string;
     expires_at: string | null;
+    status?: string;
+    stop_reason?: string | null;
+    pending_approval?: unknown;
 };
 
 export type SessionCreateInput = {
@@ -199,6 +188,9 @@ export type SessionCreateInput = {
     modelName?: string | null;
     reasoningEffort?: string | null;
     toolConfirmations?: Record<string, boolean> | null;
+    sourceSessionId?: string | null;
+    userMessageIndex?: number | null;
+    permissionRules?: PermissionRuleInput[] | null;
 };
 
 type WireSessionPage = {
@@ -206,15 +198,11 @@ type WireSessionPage = {
     items: WireSession[];
 };
 
-type WireSessionState = {
-    status: string;
-    stop_reason?: string | null;
-    pending_approval?: unknown;
-};
-
 type WireMessageView = {
     id?: string;
     type: string;
+    status?: string;
+    delivery_status?: string | null;
     text: string;
     reasoning?: string;
     interrupted?: boolean;
@@ -254,6 +242,10 @@ function sessionPath(sessionId: string): string {
     return `${SESSION_ROOT}/${encodeURIComponent(sessionId)}`;
 }
 
+function messagePath(sessionId: string, messageId: string): string {
+    return `${sessionPath(sessionId)}/messages/${encodeURIComponent(messageId)}`;
+}
+
 function toSessionView(wire: WireSession): SessionView {
     return {
         id: wire.id,
@@ -266,12 +258,7 @@ function toSessionView(wire: WireSession): SessionView {
         archived: wire.archived === true,
         createdAt: wire.created_at,
         expiresAt: wire.expires_at ?? null,
-    };
-}
-
-function toSessionState(wire: WireSessionState): SessionState {
-    return {
-        status: wire.status,
+        status: wire.status ?? "IDLE",
         stopReason: wire.stop_reason ?? null,
         pendingApproval: parsePendingApproval(wire.pending_approval),
     };
@@ -281,6 +268,8 @@ function toMessageView(wire: WireMessageView): MessageView {
     return {
         id: wire.id,
         type: wire.type,
+        status: wire.status,
+        deliveryStatus: wire.delivery_status ?? null,
         text: wire.text,
         reasoning: wire.reasoning,
         interrupted: wire.interrupted,

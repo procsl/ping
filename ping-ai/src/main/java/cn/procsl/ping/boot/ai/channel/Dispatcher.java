@@ -1,6 +1,7 @@
 package cn.procsl.ping.boot.ai.channel;
 
 import cn.procsl.ping.boot.ai.common.ServiceException;
+import cn.procsl.ping.boot.setting.Settings;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.aop.support.AopUtils;
@@ -102,15 +103,17 @@ public class Dispatcher {
         try {
             validate(parameters);
             String method = normalizedMethod(parameters.method());
-            Match match = match(method, path);
+            String pathOnly = pathOnly(path);
+            Map<String, String> queryParameters = parseQuery(path);
+            Match match = match(method, pathOnly);
             if (match == null) {
                 exchange.writer().write(error(requestId, path, 404, "NOT_FOUND",
-                    "没有匹配的通道: " + method + " " + path));
+                    "没有匹配的通道: " + method + " " + pathOnly));
                 return;
             }
 
-            Exchange resolved = resolveExchange(exchange, match, method);
-            Object result = invoke(match.handler(), resolved);
+            Exchange resolved = resolveExchange(exchange, match, method, pathOnly);
+            Object result = invoke(match.handler(), resolved, queryParameters);
             writeResult(exchange, requestId, path, result);
         } catch (InvocationTargetException ex) {
             handleInvocationFailure(exchange, requestId, path, ex.getTargetException());
@@ -145,12 +148,37 @@ public class Dispatcher {
         return method.toUpperCase(Locale.ROOT);
     }
 
-    private static Exchange resolveExchange(Exchange exchange, Match match, String method) {
+    private static Exchange resolveExchange(Exchange exchange, Match match, String method,
+                                            String pathOnly) {
         Exchange.Parameters parameters = exchange.parameters();
         Exchange.Parameters resolved = new Exchange.Parameters(
-            parameters.connectionId(), parameters.requestId(), method, parameters.path(),
+            parameters.connectionId(), parameters.requestId(), method, pathOnly,
             parameters.headers(), parameters.body(), match.variables());
         return new Exchange(resolved, exchange.writer(), exchange.requester());
+    }
+
+    private static String pathOnly(String path) {
+        int queryIndex = path.indexOf('?');
+        return queryIndex >= 0 ? path.substring(0, queryIndex) : path;
+    }
+
+    private static Map<String, String> parseQuery(String path) {
+        int queryIndex = path.indexOf('?');
+        if (queryIndex < 0 || queryIndex == path.length() - 1) {
+            return Map.of();
+        }
+        Map<String, String> values = new LinkedHashMap<>();
+        for (String pair : path.substring(queryIndex + 1).split("&")) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int eq = pair.indexOf('=');
+            String key = eq >= 0 ? pair.substring(0, eq) : pair;
+            String value = eq >= 0 ? pair.substring(eq + 1) : "";
+            values.putIfAbsent(URLDecoder.decode(key, StandardCharsets.UTF_8),
+                URLDecoder.decode(value, StandardCharsets.UTF_8));
+        }
+        return values;
     }
 
     private void writeResult(Exchange exchange, String requestId, String path, Object result) {
@@ -173,6 +201,11 @@ public class Dispatcher {
             log.debug("[CHANNEL] service rejected: {}", serviceError.getMessage());
             exchange.writer().write(error(requestId, path, serviceError.getStatusCode(),
                 serviceError.getCode(), message(cause)));
+            return;
+        }
+        if (cause instanceof Settings.SettingException settingError) {
+            exchange.writer().write(error(requestId, path, settingError.getStatusCode(),
+                settingError.getCode(), message(cause)));
             return;
         }
         if (cause instanceof IllegalArgumentException) {
@@ -201,23 +234,48 @@ public class Dispatcher {
         return null;
     }
 
-    private Object invoke(HandlerMethod handler, Exchange exchange)
+    private Object invoke(HandlerMethod handler, Exchange exchange,
+                          Map<String, String> queryParameters)
         throws IllegalAccessException, InvocationTargetException {
         Method method = handler.method();
         Parameter[] declared = method.getParameters();
         Object[] args = new Object[declared.length];
         for (int index = 0; index < declared.length; index++) {
-            args[index] = resolve(declared[index], exchange);
+            args[index] = resolve(declared[index], exchange, queryParameters);
         }
         return method.invoke(handler.bean(), args);
     }
 
-    private Object resolve(Parameter parameter, Exchange exchange) {
+    private Object resolve(Parameter parameter, Exchange exchange,
+                           Map<String, String> queryParameters) {
+        QueryParam queryParam = parameter.getAnnotation(QueryParam.class);
+        if (queryParam != null) {
+            return resolveQuery(parameter, queryParam, queryParameters);
+        }
         PathVariable pathVariable = parameter.getAnnotation(PathVariable.class);
         if (pathVariable != null) {
             return resolvePath(parameter, pathVariable, exchange);
         }
         return resolvePayload(parameter.getType(), exchange);
+    }
+
+    private Object resolveQuery(Parameter parameter, QueryParam queryParam,
+                                Map<String, String> queryParameters) {
+        String value = queryParameters.get(queryParam.value());
+        if (value == null || value.isEmpty()) {
+            value = queryParam.defaultValue();
+        }
+        if (value == null || value.isEmpty()) {
+            Class<?> type = parameter.getType();
+            if (type == int.class) return 0;
+            if (type == long.class) return 0L;
+            if (type == boolean.class) return false;
+            return null;
+        }
+        if (parameter.getType() == String.class) {
+            return value;
+        }
+        return json.convertValue(value, parameter.getType());
     }
 
     private Object resolvePath(Parameter parameter, PathVariable pathVariable,

@@ -24,6 +24,7 @@ public final class CliArgsParser {
         boolean archived = false;
         String dir = null;
         String title = null;
+        String transport = "auto";
         List<String> permissions = new ArrayList<>();
         boolean help = false;
         List<String> promptParts = new ArrayList<>();
@@ -125,6 +126,7 @@ public final class CliArgsParser {
                 case "--dir" -> dir = value;
                 case "--title" -> title = value;
                 case "--permission" -> permissions.add(value);
+                case "--transport" -> transport = value;
                 default -> throw new CliUsageException("未知参数: " + token);
             }
         }
@@ -139,6 +141,13 @@ public final class CliArgsParser {
         if (!"default".equals(format) && !"json".equals(format)) {
             throw new CliUsageException("format 只能是 default 或 json: " + format);
         }
+        transport = transport.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("http".equals(transport)) {
+            transport = "rest";
+        }
+        if (!List.of("auto", "ws", "rest").contains(transport)) {
+            throw new CliUsageException("transport 只能是 auto、ws 或 rest: " + transport);
+        }
         if (sessionId != null && continueLast) {
             throw new CliUsageException("--session 与 --continue 不能同时使用");
         }
@@ -150,7 +159,7 @@ public final class CliArgsParser {
             throw new CliUsageException("缺少提示词内容，或使用 --file 指定要附加的文件");
         }
         return new CliRunOptions(server, model, agent, sessionId, continueLast, fork, files,
-            format, auto, archived, dir, title, permissions, help, prompt);
+            format, auto, archived, dir, title, permissions, help, prompt, transport);
     }
 
     private static void rejectInlineValue(String name, String inlineValue) {

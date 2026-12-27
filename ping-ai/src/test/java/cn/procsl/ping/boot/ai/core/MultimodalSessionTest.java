@@ -1,4 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
+
+import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.model.ChatClientFactory;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
@@ -131,7 +133,7 @@ class MultimodalSessionTest {
             .build();
         ChatClientFactory factory = new ChatClientFactory(
             model, null, sessions, toolManager, List.of(TestToolProvider.provider()));
-        return new SessionManager(sessions, turns, factory, null, null, null, files);
+        return TestSessionManagers.create(sessions, turns, factory, null, null, null, files);
     }
 
     private static ChatModel recordingModel(List<Prompt> prompts) {

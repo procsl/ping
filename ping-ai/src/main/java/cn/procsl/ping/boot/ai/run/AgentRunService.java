@@ -129,27 +129,15 @@ public class AgentRunService {
         }
 
         String targetId = session.id();
-        if (command.permissions() != null && !command.permissions().isEmpty()
-                && (!created || Boolean.TRUE.equals(command.fork()))) {
-            List<PermissionRule> merged = new ArrayList<>(sessions.sessionPermissionRules(targetId));
-            merged.addAll(command.permissions());
-            sessions.updatePermissionRules(targetId, merged);
-        }
         sessions.updateRunConfig(targetId, command.agentId(), command.modelId(),
             command.modelName(), command.archived());
         return new PreparedRun(sessions.findSession(targetId), command, created, forkedFrom);
     }
 
     private Session createSessionFor(RunCommand command) {
-        Map<String, Object> inherited = new LinkedHashMap<>();
-        if (command.modelId() != null) {
-            inherited.put(SessionManager.MODEL_ID_METADATA, String.valueOf(command.modelId()));
-        }
-        if (command.modelName() != null && !command.modelName().isBlank()) {
-            inherited.put(SessionManager.MODEL_NAME_METADATA, command.modelName().trim());
-        }
-        return sessions.createSession(command.title(), command.agentId(), null, inherited,
-            command.permissions(), command.archived());
+        return sessions.create(new cn.procsl.ping.boot.ai.session.SessionCreateCommand(
+            command.title(), command.agentId(), null, command.modelId(),
+            command.modelName(), null, null, null, null, command.archived()));
     }
 
     private RunResult executePrepared(PreparedRun prepared, Consumer<StreamEvent> rawListener) {
@@ -173,8 +161,8 @@ public class AgentRunService {
         for (int round = 0; ; round++) {
             RoundCapture capture = new RoundCapture(textBuffer);
             Flux<StreamEvent> turn = round == 0
-                ? sessions.chat(sessionId, command.text(), command.fileIds(), command.modelFileIds())
-                : sessions.decide(sessionId, questionId, nextDecisions);
+                ? sessions.chat(sessionId, command.text(), command.fileIds(), command.modelFileIds(), command.permissions())
+                : sessions.decide(sessionId, questionId, nextDecisions, command.permissions());
             boolean threwSignal = false;
             try {
                 turn.doOnNext(event -> {
@@ -184,8 +172,9 @@ public class AgentRunService {
             } catch (RuntimeException error) {
                 threwSignal = true;
                 ServiceException serviceError = SessionManager.toServiceException(error, sessionId);
-                errorCode = serviceError.getCode() == null ? "AGENT_ERROR" : serviceError.getCode();
-                errorMessage = serviceError.getMessage() == null
+                errorCode = serviceError == null || serviceError.getCode() == null
+                    ? "AGENT_ERROR" : serviceError.getCode();
+                errorMessage = serviceError == null || serviceError.getMessage() == null
                     ? "执行失败" : serviceError.getMessage();
             }
 
@@ -250,7 +239,8 @@ public class AgentRunService {
                                                            RunCommand command,
                                                            String sessionId) {
         ToolPermissionPolicy policy = permissionRules.policyForSession(
-            sessions.findSession(sessionId), List.of());
+            sessions.findSession(sessionId),
+            command.permissions() == null ? List.of() : command.permissions());
         List<ToolDecision> decisions = new ArrayList<>();
         for (Map<String, Object> call : calls) {
             if (!Boolean.TRUE.equals(call.get("awaiting_decision"))) {

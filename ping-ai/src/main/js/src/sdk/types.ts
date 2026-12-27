@@ -35,10 +35,17 @@ export type InboxItem = {
     id: string;
     text: string;
     delivery: "queue" | "steer";
+    status?: string;
     attachments?: FileAttachment[];
     fileIds?: string[];
     modelFileIds?: string[];
     createdAt?: string;
+};
+
+export type PermissionRuleInput = {
+    tool: string;
+    resource: string;
+    effect: string;
 };
 
 export type ChatMessage = {
@@ -94,6 +101,9 @@ export type SessionView = {
     archived?: boolean;
     createdAt: string;
     expiresAt: string | null;
+    status?: string;
+    stopReason?: string | null;
+    pendingApproval?: PendingApproval | null;
 };
 
 export type SessionUpdateInput = {
@@ -104,6 +114,9 @@ export type SessionUpdateInput = {
     reasoningEffort?: string | null;
     toolConfirmations?: Record<string, boolean> | null;
     archived?: boolean;
+    cancel?: boolean;
+    userMessageIndex?: number;
+    generateTitle?: boolean;
 };
 
 export type ModelConfigView = {
@@ -203,6 +216,7 @@ export type SessionState = {
     status: string;
     stopReason?: string | null;
     pendingApproval?: PendingApproval | null;
+    title?: string | null;
 };
 
 export type ToolCallView = {
@@ -226,6 +240,8 @@ export type MessagePartView =
 export type MessageView = {
     id?: string;
     type: string;
+    status?: string;
+    deliveryStatus?: string | null;
     text: string;
     reasoning?: string;
     interrupted?: boolean;
@@ -247,4 +263,5 @@ export type StreamEvent =
     | { type: "llm.done"; reason: string; usage?: Usage }
     | { type: "llm.error"; code?: string; message: string }
     | { type: "inbox.changed" }
+    | { type: "message.queued" }
     | { type: "inbox.steered"; item: InboxItem };

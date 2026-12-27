@@ -35,6 +35,8 @@ export function parseStreamEvent(raw: unknown): StreamEvent | null {
             return parseError(payload);
         case "inbox.changed":
             return {type: "inbox.changed"};
+        case "message.queued":
+            return {type: "message.queued"};
         case "inbox.steered": {
             const item = parseInboxItem(payload.item);
             return item ? {type: "inbox.steered", item} : null;

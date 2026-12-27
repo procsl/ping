@@ -3,7 +3,7 @@ import type {
     CompleteAttachment,
     PendingAttachment,
 } from "@assistant-ui/react";
-import type {FileApi, UploadedFile} from "./file-api";
+import type {FileApi, UploadedFile} from "../sdk/file-api";
 import {MEDIA_FILE_ACCEPT, extractVideoFrameFiles, isVideoMedia, needsAudioTranscode, transcodeAudioToWavFile} from "./media-prepare";
 
 export {MEDIA_FILE_ACCEPT};

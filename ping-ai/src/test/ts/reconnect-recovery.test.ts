@@ -240,30 +240,29 @@ function createApi(overrides: Partial<SessionApi>): SessionApi {
         }),
         findSession: async () => ({id: "s1", title: "新会话", agentId: null, createdAt: "", expiresAt: null}),
         deleteSession: async () => undefined,
-        branchSession: async () => ({id: "b1", title: "分支", agentId: null, createdAt: "", expiresAt: null}),
-        rewindSession: async () => undefined,
         state: async () => ({status: "IDLE"}),
         findMessages: async () => [],
+        reorderMessages: async () => [],
+        updateMessageStatus: async () => [],
+        removeMessage: async () => [],
         ...overrides,
     };
 }
 
-test("会话流中断后通过 /resume 按 offset 续传，不重复拼接也不重发消息", async () => {
+test("会话流中断后直接通过消息与状态查询恢复，不调 /resume 也不重发消息", async () => {
     const paths: string[] = [];
-    let resumeOffset: unknown;
-    const channel = channelOf((path, body) => {
+    let stateCalls = 0;
+    const channel = channelOf((path) => {
         paths.push(path);
-        if (path.endsWith("/resume")) {
-            resumeOffset = (body as {offset: number}).offset;
-            return streamFrames([
-                textEvent("世界"),
-                {type: "llm.done", payload: {reason: "stop"}},
-            ]);
-        }
         return streamFrames([textEvent("你好")], new Error("WebSocket 已关闭"));
     });
     const api = createApi({
-        state: async () => ({status: "IDLE", stopReason: "END_TURN"}),
+        state: async () => {
+            stateCalls++;
+            return stateCalls === 1
+                ? {status: "IDLE"}
+                : {status: "IDLE", stopReason: "END_TURN"};
+        },
         findMessages: async () => [
             {type: "user", text: "测试"},
             {type: "assistant", text: "你好世界", parts: [{type: "text", text: "你好世界"}]},
@@ -273,11 +272,7 @@ test("会话流中断后通过 /resume 按 offset 续传，不重复拼接也不
 
     try {
         await manager.chat("s1", "测试");
-        assert.deepEqual(paths, [
-            "/v1/ai/sessions/s1/messages",
-            "/v1/ai/sessions/s1/resume",
-        ]);
-        assert.equal(resumeOffset, 1);
+        assert.deepEqual(paths, ["/v1/ai/sessions/s1/messages"]);
         const snapshot = manager.getSnapshot();
         assert.equal(snapshot.reconnecting, false);
         assert.equal(snapshot.running, false);
@@ -543,21 +538,9 @@ test("连接未稳定前不清零退避计数，稳定后才清零", async () =>
     }
 });
 
-test("自动恢复超时后暴露 canResume，手动 resumeRun 从断点回放恢复", async () => {
+test("自动恢复超时后暴露 canResume，手动 resumeRun 通过消息查询恢复", async () => {
     let serverAvailable = false;
-    const channel = channelOf(path => {
-        if (!serverAvailable) {
-            return streamFrames([textEvent("前段")], new Error("网络中断"));
-        }
-        if (path.endsWith("/resume")) {
-            return streamFrames([
-                textEvent("前段"),
-                textEvent("后段"),
-                {type: "llm.done", payload: {reason: "stop"}},
-            ]);
-        }
-        return streamFrames([]);
-    });
+    const channel = channelOf(() => streamFrames([textEvent("前段")], new Error("网络中断")));
     const api = createApi({
         state: async () => serverAvailable
             ? {status: "IDLE", stopReason: "END_TURN"}
@@ -672,7 +655,7 @@ test("assistant-ui 0.16 新 API 在运行时上下文正常渲染与取 composer
 });
 
 test("媒体附件适配器上传状态一致，send 返回文件表 ID，remove 清理未发送文件", async () => {
-    const {createMediaAttachmentAdapter} = await import("../../main/js/src/sdk/attachment-adapter");
+    const {createMediaAttachmentAdapter} = await import("../../main/js/src/adapters/attachment-adapter");
     const removed: string[] = [];
     let failUpload = false;
     const uploaded = {
@@ -744,7 +727,10 @@ test("SessionManager.chat 发送 file_ids 并保留乐观附件展示", async ()
         await manager.chat("s1", "", ["file-1"], [
             {id: "file-1", name: "a.png", contentType: "image/png", size: 100},
         ]);
-        assert.deepEqual(bodies, [{text: "", file_ids: ["file-1"]}]);
+        assert.equal(bodies.length, 1);
+        const {client_message_id: cmid, ...restBody} = bodies[0] as Record<string, unknown>;
+        assert.equal(typeof cmid, "string");
+        assert.deepEqual(restBody, {text: "", file_ids: ["file-1"]});
         const user = manager.getSnapshot().messages.find(m => m.role === "user");
         assert.equal(user?.attachments?.[0]?.id, "file-1");
     } finally {
@@ -792,9 +778,10 @@ test("session-api Cloud 会话资源支持部分更新与显式 null 清除并�
 
 test("thread-list-adapter 全量走 Cloud 资源接口：分页游标、initialize 草稿配置、rename 与 generateTitle", async () => {
     const {createSessionApi} = await import("../../main/js/src/sdk/session-api");
-    const {createThreadListAdapter} = await import("../../main/js/src/sdk/thread-list-adapter");
+    const {createThreadListAdapter} = await import("../../main/js/src/adapters/thread-list-adapter");
     const {AssistantMessageStream} = await import("assistant-stream");
     const calls: Array<{url: string; method: string; body?: Record<string, unknown>}> = [];
+    let s1Title = "新会话";
 
     const baseWire = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
         id, title, agent_id: 1, model_id: null, model_name: null, reasoning_effort: null,
@@ -809,7 +796,7 @@ test("thread-list-adapter 全量走 Cloud 资源接口：分页游标、initiali
         if (url.startsWith("/v1/ai/sessions?")) {
             const items = url.includes("offset=2")
                 ? [baseWire("s3", "第三页会话")]
-                : [baseWire("s1", "新会话"), baseWire("s2", "已命名", {archived: true})];
+                : [baseWire("s1", s1Title), baseWire("s2", "已命名", {archived: true})];
             return new Response(JSON.stringify({total: 51, items}),
                 {status: 200, headers: {"Content-Type": "application/json"}});
         }
@@ -819,13 +806,14 @@ test("thread-list-adapter 全量走 Cloud 资源接口：分页游标、initiali
                 model_name: body?.model_name, reasoning_effort: body?.reasoning_effort,
             })), {status: 201, headers: {"Content-Type": "application/json"}});
         }
-        if (url.endsWith("/title/generate") && method === "POST") {
-            return new Response(JSON.stringify(baseWire("s1", "自动生成的标题")),
-                {status: 200, headers: {"Content-Type": "application/json"}});
-        }
         if (url.includes("/v1/ai/sessions/") && method === "PUT") {
             const id = url.split("/").pop()!;
-            return new Response(JSON.stringify(baseWire(id, (body?.title as string) ?? "新标题", {
+            if (body?.generate_title === true) {
+                s1Title = "自动生成的标题";
+            } else if (typeof body?.title === "string") {
+                s1Title = body.title;
+            }
+            return new Response(JSON.stringify(baseWire(id, s1Title, {
                 ...(body ?? {}),
             })), {status: 200, headers: {"Content-Type": "application/json"}});
         }
@@ -1111,7 +1099,7 @@ test("工具媒体标签解析提取 file_id 与预览地址并清理原文", as
 
 test("音频 WAV 编码与非原生音频/视频识别为模型预处理提供纯函数保障", async () => {
     const {encodeMonoWavPcm16, resampleToMono, needsAudioTranscode, isNativeModelAudio, isVideoMedia} =
-        await import("../../main/js/src/sdk/media-prepare");
+        await import("../../main/js/src/adapters/media-prepare");
     const avg = resampleToMono([new Float32Array([1, 3]), new Float32Array([3, 1])], 16000, 16000);
     assert.deepEqual(Array.from(avg), [2, 2]);
     const mono = resampleToMono([new Float32Array([0, 2, 4, 6])], 4, 2);
@@ -1155,34 +1143,39 @@ test("收件箱 InboxItem 与流式 inbox.steered 事件解析为驼峰结构", 
 
 test("SessionManager 收件箱操作与快照 inbox 同步（含 undo 取回条目）", async () => {
     const {SessionManager} = await import("../../main/js/src/sdk/session-manager");
-    let current = [{id: "i1", text: "排1", delivery: "queue"}, {id: "i2", text: "排2", delivery: "queue"}];
+    let current: MessageView[] = [
+        {id: "i1", type: "user", text: "排1", status: "queued", deliveryStatus: "queue"},
+        {id: "i2", type: "user", text: "排2", status: "queued", deliveryStatus: "queue"},
+    ];
     const actions: unknown[] = [];
     const api = {
-        findMessages: async () => [],
+        findMessages: async () => [...current],
         state: async () => ({status: "IDLE", stopReason: null, pendingApproval: null}),
-        inbox: async () => [...current],
-        addInbox: async (_sid: string, body: {text: string}) => {
-            current = [...current, {id: "i3", text: body.text, delivery: "queue"}];
+        removeMessage: async (_sid: string, messageId: string) => {
+            actions.push({messageId, op: "remove"});
+            current = current.filter(item => item.id !== messageId);
             return [...current];
         },
-        inboxAction: async (_sid: string, body: {itemId: string; action: string}) => {
-            actions.push(body);
-            current = current.filter(item => item.id !== body.itemId);
-            return [...current];
-        },
+        updateMessageStatus: async () => [...current],
+        reorderMessages: async () => [...current],
     };
     const channel = {
         open: async () => undefined,
         close: () => undefined,
         onConnectionChange: () => () => undefined,
         request: async () => undefined,
-        async *stream() { /* empty */ },
+        async *stream(_method: string, _path: string, body: unknown) {
+            const text = (body as {text: string}).text;
+            current = [...current, {id: "i3", type: "user", text, status: "queued", deliveryStatus: "queue"}];
+            yield {responseId: "r1", path: "/p", headers: {is_final: false, status_code: 206}, body: {type: "message.queued", payload: {}}};
+            yield {responseId: "r1", path: "/p", headers: {is_final: true, status_code: 200}, body: null};
+        },
     };
     const manager = new SessionManager({api: api as never, channel: channel as never, reconnectIntervalMs: 5});
     try {
         await manager.loadSession("s1");
-        await new Promise(r => setTimeout(r, 20));
         assert.equal(manager.getSnapshot().inbox.length, 2);
+        assert.equal(manager.getSnapshot().messages.length, 0, "queued 消息不重复进聊天正文");
 
         await manager.queueOrSteer("s1", "排3", [], undefined, "queue");
         assert.equal(manager.getSnapshot().inbox.length, 3);
@@ -1190,25 +1183,21 @@ test("SessionManager 收件箱操作与快照 inbox 同步（含 undo 取回条�
         const undone = await manager.inboxAction("i1", "undo");
         assert.equal(undone?.text, "排1");
         assert.equal(manager.getSnapshot().inbox.some(i => i.id === "i1"), false);
-        assert.deepEqual(actions[0], {itemId: "i1", action: "undo", orderedIds: undefined});
+        assert.deepEqual(actions[0], {messageId: "i1", op: "remove"});
     } finally {
         manager.close();
     }
 });
 
-test("cancel 失败时不伪造已取消状态并从 HTTP 对账恢复", async () => {
-    const base = channelOf(() => streamFrames([]));
-    const channel: Channel = {
-        ...base,
-        open: async () => undefined,
-        request: async (_method, path) => {
-            if (path.endsWith("/cancel")) {
+test("cancel 失败时不伪造已取消状态并从消息状态对账恢复", async () => {
+    const channel = channelOf(() => streamFrames([]));
+    const api = createApi({
+        updateSession: async (_id: string, patch: {cancel?: boolean}) => {
+            if (patch.cancel) {
                 throw new ChannelResponseError(409, "当前会话正在等待审批", "APPROVAL_PENDING");
             }
-            return {};
+            return {id: "s1", title: "问题", agentId: null, createdAt: "", expiresAt: null};
         },
-    };
-    const api = createApi({
         state: async () => ({status: "IDLE", stopReason: "END_TURN"}),
         findMessages: async () => [
             {id: "u1", type: "user", text: "问题"},
@@ -1236,7 +1225,7 @@ test("branch 等待接口返回期间切换会话不会强制跳回旧会话", a
         findMessages: async (id: string) => id === "s1"
             ? [{id: "u1", type: "user", text: "第一问"}] as MessageView[]
             : [{id: "u2", type: "user", text: "另一会话"}] as MessageView[],
-        branchSession: async () => {
+        createSession: async () => {
             await gate;
             return {id: "b1", title: "分支", agentId: null, createdAt: "", expiresAt: null};
         },
@@ -1263,8 +1252,8 @@ test("4xx 业务拒绝清理未落库乐观 user，网络未确认恢复按服�
     const api = createApi({
         state: async () => ({status: "IDLE"}),
         findMessages: async () => [{id: "u0", type: "user", text: "已落库"}] as MessageView[],
-        branchSession: async (_id, index) => {
-            branchIndexes.push(index);
+        createSession: async (input) => {
+            branchIndexes.push(input?.userMessageIndex ?? -1);
             return {id: "b1", title: "分支", agentId: null, createdAt: "", expiresAt: null};
         },
     });
@@ -1305,27 +1294,21 @@ test("4xx 业务拒绝清理未落库乐观 user，网络未确认恢复按服�
     }
 });
 
-test("恢复时 /resume 返回非 409 的 4xx 立即失败而不重试 60 秒", async () => {
-    let resumeCalls = 0;
-    const channel = channelOf(path => {
-        if (path.endsWith("/resume")) {
-            resumeCalls++;
-            return (async function* () {
-                yield {
-                    responseId: "r1", path, headers: {status_code: 404, is_final: true},
-                    body: {error_code: "SESSION_NOT_FOUND", error_message: "会话不存在"},
-                };
-            })();
-        }
-        return streamFrames([textEvent("半截")], new Error("连接断开"));
+test("恢复时消息查询返回非 409 的 4xx 立即失败而不重试 60 秒", async () => {
+    let stateCalls = 0;
+    const channel = channelOf(() => streamFrames([textEvent("半截")], new Error("连接断开")));
+    const api = createApi({
+        state: async () => {
+            stateCalls++;
+            throw new ChannelResponseError(404, "会话不存在", "SESSION_NOT_FOUND");
+        },
     });
-    const api = createApi({state: async () => ({status: "RUNNING"})});
     const manager = new SessionManager({api, channel, reconnectIntervalMs: 5, recoveryTimeoutMs: 60000});
     const started = Date.now();
     try {
         await manager.chat("s1", "问题");
         assert.ok(Date.now() - started < 2000);
-        assert.equal(resumeCalls, 1);
+        assert.equal(stateCalls, 1);
         assert.equal(manager.getSnapshot().running, false);
         assert.ok(manager.getSnapshot().messages.some(m => m.role === "error" && m.text === "会话不存在"));
     } finally {
@@ -1333,35 +1316,55 @@ test("恢复时 /resume 返回非 409 的 4xx 立即失败而不重试 60 秒", 
     }
 });
 
-test("运行中重入 chat 被拒绝且不改变 generation 与首轮流", async () => {
+test("运行中重入 chat 自动按排队处理且不打断首轮流", async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => {
         release = resolve;
     });
     let firstSent = false;
-    const channel = channelOf(path => (async function* () {
-        if (path.endsWith("/messages")) {
+    let messageCalls = 0;
+    const channel = channelOf((_path, _body) => (async function* () {
+        messageCalls++;
+        const currentCall = messageCalls;
+        if (currentCall > 1) {
             yield {
-                responseId: "r1", path, headers: {status_code: 206, is_final: false},
-                body: textEvent("第一"),
-            };
-            firstSent = true;
-            await gate;
-            yield {
-                responseId: "r1", path, headers: {status_code: 206, is_final: false},
-                body: {type: "llm.done", payload: {reason: "stop"}},
+                responseId: "q1", path: "/messages",
+                headers: {status_code: 206, is_final: false},
+                body: {type: "message.queued", payload: {}},
             };
             yield {
-                responseId: "r1", path, headers: {status_code: 200, is_final: true}, body: null,
+                responseId: "q1", path: "/messages",
+                headers: {status_code: 200, is_final: true}, body: null,
             };
+            return;
         }
+        yield {
+            responseId: "r1", path: "/messages",
+            headers: {status_code: 206, is_final: false},
+            body: textEvent("第一"),
+        };
+        firstSent = true;
+        await gate;
+        yield {
+            responseId: "r1", path: "/messages", headers: {status_code: 206, is_final: false},
+            body: {type: "llm.done", payload: {reason: "stop"}},
+        };
+        yield {
+            responseId: "r1", path: "/messages", headers: {status_code: 200, is_final: true}, body: null,
+        };
     })());
-    const manager = new SessionManager({api: createApi({}), channel, reconnectIntervalMs: 5});
+    const api = createApi({
+        findMessages: async () => [
+            {id: "q2", type: "user", text: "第二条", status: "queued", deliveryStatus: "queue"},
+        ] as MessageView[],
+    });
+    const manager = new SessionManager({api, channel, reconnectIntervalMs: 5});
     try {
         const first = manager.chat("s1", "首条");
         await waitFor(() => firstSent);
-        await assert.rejects(manager.chat("s1", "第二条"), /正在运行/);
-        assert.equal(manager.getSnapshot().messages.filter(m => m.role === "user").length, 1);
+        await manager.chat("s1", "第二条");
+        assert.equal(manager.getSnapshot().inbox.length, 1);
+        assert.equal(manager.getSnapshot().inbox[0].text, "第二条");
         assert.equal(manager.getSnapshot().running, true);
         release();
         await first;
@@ -1369,6 +1372,29 @@ test("运行中重入 chat 被拒绝且不改变 generation 与首轮流", async
         assert.equal(manager.getSnapshot().messages.find(m => m.role === "assistant")?.text, "第一");
     } finally {
         release();
+        manager.close();
+    }
+});
+
+test("发送接口返回 message.queued 时清理乐观占位并从 messages status 同步队列", async () => {
+    const channel = channelOf(() => streamFrames([
+        {type: "message.queued", payload: {status: "queued"}},
+    ]));
+    const api = createApi({
+        state: async () => ({status: "RUNNING"}),
+        findMessages: async () => [
+            {id: "q9", type: "user", text: "自动排队", status: "queued", deliveryStatus: "queue"},
+        ] as MessageView[],
+    });
+    const manager = new SessionManager({api, channel, reconnectIntervalMs: 5, pollIntervalMs: 50});
+    try {
+        await manager.chat("s1", "自动排队");
+        const snapshot = manager.getSnapshot();
+        assert.equal(snapshot.inbox.length, 1);
+        assert.equal(snapshot.inbox[0].text, "自动排队");
+        assert.equal(snapshot.messages.filter(m => m.role === "assistant").length, 0, "不残留空的乐观 assistant 占位");
+        assert.equal(snapshot.running, true);
+    } finally {
         manager.close();
     }
 });
@@ -1416,7 +1442,7 @@ test("纯函数合并：重复 tool_call 原位保留结果、同名无 id 工�
 });
 
 test("附件元数据读取与 modelFileIds-only 空消息校验与后端一致", async () => {
-    const {readAttachmentModelMeta} = await import("../../main/js/src/sdk/attachment-adapter");
+    const {readAttachmentModelMeta} = await import("../../main/js/src/adapters/attachment-adapter");
     assert.deepEqual(readAttachmentModelMeta({size: 12}, "f1"), {size: 12, modelFileIds: ["f1"]});
     assert.deepEqual(readAttachmentModelMeta({size: 3, modelFileIds: ["d1", "d2"]}, "f1"),
         {size: 3, modelFileIds: ["d1", "d2"]});
@@ -1435,7 +1461,9 @@ test("附件元数据读取与 modelFileIds-only 空消息校验与后端一致"
     const manager = new SessionManager({api: createApi({}), channel});
     try {
         await manager.chat("s1", "", [], [], ["derived-1"]);
-        assert.deepEqual(sentBody, {text: "", model_file_ids: ["derived-1"]});
+        const {client_message_id: cmid, ...restBody} = sentBody as Record<string, unknown>;
+        assert.equal(typeof cmid, "string");
+        assert.deepEqual(restBody, {text: "", model_file_ids: ["derived-1"]});
     } finally {
         manager.close();
     }
@@ -1443,7 +1471,7 @@ test("附件元数据读取与 modelFileIds-only 空消息校验与后端一致"
 
 test("附件上传/预处理未完成时处于 running 状态并禁止发送判断", async () => {
     const {createMediaAttachmentAdapter, hasUploadingAttachment} =
-        await import("../../main/js/src/sdk/attachment-adapter");
+        await import("../../main/js/src/adapters/attachment-adapter");
     let releaseUpload!: (value: unknown) => void;
     const uploadGate = new Promise(resolve => { releaseUpload = resolve; });
     const fakeApi = {

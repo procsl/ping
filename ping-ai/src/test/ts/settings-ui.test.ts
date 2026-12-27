@@ -8,7 +8,7 @@ import {
 import {createConfigApi} from "../../main/js/src/sdk/config-api";
 import {createSettingsApi} from "../../main/js/src/sdk/settings-api";
 import {createSessionApi} from "../../main/js/src/sdk/session-api";
-import {createThreadListAdapter} from "../../main/js/src/sdk/thread-list-adapter";
+import {createThreadListAdapter} from "../../main/js/src/adapters/thread-list-adapter";
 import type {SessionApi} from "../../main/js/src/sdk/session-api";
 import type {ToolConfigView} from "../../main/js/src/sdk/types";
 import {

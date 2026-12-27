@@ -48,6 +48,9 @@ export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage
     };
 
     for (const item of items) {
+        if (item.deliveryStatus != null) {
+            continue;
+        }
         if (item.type === "user") {
             applyPendingUsage();
             stampDuration();
