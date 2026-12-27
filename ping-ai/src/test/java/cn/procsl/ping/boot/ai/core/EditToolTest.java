@@ -1,5 +1,5 @@
 package cn.procsl.ping.boot.ai.core;
-import cn.procsl.ping.boot.ai.tool.builtin.EditTool;
+import cn.procsl.ping.boot.ai.tool.EditTool;
 import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
 
 import org.junit.jupiter.api.DisplayName;

@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.config;
 
-import cn.procsl.ping.boot.ai.tool.builtin.ReadTool;
+import cn.procsl.ping.boot.ai.tool.ReadTool;
 import org.junit.jupiter.api.Test;
 import org.springframework.aot.hint.RuntimeHints;
 

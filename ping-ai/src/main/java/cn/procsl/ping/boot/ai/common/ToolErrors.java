@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.ai.tool;
+package cn.procsl.ping.boot.ai.common;
 
 import org.springframework.ai.tool.execution.ToolExecutionException;
 

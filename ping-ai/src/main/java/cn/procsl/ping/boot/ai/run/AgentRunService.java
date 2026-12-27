@@ -1,28 +1,32 @@
 package cn.procsl.ping.boot.ai.run;
-import cn.procsl.ping.boot.ai.turn.ToolDecision;
 
-import cn.procsl.ping.boot.ai.session.SessionManager;import cn.procsl.ping.boot.ai.stream.EventMapper;
-import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 import cn.procsl.ping.boot.ai.permission.PermissionEffect;
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
-import cn.procsl.ping.boot.ai.permission.PermissionRuleService;
 import cn.procsl.ping.boot.ai.permission.ToolPermissionPolicy;
-import cn.procsl.ping.boot.ai.common.ServiceException;
-
-import org.springframework.ai.session.Session;
+import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.session.SessionManager.CreateCommand;
+import cn.procsl.ping.boot.ai.session.SessionManager.Field;
+import cn.procsl.ping.boot.ai.session.SessionManager.Projection;
+import cn.procsl.ping.boot.ai.session.SessionManager.SendCommand;
+import cn.procsl.ping.boot.ai.session.SessionManager.ToolDecision;
+import cn.procsl.ping.boot.ai.session.SessionManager.UpdateCommand;
+import cn.procsl.ping.boot.ai.stream.EventMapper;
+import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.tool.ToolSettingService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/** 非交互运行的统一编排核心：会话准备、审批策略决策与回合循环全部收敛在这里。 */
 @Service
 public class AgentRunService {
 
@@ -40,18 +44,18 @@ public class AgentRunService {
         "非交互运行未开启 auto，已自动拒绝需要确认的工具调用";
 
     private final SessionManager sessions;
-    private final PermissionRuleService permissionRules;
+    private final ToolSettingService toolSettings;
     private final Duration turnTimeout;
 
     @Autowired
-    public AgentRunService(SessionManager sessions, PermissionRuleService permissionRules) {
-        this(sessions, permissionRules, DEFAULT_TURN_TIMEOUT);
+    public AgentRunService(SessionManager sessions, ToolSettingService toolSettings) {
+        this(sessions, toolSettings, DEFAULT_TURN_TIMEOUT);
     }
 
-    public AgentRunService(SessionManager sessions, PermissionRuleService permissionRules,
+    public AgentRunService(SessionManager sessions, ToolSettingService toolSettings,
                            Duration turnTimeout) {
         this.sessions = Objects.requireNonNull(sessions, "sessions 不能为空");
-        this.permissionRules = Objects.requireNonNull(permissionRules, "permissionRules 不能为空");
+        this.toolSettings = Objects.requireNonNull(toolSettings, "toolSettings 不能为空");
         this.turnTimeout = Objects.requireNonNull(turnTimeout, "turnTimeout 不能为空");
     }
 
@@ -62,7 +66,7 @@ public class AgentRunService {
     public Flux<StreamEvent> runStream(RunCommand command) {
         PreparedRun prepared = prepare(command);
         return Flux.<StreamEvent>push(emitter -> {
-            emitter.onCancel(() -> cancelQuietly(prepared.session().id()));
+            emitter.onCancel(() -> cancelQuietly(prepared.sessionId()));
             Thread.startVirtualThread(() -> {
                 try {
                     executePrepared(prepared, event -> {
@@ -80,14 +84,6 @@ public class AgentRunService {
                 }
             });
         });
-    }
-
-    private void cancelQuietly(String sessionId) {
-        try {
-            sessions.cancel(sessionId);
-        } catch (RuntimeException ignored) {
-            // 取消接口在回合已结束或等待审批时会拒绝，无需向上抛出
-        }
     }
 
     public PreparedRun prepare(RunCommand command) {
@@ -110,44 +106,58 @@ public class AgentRunService {
             throw invalid("text 和 file_ids 不能同时为空");
         }
 
-        Session session = null;
+        String existingId = null;
+        if (hasSessionId) {
+            existingId = sessions.get(sessionId.trim(), Projection.RUNTIME).id();
+        } else if (cont) {
+            existingId = sessions.latest(Boolean.TRUE.equals(command.archived()))
+                .map(SessionManager.SessionView::id).orElse(null);
+        }
+
+        String targetId;
         String forkedFrom = null;
         boolean created = false;
-        if (hasSessionId) {
-            session = sessions.findSession(sessionId.trim());
-        } else if (cont) {
-            session = sessions.findLatestAgentSession(Boolean.TRUE.equals(command.archived()));
-        }
-
-        if (session != null && fork) {
-            forkedFrom = session.id();
-            session = sessions.fork(session.id());
+        if (existingId != null && fork) {
+            forkedFrom = existingId;
+            targetId = sessions.create(CreateCommand.fork(existingId, null)).id();
             created = true;
-        } else if (session == null) {
-            session = createSessionFor(command);
+        } else if (existingId != null) {
+            targetId = existingId;
+        } else {
+            targetId = sessions.create(new CreateCommand(command.title(), command.agentId(), null,
+                command.modelId(), command.modelName(), null, null, null, null, command.archived())).id();
             created = true;
         }
-
-        String targetId = session.id();
-        sessions.updateRunConfig(targetId, command.agentId(), command.modelId(),
-            command.modelName(), command.archived());
-        return new PreparedRun(sessions.findSession(targetId), command, created, forkedFrom);
+        applyRunConfig(targetId, command);
+        return new PreparedRun(targetId, command, created, forkedFrom);
     }
 
-    private Session createSessionFor(RunCommand command) {
-        return sessions.create(new cn.procsl.ping.boot.ai.session.SessionCreateCommand(
-            command.title(), command.agentId(), null, command.modelId(),
-            command.modelName(), null, null, null, null, command.archived()));
+    private void applyRunConfig(String sessionId, RunCommand command) {
+        EnumSet<Field> provided = EnumSet.noneOf(Field.class);
+        if (command.agentId() != null) provided.add(Field.AGENT_ID);
+        if (command.modelId() != null) provided.add(Field.MODEL_ID);
+        if (command.modelName() != null && !command.modelName().isBlank()) provided.add(Field.MODEL_NAME);
+        if (command.archived() != null) provided.add(Field.ARCHIVED);
+        if (provided.isEmpty()) {
+            return;
+        }
+        sessions.update(sessionId, new UpdateCommand(provided, null, command.agentId(), command.modelId(),
+            command.modelName(), null, null, command.archived(), null, false, null, false));
+    }
+
+    private void cancelQuietly(String sessionId) {
+        try {
+            sessions.update(sessionId, UpdateCommand.cancelAction());
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private RunResult executePrepared(PreparedRun prepared, Consumer<StreamEvent> rawListener) {
         Consumer<StreamEvent> listener = rawListener == null ? event -> { } : rawListener;
         RunCommand command = prepared.command();
-        String sessionId = prepared.session().id();
+        String sessionId = prepared.sessionId();
         listener.accept(StreamEvent.of(EVENT_STARTED, payloadMap(
-            "session_id", sessionId,
-            "created", prepared.created(),
-            "forked_from", prepared.forkedFrom())));
+            "session_id", sessionId, "created", prepared.created(), "forked_from", prepared.forkedFrom())));
 
         StringBuilder textBuffer = new StringBuilder();
         String finishReason = null;
@@ -161,8 +171,9 @@ public class AgentRunService {
         for (int round = 0; ; round++) {
             RoundCapture capture = new RoundCapture(textBuffer);
             Flux<StreamEvent> turn = round == 0
-                ? sessions.chat(sessionId, command.text(), command.fileIds(), command.modelFileIds(), command.permissions())
-                : sessions.decide(sessionId, questionId, nextDecisions, command.permissions());
+                ? sessions.send(sessionId, SendCommand.direct(command.text(), command.fileIds(),
+                    command.modelFileIds(), command.permissions()))
+                : sessions.send(sessionId, SendCommand.approve(questionId, nextDecisions, command.permissions()));
             boolean threwSignal = false;
             try {
                 turn.doOnNext(event -> {
@@ -226,20 +237,15 @@ public class AgentRunService {
         RunResult result = new RunResult(sessionId, prepared.created(), prepared.forkedFrom(),
             status, textBuffer.toString(), finishReason, errorCode, errorMessage);
         listener.accept(StreamEvent.of(EVENT_FINISHED, payloadMap(
-            "session_id", result.sessionId(),
-            "status", result.status(),
-            "text", result.text(),
-            "finish_reason", result.finishReason(),
-            "error_code", result.errorCode(),
+            "session_id", result.sessionId(), "status", result.status(), "text", result.text(),
+            "finish_reason", result.finishReason(), "error_code", result.errorCode(),
             "error_message", result.errorMessage())));
         return result;
     }
 
     private List<ToolDecision> decisionsFor(List<Map<String, Object>> calls,
-                                                           RunCommand command,
-                                                           String sessionId) {
-        ToolPermissionPolicy policy = permissionRules.policyForSession(
-            sessions.findSession(sessionId),
+                                            RunCommand command, String sessionId) {
+        ToolPermissionPolicy policy = toolSettings.policyForSession(sessionId,
             command.permissions() == null ? List.of() : command.permissions());
         List<ToolDecision> decisions = new ArrayList<>();
         for (Map<String, Object> call : calls) {
@@ -281,9 +287,7 @@ public class AgentRunService {
     public record RunCommand(String sessionId, Boolean continueSession, Boolean fork,
                              String text, List<String> fileIds, List<String> modelFileIds,
                              Long agentId, Long modelId, String modelName, String title,
-                             Boolean archived, Boolean auto,
-                             List<PermissionRule> permissions) {
-
+                             Boolean archived, Boolean auto, List<PermissionRule> permissions) {
         public RunCommand {
             fileIds = fileIds == null ? List.of() : List.copyOf(fileIds);
             modelFileIds = modelFileIds == null ? List.of() : List.copyOf(modelFileIds);
@@ -291,14 +295,13 @@ public class AgentRunService {
         }
     }
 
-    public record PreparedRun(Session session, RunCommand command,
+    public record PreparedRun(String sessionId, RunCommand command,
                               boolean created, String forkedFrom) {
     }
 
     public record RunResult(String sessionId, boolean created, String forkedFrom,
                             String status, String text, String finishReason,
                             String errorCode, String errorMessage) {
-
         public int exitCode() {
             return STATUS_COMPLETED.equals(status) ? 0 : 1;
         }
@@ -337,9 +340,7 @@ public class AgentRunService {
                     for (Object item : list) {
                         if (item instanceof Map<?, ?> map) {
                             Map<String, Object> row = new LinkedHashMap<>();
-                            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                                row.put(String.valueOf(entry.getKey()), entry.getValue());
-                            }
+                            map.forEach((key, value) -> row.put(String.valueOf(key), value));
                             calls.add(row);
                         }
                     }

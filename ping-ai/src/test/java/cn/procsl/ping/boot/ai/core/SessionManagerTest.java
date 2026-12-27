@@ -2,12 +2,9 @@ package cn.procsl.ping.boot.ai.core;
 
 import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
-import cn.procsl.ping.boot.ai.turn.ToolDecision;
-import cn.procsl.ping.boot.ai.turn.SessionState;
-import cn.procsl.ping.boot.ai.session.HistoryItem;
-import cn.procsl.ping.boot.ai.session.Usage;
+import cn.procsl.ping.boot.ai.session.SessionManager.ToolDecision;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
-import cn.procsl.ping.boot.ai.tool.ToolErrors;
+import cn.procsl.ping.boot.ai.common.ToolErrors;
 import cn.procsl.ping.boot.ai.common.ServiceException;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -92,7 +89,7 @@ class SessionManagerTest {
         model.then(text("你好"));
         SessionManager agent = agent(model);
 
-        List<StreamEvent> chunks = agent.chat("1", "在吗")
+        List<StreamEvent> chunks = agent.send("1", SessionManager.SendCommand.direct("在吗"))
             .collectList()
             .block(TIMEOUT);
 
@@ -126,29 +123,29 @@ class SessionManagerTest {
                 .build()));
         SessionManager agent = agent(model);
 
-        List<StreamEvent> chunks = agent.chat("1", "在吗")
+        List<StreamEvent> chunks = agent.send("1", SessionManager.SendCommand.direct("在吗"))
             .collectList()
             .block(TIMEOUT);
 
         assertNotNull(chunks);
         assertTrue(chunks.stream().anyMatch(event -> "llm.usage".equals(event.type())));
-        Usage usage = usage(agent.findHistory("1"));
+        SessionManager.UsageView usage = usage(agent.messages("1", SessionManager.MessageScope.HISTORY));
         assertEquals(120, usage.promptTokens().intValue());
         assertEquals(30, usage.completionTokens().intValue());
         assertEquals(150, usage.totalTokens().intValue());
 
-        agent.chat("1", "第二问").collectList().block(TIMEOUT);
-        Session branch = agent.branch("1", 1);
-        Usage branchUsage = usage(agent.findHistory(branch.id()));
+        agent.send("1", SessionManager.SendCommand.direct("第二问")).collectList().block(TIMEOUT);
+        var branch = agent.create(SessionManager.CreateCommand.fork("1", 1));
+        SessionManager.UsageView branchUsage = usage(agent.messages(branch.id(), SessionManager.MessageScope.HISTORY));
         assertEquals(120, branchUsage.promptTokens().intValue());
         assertEquals(30, branchUsage.completionTokens().intValue());
         assertEquals(150, branchUsage.totalTokens().intValue());
     }
 
-    private static Usage usage(List<HistoryItem> history) {
+    private static SessionManager.UsageView usage(List<SessionManager.MessageView> history) {
         return history.stream()
-            .filter(HistoryItem::isUsage)
-            .map(HistoryItem::usage)
+            .filter(item -> "usage".equals(item.type()))
+            .map(SessionManager.MessageView::usage)
             .findFirst()
             .orElseThrow();
     }
@@ -161,7 +158,7 @@ class SessionManagerTest {
         model.then(text("时间已获取"));
         SessionManager agent = agent(model);
 
-        List<StreamEvent> paused = agent.chat("1", "现在几点")
+        List<StreamEvent> paused = agent.send("1", SessionManager.SendCommand.direct("现在几点"))
             .collectList()
             .block(TIMEOUT);
 
@@ -172,15 +169,14 @@ class SessionManagerTest {
         assertEquals(StopReason.REQUIRES_ACTION, turns.status("1").stopReason());
         String questionId = (String) paused.get(1).payload().get("question_id");
         assertNotNull(questionId);
-        SessionState state = agent.state("1");
+        var state = agent.get("1", SessionManager.Projection.RUNTIME);
         assertEquals("IDLE", state.status());
         assertEquals("REQUIRES_ACTION", state.stopReason());
         assertNotNull(state.pendingApproval());
         assertEquals(questionId, state.pendingApproval().questionId());
         assertEquals("call-1", state.pendingApproval().toolCalls().get(0).key());
 
-        List<StreamEvent> resumed = agent.decide("1", questionId,
-                List.of(new ToolDecision("call-1", true, null)))
+        List<StreamEvent> resumed = agent.send("1", SessionManager.SendCommand.approve(questionId, List.of(new ToolDecision("call-1", true, null))))
             .collectList()
             .block(TIMEOUT);
 
@@ -203,14 +199,13 @@ class SessionManagerTest {
         model.then(text("已取消"));
         SessionManager agent = agent(model);
 
-        List<StreamEvent> paused = agent.chat("1", "现在几点")
+        List<StreamEvent> paused = agent.send("1", SessionManager.SendCommand.direct("现在几点"))
             .collectList()
             .block(TIMEOUT);
         assertNotNull(paused);
         String questionId = (String) paused.get(1).payload().get("question_id");
 
-        List<StreamEvent> events = agent.decide("1", questionId,
-                List.of(new ToolDecision("call-1", false, "用户拒绝")))
+        List<StreamEvent> events = agent.send("1", SessionManager.SendCommand.approve(questionId, List.of(new ToolDecision("call-1", false, "用户拒绝"))))
             .collectList()
             .block(TIMEOUT);
 
@@ -238,12 +233,11 @@ class SessionManagerTest {
             .toolExecutionExceptionProcessor(ToolErrors::format)
             .maxTotalToolCalls(5)
             .build();
-        SessionManager agent = TestSessionManagers.create(model, sessions, turns, manager,
-            List.of(ToolCallbackProvider.from(ToolCallbacks.from(tool))));
+        SessionManager agent = TestSessionManagers.create(model, sessions, repository, turns, manager, List.of(ToolCallbackProvider.from(ToolCallbacks.from(tool))));
 
         List<StreamEvent> received = new CopyOnWriteArrayList<>();
         CountDownLatch toolCallReceived = new CountDownLatch(1);
-        Disposable subscription = agent.chat("1", "执行阻塞工具")
+        Disposable subscription = agent.send("1", SessionManager.SendCommand.direct("执行阻塞工具"))
             .doOnNext(event -> {
                 received.add(event);
                 if ("llm.tool_call".equals(event.type())) {
@@ -306,7 +300,7 @@ class SessionManagerTest {
         SessionManager agent = agent(model);
 
         java.util.concurrent.CountDownLatch firstChunk = new java.util.concurrent.CountDownLatch(1);
-        agent.chat("1", "开始")
+        agent.send("1", SessionManager.SendCommand.direct("开始"))
             .doOnNext(event -> {
                 if ("llm.text.delta".equals(event.type())) {
                     firstChunk.countDown();
@@ -317,16 +311,16 @@ class SessionManagerTest {
         awaitStatus(status -> status.isRunning());
 
         ServiceException conflict = assertThrows(ServiceException.class,
-            () -> agent.chat("1", "并发"));
+            () -> agent.send("1", SessionManager.SendCommand.direct("并发")));
         assertEquals(409, conflict.getStatusCode());
         assertEquals("AGENT_BUSY", conflict.getCode());
         assertTrue(turns.status("1").isRunning());
 
-        agent.cancel("1");
+        agent.update("1", SessionManager.UpdateCommand.cancelAction());
         awaitStatus(status -> !status.isRunning());
         assertEquals(StopReason.STOPPED, turns.status("1").stopReason());
 
-        List<StreamEvent> chunks = agent.chat("1", "继续")
+        List<StreamEvent> chunks = agent.send("1", SessionManager.SendCommand.direct("继续"))
             .collectList()
             .block(TIMEOUT);
         assertNotNull(chunks);
@@ -341,8 +335,8 @@ class SessionManagerTest {
         int events = sessions.getEvents("1", EventFilter.all()).size();
 
         assertFalse(turns.status("1").isRunning());
-        agent.cancel("1");
-        agent.cancel("1");
+        agent.update("1", SessionManager.UpdateCommand.cancelAction());
+        agent.update("1", SessionManager.UpdateCommand.cancelAction());
         assertFalse(turns.status("1").isRunning());
         assertTrue(sessions.getActiveMessages("1").isEmpty());
         assertEquals(events, sessions.getEvents("1", EventFilter.all()).size());
@@ -357,14 +351,13 @@ class SessionManagerTest {
         SessionManager agent = agent(model,
             List.of(ToolCallbackProvider.from(ToolCallbacks.from(new FailingTool()))));
 
-        List<StreamEvent> paused = agent.chat("1", "调用失败工具")
+        List<StreamEvent> paused = agent.send("1", SessionManager.SendCommand.direct("调用失败工具"))
             .collectList()
             .block(TIMEOUT);
         assertNotNull(paused);
         String questionId = (String) paused.get(1).payload().get("question_id");
 
-        List<StreamEvent> resumed = agent.decide("1", questionId,
-                List.of(new ToolDecision("call-1", true, null)))
+        List<StreamEvent> resumed = agent.send("1", SessionManager.SendCommand.approve(questionId, List.of(new ToolDecision("call-1", true, null))))
             .collectList()
             .block(TIMEOUT);
 
@@ -381,11 +374,11 @@ class SessionManagerTest {
         ScriptedChatModel model = new ScriptedChatModel();
         SessionManager agent = agent(model);
         turns.start("1", null);
-        assertEquals("RUNNING", agent.state("1").status());
+        assertEquals("RUNNING", agent.get("1", SessionManager.Projection.RUNTIME).status());
 
-        agent.cancel("1");
+        agent.update("1", SessionManager.UpdateCommand.cancelAction());
 
-        SessionState state = agent.state("1");
+        var state = agent.get("1", SessionManager.Projection.RUNTIME);
         assertEquals("IDLE", state.status());
         assertEquals("STOPPED", state.stopReason());
         assertFalse(turns.status("1").isRunning());
@@ -398,7 +391,7 @@ class SessionManagerTest {
         model.then(Flux.error(new IllegalStateException("模型失败")));
         SessionManager agent = agent(model);
 
-        List<StreamEvent> events = agent.chat("1", "在吗")
+        List<StreamEvent> events = agent.send("1", SessionManager.SendCommand.direct("在吗"))
             .collectList()
             .block(TIMEOUT);
 
@@ -407,9 +400,9 @@ class SessionManagerTest {
         assertEquals("llm.error", events.get(0).type());
         assertEquals("模型失败", events.get(0).payload().get("message"));
         assertEquals(StopReason.ERROR, turns.status("1").stopReason());
-        List<HistoryItem> history = agent.findHistory("1");
+        List<SessionManager.MessageView> history = agent.messages("1", SessionManager.MessageScope.HISTORY);
         assertTrue(history.stream().anyMatch(item ->
-            item.isError() && "模型失败".equals(item.errorMessage())));
+            "error".equals(item.type()) && "模型失败".equals(item.text())));
     }
 
     @Test
@@ -421,28 +414,28 @@ class SessionManagerTest {
         model.then(text("重新回答"));
         SessionManager agent = agent(model);
 
-        agent.chat("1", "第一问").collectList().block(TIMEOUT);
-        agent.chat("1", "第二问").collectList().block(TIMEOUT);
-        assertEquals(4, agent.findHistory("1").size());
+        agent.send("1", SessionManager.SendCommand.direct("第一问")).collectList().block(TIMEOUT);
+        agent.send("1", SessionManager.SendCommand.direct("第二问")).collectList().block(TIMEOUT);
+        assertEquals(4, agent.messages("1", SessionManager.MessageScope.HISTORY).size());
 
-        var branch = agent.branch("1", 1);
-        List<HistoryItem> branchHistory = agent.findHistory(branch.id());
+        var branch = agent.create(SessionManager.CreateCommand.fork("1", 1));
+        List<SessionManager.MessageView> branchHistory = agent.messages(branch.id(), SessionManager.MessageScope.HISTORY);
         assertEquals(3, branchHistory.size());
-        assertEquals("第一问", branchHistory.get(0).message().getText());
-        assertEquals("第一轮回答", branchHistory.get(1).message().getText());
-        assertEquals("第二问", branchHistory.get(2).message().getText());
+        assertEquals("第一问", branchHistory.get(0).text());
+        assertEquals("第一轮回答", branchHistory.get(1).text());
+        assertEquals("第二问", branchHistory.get(2).text());
         assertEquals("新会话 · 分支",
-            agent.findSession(branch.id()).metadata().get("title"));
+            agent.get(branch.id(), SessionManager.Projection.FULL).title());
 
-        agent.rewind("1", 1);
-        List<HistoryItem> rewound = agent.findHistory("1");
+        agent.update("1", SessionManager.UpdateCommand.rewind(1));
+        List<SessionManager.MessageView> rewound = agent.messages("1", SessionManager.MessageScope.HISTORY);
         assertEquals(2, rewound.size());
-        assertEquals("第一问", rewound.get(0).message().getText());
-        assertEquals("第一轮回答", rewound.get(1).message().getText());
+        assertEquals("第一问", rewound.get(0).text());
+        assertEquals("第一轮回答", rewound.get(1).text());
 
-        agent.chat("1", "重新开始").collectList().block(TIMEOUT);
-        assertEquals(4, agent.findHistory("1").size());
-        assertEquals("重新回答", agent.findHistory("1").get(3).message().getText());
+        agent.send("1", SessionManager.SendCommand.direct("重新开始")).collectList().block(TIMEOUT);
+        assertEquals(4, agent.messages("1", SessionManager.MessageScope.HISTORY).size());
+        assertEquals("重新回答", agent.messages("1", SessionManager.MessageScope.HISTORY).get(3).text());
     }
 
     @Test
@@ -452,12 +445,12 @@ class SessionManagerTest {
         model.then(toolCall("call-1", "sampleTool", "{}"));
         SessionManager agent = agent(model);
 
-        List<StreamEvent> paused = agent.chat("1", "现在几点")
+        List<StreamEvent> paused = agent.send("1", SessionManager.SendCommand.direct("现在几点"))
             .collectList()
             .block(TIMEOUT);
         assertNotNull(paused);
 
-        ServiceException error = assertThrows(ServiceException.class, () -> agent.cancel("1"));
+        ServiceException error = assertThrows(ServiceException.class, () -> agent.update("1", SessionManager.UpdateCommand.cancelAction()));
         assertEquals(409, error.getStatusCode());
         assertEquals("APPROVAL_PENDING", error.getCode());
         assertEquals(StopReason.REQUIRES_ACTION, turns.status("1").stopReason());
@@ -471,7 +464,7 @@ class SessionManagerTest {
         SessionManager agent = agent(model);
         java.util.concurrent.CountDownLatch firstChunk = new java.util.concurrent.CountDownLatch(1);
 
-        agent.chat("1", "开始")
+        agent.send("1", SessionManager.SendCommand.direct("开始"))
             .doOnNext(event -> {
                 if ("llm.text.delta".equals(event.type())) {
                     firstChunk.countDown();
@@ -481,14 +474,14 @@ class SessionManagerTest {
         assertTrue(firstChunk.await(5, java.util.concurrent.TimeUnit.SECONDS));
         awaitStatus(status -> status.isRunning());
 
-        agent.cancel("1");
+        agent.update("1", SessionManager.UpdateCommand.cancelAction());
         awaitStatus(status -> !status.isRunning());
 
         List<Message> messages = sessions.getActiveMessages("1");
         Message partial = messages.stream().filter(message ->
             message.getMessageType() == MessageType.ASSISTANT
                 && "部分回复".equals(message.getText())).findFirst().orElseThrow();
-        assertEquals(true, partial.getMetadata().get(SessionManager.INTERRUPTED_METADATA));
+        assertEquals(true, partial.getMetadata().get(cn.procsl.ping.boot.ai.common.SessionMetadata.INTERRUPTED));
     }
 
     @Test
@@ -502,7 +495,7 @@ class SessionManagerTest {
         model.then(source);
         SessionManager agent = agent(model);
 
-        Flux<StreamEvent> turn = agent.chat("1", "开始");
+        Flux<StreamEvent> turn = agent.send("1", SessionManager.SendCommand.direct("开始"));
         List<StreamEvent> firstSubscriber = new CopyOnWriteArrayList<>();
         Disposable subscription = turn.subscribe(firstEvents -> firstSubscriber.add(firstEvents));
 
@@ -533,7 +526,7 @@ class SessionManagerTest {
             .collect(java.util.stream.Collectors.joining());
         assertTrue(text.contains("第一段第二段"), () -> "后台完成后历史应包含完整回复: " + text);
         model.then(text("下一轮回复"));
-        String nextTurn = agent.chat("1", "下一轮")
+        String nextTurn = agent.send("1", SessionManager.SendCommand.direct("下一轮"))
             .filter(event -> "llm.text.delta".equals(event.type()))
             .map(event -> String.valueOf(event.payload().get("text")))
             .collect(java.util.stream.Collectors.joining())
@@ -549,7 +542,7 @@ class SessionManagerTest {
             Flux.error(new IllegalStateException("模型失败"))));
         SessionManager agent = agent(model);
 
-        List<StreamEvent> events = agent.chat("1", "开始")
+        List<StreamEvent> events = agent.send("1", SessionManager.SendCommand.direct("开始"))
             .collectList()
             .block(TIMEOUT);
 
@@ -559,7 +552,7 @@ class SessionManagerTest {
         Message partial = messages.stream().filter(message ->
             message.getMessageType() == MessageType.ASSISTANT
                 && "部分回复".equals(message.getText())).findFirst().orElseThrow();
-        assertEquals(true, partial.getMetadata().get(SessionManager.INTERRUPTED_METADATA));
+        assertEquals(true, partial.getMetadata().get(cn.procsl.ping.boot.ai.common.SessionMetadata.INTERRUPTED));
     }
 
     @Test
@@ -618,7 +611,7 @@ class SessionManagerTest {
             .toolExecutionExceptionProcessor(ToolErrors::format)
             .maxTotalToolCalls(5)
             .build();
-        return TestSessionManagers.create(model, sessions, turns, manager, providers);
+        return TestSessionManagers.create(model, sessions, repository, turns, manager, providers);
     }
 
     private static ChatResponse text(String text) {

@@ -2,12 +2,12 @@ package cn.procsl.ping.boot.ai.core;
 
 import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
-import cn.procsl.ping.boot.ai.turn.ToolDecision;
-import cn.procsl.ping.boot.ai.tool.builtin.WriteTool;
+import cn.procsl.ping.boot.ai.session.SessionManager.ToolDecision;
+import cn.procsl.ping.boot.ai.tool.WriteTool;
 import cn.procsl.ping.boot.ai.stream.EventMapper;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import cn.procsl.ping.boot.ai.tool.Ripgrep;
-import cn.procsl.ping.boot.ai.tool.ToolErrors;
+import cn.procsl.ping.boot.ai.common.ToolErrors;
 import cn.procsl.ping.boot.ai.tool.ToolRegistry;
 import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
 import cn.procsl.ping.boot.ai.common.ServiceException;
@@ -97,7 +97,7 @@ class ToolExecutionEdgeCaseTest {
         model.then(text("已自纠完成"));
         SessionManager agent = agent(model, manager, List.of(providerOf(counter)));
 
-        List<StreamEvent> events = agent.chat("1", "调用工具").collectList().block();
+        List<StreamEvent> events = agent.send("1", SessionManager.SendCommand.direct("调用工具")).collectList().block();
         assertNotNull(events);
         assertFalse(events.stream().anyMatch(e -> EventMapper.ERROR.equals(e.type())), () -> String.valueOf(events));
         assertTrue(events.stream().anyMatch(e -> EventMapper.DONE.equals(e.type())));
@@ -128,7 +128,7 @@ class ToolExecutionEdgeCaseTest {
         CountTool counter = new CountTool();
         SessionManager agent = agent(model, manager, List.of(providerOf(counter)));
 
-        agent.chat("1", "大小写错误").collectList().block();
+        agent.send("1", SessionManager.SendCommand.direct("大小写错误")).collectList().block();
         ToolResponseMessage.ToolResponse response = lastToolResponses(prompts.get(1)).get(0);
         assertTrue(response.responseData().contains("countTool"), "应提示正确大小写: " + response.responseData());
         assertEquals(0, counter.count.get(), "未知/拼错工具不应执行");
@@ -151,7 +151,7 @@ class ToolExecutionEdgeCaseTest {
         model.then(text("已根据工具反馈调整参数"));
         SessionManager agent = agent(model, manager, List.of(providerOf(strict)));
 
-        List<StreamEvent> events = agent.chat("1", "极端参数").collectList().block();
+        List<StreamEvent> events = agent.send("1", SessionManager.SendCommand.direct("极端参数")).collectList().block();
         assertNotNull(events);
         assertFalse(events.stream().anyMatch(e -> EventMapper.ERROR.equals(e.type())), () -> String.valueOf(events));
         assertTrue(events.stream().anyMatch(e -> EventMapper.DONE.equals(e.type())));
@@ -187,10 +187,9 @@ class ToolExecutionEdgeCaseTest {
         model.then(new ChatResponse(List.of(new Generation(truncatedMsg,
             ChatGenerationMetadata.builder().finishReason("length").build()))));
         model.then(text("参数过长已改为分步写入"));
-        SessionManager agent = TestSessionManagers.create(model, sessions, turns, manager,
-            List.of(ToolCallbackProvider.from(ToolCallbacks.from(write))));
+        SessionManager agent = TestSessionManagers.create(model, sessions, repository, turns, manager, List.of(ToolCallbackProvider.from(ToolCallbacks.from(write))));
         try {
-            List<StreamEvent> events = agent.chat("1", "写文件").collectList().block();
+            List<StreamEvent> events = agent.send("1", SessionManager.SendCommand.direct("写文件")).collectList().block();
             assertNotNull(events);
             assertFalse(Files.exists(workspace.root().resolve("partial.txt")), "截断参数绝不能写入半个文件");
             assertTrue(events.stream().anyMatch(e -> EventMapper.DONE.equals(e.type())));
@@ -223,7 +222,7 @@ class ToolExecutionEdgeCaseTest {
         SessionManager agent = agent(model, manager,
             List.of(providerOf(counter), providerOf(confirm)));
 
-        List<StreamEvent> paused = agent.chat("1", "混合批次").collectList().block();
+        List<StreamEvent> paused = agent.send("1", SessionManager.SendCommand.direct("混合批次")).collectList().block();
         assertNotNull(paused);
         assertEquals(0, counter.count.get(), "同批存在待审批工具时前面的免审工具也不得先执行");
         assertEquals(0, confirm.count.get());
@@ -232,8 +231,7 @@ class ToolExecutionEdgeCaseTest {
         StreamEvent approval = paused.stream()
             .filter(e -> EventMapper.APPROVAL_REQUIRED.equals(e.type())).findFirst().orElseThrow();
 
-        List<StreamEvent> resumed = agent.decide("1", String.valueOf(approval.payload().get("question_id")),
-            List.of(new ToolDecision("c1", true, null))).collectList().block();
+        List<StreamEvent> resumed = agent.send("1", SessionManager.SendCommand.approve(String.valueOf(approval.payload().get("question_id")), List.of(new ToolDecision("c1", true, null)))).collectList().block();
         assertNotNull(resumed);
         assertEquals(1, counter.count.get(), "非待审批且已允许的调用应在恢复时执行");
         assertEquals(1, confirm.count.get());
@@ -259,15 +257,15 @@ class ToolExecutionEdgeCaseTest {
         SessionManager agent = agent(model, manager,
             List.of(providerOf(confirm), providerOf(other)));
 
-        List<StreamEvent> paused = agent.chat("1", "混合审批").collectList().block();
+        List<StreamEvent> paused = agent.send("1", SessionManager.SendCommand.direct("混合审批")).collectList().block();
         assertNotNull(paused);
         String questionId = String.valueOf(paused.stream()
             .filter(e -> EventMapper.APPROVAL_REQUIRED.equals(e.type())).findFirst().orElseThrow()
             .payload().get("question_id"));
 
-        List<StreamEvent> resumed = agent.decide("1", questionId, List.of(
+        List<StreamEvent> resumed = agent.send("1", SessionManager.SendCommand.approve(questionId, List.of(
             new ToolDecision("c1", true, null),
-            new ToolDecision("o1", false, "用户拒绝"))).collectList().block();
+            new ToolDecision("o1", false, "用户拒绝")))).collectList().block();
         assertNotNull(resumed);
         assertFalse(resumed.stream().anyMatch(e -> EventMapper.ERROR.equals(e.type())), () -> String.valueOf(resumed));
         assertTrue(resumed.stream().anyMatch(e -> EventMapper.DONE.equals(e.type())));
@@ -297,7 +295,7 @@ class ToolExecutionEdgeCaseTest {
         }
         SessionManager agent = agent(model, manager, List.of(providerOf(counter)));
 
-        List<StreamEvent> events = agent.chat("1", "持续调用工具").collectList().block();
+        List<StreamEvent> events = agent.send("1", SessionManager.SendCommand.direct("持续调用工具")).collectList().block();
         assertNotNull(events);
         assertTrue(events.stream().anyMatch(e -> EventMapper.DONE.equals(e.type())));
         assertTrue(prompts.size() <= 3, "限额后框架应立即终止循环而非持续请求模型，实际轮数 " + prompts.size());
@@ -320,7 +318,7 @@ class ToolExecutionEdgeCaseTest {
         model.then(text("完成"));
         SessionManager agent = agent(model, manager, List.of(providerOf(counter)));
 
-        agent.chat("1", "重复ID").collectList().block();
+        agent.send("1", SessionManager.SendCommand.direct("重复ID")).collectList().block();
         assertEquals(4, counter.count.get());
         assertEquals(4, lastToolResponses(prompts.get(1)).size());
         assertPairedLastRound(prompts.get(1));
@@ -338,28 +336,28 @@ class ToolExecutionEdgeCaseTest {
             new AssistantMessage.ToolCall("d1", "function", "confirmTool", "{}"))));
         SessionManager agent = agent(model, manager, List.of(providerOf(confirm)));
 
-        List<StreamEvent> paused = agent.chat("1", "审批").collectList().block();
+        List<StreamEvent> paused = agent.send("1", SessionManager.SendCommand.direct("审批")).collectList().block();
         String questionId = String.valueOf(paused.stream()
             .filter(e -> EventMapper.APPROVAL_REQUIRED.equals(e.type())).findFirst().orElseThrow()
             .payload().get("question_id"));
 
         ServiceException empty = assertThrows(ServiceException.class,
-            () -> agent.decide("1", questionId, List.of()));
+            () -> agent.send("1", SessionManager.SendCommand.approve(questionId, List.of())));
         assertEquals("INVALID_DECISIONS", empty.getCode());
         ServiceException dup = assertThrows(ServiceException.class,
-            () -> agent.decide("1", questionId, List.of(
+            () -> agent.send("1", SessionManager.SendCommand.approve(questionId, List.of(
                 new ToolDecision("d1", true, null),
-                new ToolDecision("d1", false, "x"))));
+                new ToolDecision("d1", false, "x")))));
         assertEquals("INVALID_DECISIONS", dup.getCode());
         ServiceException unknown = assertThrows(ServiceException.class,
-            () -> agent.decide("1", questionId, List.of(
+            () -> agent.send("1", SessionManager.SendCommand.approve(questionId, List.of(
                 new ToolDecision("d1", true, null),
-                new ToolDecision("other", true, null))));
+                new ToolDecision("other", true, null)))));
         assertEquals("INVALID_DECISIONS", unknown.getCode());
 
-        agent.decide("1", questionId, List.of(new ToolDecision("d1", false, "拒绝"))).blockLast();
+        agent.send("1", SessionManager.SendCommand.approve(questionId, List.of(new ToolDecision("d1", false, "拒绝")))).blockLast();
         ServiceException expired = assertThrows(ServiceException.class,
-            () -> agent.decide("1", questionId, List.of(new ToolDecision("d1", true, null))));
+            () -> agent.send("1", SessionManager.SendCommand.approve(questionId, List.of(new ToolDecision("d1", true, null)))));
         assertEquals(409, expired.getStatusCode());
         assertEquals(0, confirm.count.get(), "被拒绝或非法的审批决定不应执行工具");
     }
@@ -427,7 +425,7 @@ class ToolExecutionEdgeCaseTest {
 
     private SessionManager agent(ChatModel model, ToolCallingManager manager,
                                  List<ToolCallbackProvider> providers) {
-        return TestSessionManagers.create(model, sessions, turns, manager, providers);
+        return TestSessionManagers.create(model, sessions, repository, turns, manager, providers);
     }
 
     private static ToolCallbackProvider providerOf(Object... beans) {

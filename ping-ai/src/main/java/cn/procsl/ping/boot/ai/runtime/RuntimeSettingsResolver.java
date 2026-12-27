@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.runtime;
 
-import cn.procsl.ping.boot.ai.config.AgentSettingKeys;
+import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
 import cn.procsl.ping.boot.ai.agent.AgentConfigService;
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
 import cn.procsl.ping.boot.ai.domain.AgentConfig;
@@ -17,6 +17,17 @@ import java.util.Map;
 @Component
 public class RuntimeSettingsResolver {
 
+    public static final String SYSTEM = "ai";
+    public static final String SCOPE_GLOBAL = "global";
+    public static final String SCOPE_PROJECT = "project";
+    public static final String SCOPE_SESSION = "session";
+
+    public static final String AGENT_DEFAULT_ID = "agent.default_id";
+    public static final String MODEL_DEFAULT_REF = "model.default_ref";
+    public static final String REASONING_EFFORT = "runtime.reasoning_effort";
+    public static final String TOOLS_CONFIRMATIONS = "tools.confirmations";
+    public static final String PERMISSIONS_RULES = "permissions.rules";
+
     private final Settings settings;
     private final AgentConfigService agents;
     private final String workspaceRoot;
@@ -24,40 +35,40 @@ public class RuntimeSettingsResolver {
     public RuntimeSettingsResolver(SettingsFactory factory,
                                    AgentConfigService agents,
                                    @Value("${ping.ai.workspace-root:..}") String workspaceRoot) {
-        this.settings = factory.open(AgentSettingKeys.SYSTEM);
+        this.settings = factory.open(RuntimeSettingsResolver.SYSTEM);
         this.agents = agents;
         this.workspaceRoot = workspaceRoot;
     }
 
     public RuntimeSnapshot resolve(String sessionId) {
-        return toSnapshot(settings.resolve(sessionScopes(sessionId)), combinedRules(sessionId));
+        List<Settings.ScopeRef> scopes = sessionScopes(sessionId);
+        return toSnapshot(settings.resolve(scopes), combinedRules(scopes));
     }
 
     public RuntimeSnapshot resolveDefault() {
-        Settings.ResolvedView view = settings.resolve(defaultScopes());
-        return toSnapshot(view, PermissionRule.parseRulesValue(
-            view.values().get(AgentSettingKeys.PERMISSIONS_RULES)));
+        List<Settings.ScopeRef> scopes = defaultScopes();
+        return toSnapshot(settings.resolve(scopes), combinedRules(scopes));
     }
 
     public List<Settings.ScopeRef> sessionScopes(String sessionId) {
         return List.of(
-            new Settings.ScopeRef(AgentSettingKeys.SCOPE_GLOBAL, ""),
-            new Settings.ScopeRef(AgentSettingKeys.SCOPE_PROJECT, projectId()),
-            new Settings.ScopeRef(AgentSettingKeys.SCOPE_SESSION, sessionId));
+            new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_GLOBAL, ""),
+            new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_PROJECT, projectId()),
+            new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_SESSION, sessionId));
     }
 
     public List<Settings.ScopeRef> defaultScopes() {
         return List.of(
-            new Settings.ScopeRef(AgentSettingKeys.SCOPE_GLOBAL, ""),
-            new Settings.ScopeRef(AgentSettingKeys.SCOPE_PROJECT, projectId()));
+            new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_GLOBAL, ""),
+            new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_PROJECT, projectId()));
     }
 
     public Map<String, Object> sessionOverrides(String sessionId) {
-        return settings.values(new Settings.ScopeRef(AgentSettingKeys.SCOPE_SESSION, sessionId)).values();
+        return settings.values(new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_SESSION, sessionId)).values();
     }
 
     public Map<String, Object> globalOverrides() {
-        return settings.values(new Settings.ScopeRef(AgentSettingKeys.SCOPE_GLOBAL, "")).values();
+        return settings.values(new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_GLOBAL, "")).values();
     }
 
     public void writeGlobal(Map<String, Object> values, List<String> clear) {
@@ -65,7 +76,7 @@ public class RuntimeSettingsResolver {
             return;
         }
         settings.write(new Settings.Write(
-            new Settings.ScopeRef(AgentSettingKeys.SCOPE_GLOBAL, ""),
+            new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_GLOBAL, ""),
             values == null ? Map.of() : values,
             clear == null ? List.of() : clear));
     }
@@ -75,7 +86,7 @@ public class RuntimeSettingsResolver {
             return;
         }
         settings.write(new Settings.Write(
-            new Settings.ScopeRef(AgentSettingKeys.SCOPE_SESSION, sessionId),
+            new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_SESSION, sessionId),
             values == null ? Map.of() : values,
             clear == null ? List.of() : clear));
     }
@@ -84,7 +95,7 @@ public class RuntimeSettingsResolver {
         Map<String, Object> overrides = sessionOverrides(sessionId);
         if (!overrides.isEmpty()) {
             settings.write(new Settings.Write(
-                new Settings.ScopeRef(AgentSettingKeys.SCOPE_SESSION, sessionId),
+                new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_SESSION, sessionId),
                 Map.of(), List.copyOf(overrides.keySet())));
         }
     }
@@ -98,20 +109,20 @@ public class RuntimeSettingsResolver {
 
     private RuntimeSnapshot toSnapshot(Settings.ResolvedView view, List<PermissionRule> rules) {
         Map<String, Object> effective = view.values();
-        Long agentId = normalizeAgentId(longValue(effective.get(AgentSettingKeys.AGENT_DEFAULT_ID)));
-        ModelRef modelRef = modelRef(effective.get(AgentSettingKeys.MODEL_DEFAULT_REF));
-        String effort = normalizeEffort(effective.get(AgentSettingKeys.REASONING_EFFORT));
+        Long agentId = normalizeAgentId(longValue(effective.get(RuntimeSettingsResolver.AGENT_DEFAULT_ID)));
+        ModelRef modelRef = modelRef(effective.get(RuntimeSettingsResolver.MODEL_DEFAULT_REF));
+        String effort = normalizeEffort(effective.get(RuntimeSettingsResolver.REASONING_EFFORT));
         Map<String, Boolean> confirmations = booleanMap(
-            effective.get(AgentSettingKeys.TOOLS_CONFIRMATIONS));
+            effective.get(RuntimeSettingsResolver.TOOLS_CONFIRMATIONS));
         return new RuntimeSnapshot(agentId, modelRef, effort, confirmations, rules);
     }
 
-    private List<PermissionRule> combinedRules(String sessionId) {
+    private List<PermissionRule> combinedRules(List<Settings.ScopeRef> scopes) {
         List<PermissionRule> rules = new java.util.ArrayList<>();
-        rules.addAll(PermissionRule.parseRulesValue(
-            globalOverrides().get(AgentSettingKeys.PERMISSIONS_RULES)));
-        rules.addAll(PermissionRule.parseRulesValue(
-            sessionOverrides(sessionId).get(AgentSettingKeys.PERMISSIONS_RULES)));
+        for (Settings.ScopeRef scope : scopes) {
+            Map<String, Object> values = settings.values(scope).values();
+            rules.addAll(PermissionRule.parseRulesValue(values.get(PERMISSIONS_RULES)));
+        }
         return List.copyOf(rules);
     }
 

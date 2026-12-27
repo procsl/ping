@@ -2,6 +2,8 @@ package cn.procsl.ping.boot.ai.permission;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -53,6 +55,30 @@ public record PermissionRule(String tool, String resource, PermissionEffect effe
             resource = "*";
         }
         return new PermissionRule(tool, resource, PermissionEffect.parse(effect));
+    }
+
+    public static List<PermissionRule> parseJson(String jsonText, JsonMapper json) {
+        if (jsonText == null || jsonText.isBlank()) {
+            return List.of();
+        }
+        List<Map<String, Object>> rows;
+        try {
+            rows = json.readValue(jsonText, new TypeReference<List<Map<String, Object>>>() { });
+        } catch (RuntimeException error) {
+            throw new IllegalArgumentException("权限规则 JSON 解析失败: " + error.getMessage(), error);
+        }
+        if (rows == null) {
+            return List.of();
+        }
+        List<PermissionRule> result = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            try {
+                result.add(fromMap(row));
+            } catch (IllegalArgumentException error) {
+                throw new IllegalArgumentException("非法权限规则配置: " + error.getMessage(), error);
+            }
+        }
+        return List.copyOf(result);
     }
 
     public static List<PermissionRule> parseRulesValue(Object raw) {

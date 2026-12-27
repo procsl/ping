@@ -2,9 +2,8 @@ package cn.procsl.ping.boot.ai.core;
 
 import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
-import cn.procsl.ping.boot.ai.turn.ToolDecision;
-import cn.procsl.ping.boot.ai.turn.PendingApproval;
-import cn.procsl.ping.boot.ai.session.HistoryItem;
+import cn.procsl.ping.boot.ai.session.SessionManager.ToolDecision;
+import cn.procsl.ping.boot.ai.session.SessionManager.PendingApproval;
 import cn.procsl.ping.boot.ai.stream.EventMapper;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
@@ -49,6 +48,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("OpenAI Mock 完整补充场景")
 class OpenAiMockExtendedTest {
+    private SessionRepository repository;
+
 
     private static final Duration TIMEOUT = Duration.ofSeconds(40);
     private static final String SESSION_ID = "1";
@@ -60,7 +61,7 @@ class OpenAiMockExtendedTest {
 
     @BeforeEach
     void setUp() {
-        SessionRepository repository = InMemorySessionRepository.builder().build();
+        this.repository = InMemorySessionRepository.builder().build();
         repository.save(Session.builder()
             .id(SESSION_ID)
             .metadata(Map.of("agent", "true"))
@@ -88,7 +89,7 @@ class OpenAiMockExtendedTest {
 
         assertErrorEvents(events);
         assertEquals(StopReason.ERROR, turns.status(SESSION_ID).stopReason());
-        assertTrue(agent.findHistory(SESSION_ID).stream().anyMatch(HistoryItem::isError));
+        assertTrue(agent.messages(SESSION_ID, SessionManager.MessageScope.HISTORY).stream().anyMatch(item -> "error".equals(item.type())));
     }
 
     @Test
@@ -169,7 +170,7 @@ class OpenAiMockExtendedTest {
             .filter(m -> m.getMessageType() == MessageType.ASSISTANT).toList();
         assertFalse(assistants.isEmpty(), "部分回复应落库");
         assertEquals(Boolean.TRUE,
-            assistants.get(assistants.size() - 1).getMetadata().get(SessionManager.INTERRUPTED_METADATA),
+            assistants.get(assistants.size() - 1).getMetadata().get(cn.procsl.ping.boot.ai.common.SessionMetadata.INTERRUPTED),
             "截断保存的残句必须标记为中断回复而非完整回复");
     }
 
@@ -196,13 +197,13 @@ class OpenAiMockExtendedTest {
             MockLlmProvider.SONDAHUB.chatModel("gpt-4o", Duration.ofSeconds(20)));
 
         CompletableFuture<List<StreamEvent>> running = CompletableFuture.supplyAsync(() ->
-            agent.chat(SESSION_ID, MockLlmProvider.sondahub("[[slow]]"))
+            agent.send(SESSION_ID, SessionManager.SendCommand.direct(MockLlmProvider.sondahub("[[slow]]")))
                 .collectList().block(TIMEOUT));
 
         awaitCondition(() -> turns.status(SESSION_ID).isRunning(), Duration.ofSeconds(5));
         Thread.sleep(1200);
         long cancelAt = System.nanoTime();
-        agent.cancel(SESSION_ID);
+        agent.update(SESSION_ID, SessionManager.UpdateCommand.cancelAction());
 
         List<StreamEvent> cancelledEvents = running.get(8, TimeUnit.SECONDS);
         assertNotNull(cancelledEvents);
@@ -307,7 +308,7 @@ class OpenAiMockExtendedTest {
             decisions.add(new ToolDecision(
                 String.valueOf(calls.get(i).get("key")), approve, approve ? null : "用户拒绝此项"));
         }
-        List<StreamEvent> resumed = agent.decide(SESSION_ID, questionId, decisions)
+        List<StreamEvent> resumed = agent.send(SESSION_ID, SessionManager.SendCommand.approve(questionId, decisions))
             .collectList().block(TIMEOUT);
 
         assertNotNull(resumed);
@@ -379,21 +380,17 @@ class OpenAiMockExtendedTest {
         List<StreamEvent> paused = chat(agent, MockLlmProvider.sondahub("[[tool]]"));
         String questionId = (String) approvalEvent(paused).payload().get("question_id");
 
-        ServiceException wrongId = assertThrows(ServiceException.class, () -> agent.decide(
-            SESSION_ID, "wrong-question-id",
-            List.of(new ToolDecision("any", false, "x"))));
+        ServiceException wrongId = assertThrows(ServiceException.class, () -> agent.send(SESSION_ID, SessionManager.SendCommand.approve("wrong-question-id", List.of(new ToolDecision("any", false, "x")))));
         assertEquals(409, wrongId.getStatusCode());
         assertEquals("APPROVAL_EXPIRED", wrongId.getCode());
 
         ServiceException cancelParked = assertThrows(ServiceException.class,
-            () -> agent.cancel(SESSION_ID));
+            () -> agent.update(SESSION_ID, SessionManager.UpdateCommand.cancelAction()));
         assertEquals(409, cancelParked.getStatusCode());
         assertEquals("APPROVAL_PENDING", cancelParked.getCode());
 
         decideAll(agent, questionId, false, "结束审批");
-        ServiceException afterDone = assertThrows(ServiceException.class, () -> agent.decide(
-            SESSION_ID, questionId,
-            List.of(new ToolDecision("any", false, "x"))));
+        ServiceException afterDone = assertThrows(ServiceException.class, () -> agent.send(SESSION_ID, SessionManager.SendCommand.approve(questionId, List.of(new ToolDecision("any", false, "x")))));
         assertEquals(409, afterDone.getStatusCode());
     }
 
@@ -463,16 +460,16 @@ class OpenAiMockExtendedTest {
     void queuedFollowUpRunsAfterCurrentTurn() {
         MockLlmProvider.SONDAHUB.assumeAvailable();
         SessionManager agent = agent(MockLlmProvider.SONDAHUB.chatModel("gpt-4o", TIMEOUT));
-        Session session = agent.createSession("队列测试");
+        var session = agent.create(SessionManager.CreateCommand.of("队列测试"));
         String sid = session.id();
 
-        reactor.core.Disposable first = agent.chat(sid, "[[slow]] 请用一句话回答。").subscribe();
+        reactor.core.Disposable first = agent.send(sid, SessionManager.SendCommand.direct("[[slow]] 请用一句话回答。")).subscribe();
         try {
-            awaitCondition(() -> "RUNNING".equals(agent.state(sid).status()), Duration.ofSeconds(5));
-            agent.addInbox(sid, "Say this is a test", null, null, "queue", false);
-            assertEquals(1, agent.inbox(sid).size());
+            awaitCondition(() -> "RUNNING".equals(agent.get(sid, SessionManager.Projection.RUNTIME).status()), Duration.ofSeconds(5));
+            TestSessionManagers.enqueue(agent, sid, "Say this is a test", "queue", false);
+            assertEquals(1, agent.messages(sid, SessionManager.MessageScope.PENDING).size());
 
-            awaitCondition(() -> agent.inbox(sid).isEmpty()
+            awaitCondition(() -> agent.messages(sid, SessionManager.MessageScope.PENDING).isEmpty()
                 && !turns.status(sid).isRunning(), TIMEOUT);
             awaitCondition(() -> sessions.getActiveMessages(sid).stream()
                 .anyMatch(m -> m.getMessageType() == MessageType.ASSISTANT
@@ -497,7 +494,7 @@ class OpenAiMockExtendedTest {
         ToolCallbackProvider hookProvider = ToolCallbackProvider.from(ToolCallbacks.from(hooks));
         hooks.beforeReturn = () -> {
             SessionManager current = agentRef.get();
-            current.addInbox(SESSION_ID, "STEER_EXTRA_INSTRUCTION", null, null, "steer", false);
+            TestSessionManagers.enqueue(current, SESSION_ID, "STEER_EXTRA_INSTRUCTION", "steer", false);
         };
 
         SessionManager agent = agent(MockLlmProvider.SONDAHUB.chatModel("gpt-4o", TIMEOUT),
@@ -509,7 +506,7 @@ class OpenAiMockExtendedTest {
         assertFalse(events.stream().anyMatch(e -> EventMapper.ERROR.equals(e.type())),
             () -> "steer 注入后回合报错: " + errorEvent(events));
         assertTrue(events.stream().anyMatch(e -> EventMapper.DONE.equals(e.type())));
-        assertTrue(agent.inbox(SESSION_ID).isEmpty(), "注入后收件箱应清空");
+        assertTrue(agent.messages(SESSION_ID, SessionManager.MessageScope.PENDING).isEmpty(), "注入后收件箱应清空");
 
         List<Message> active = sessions.getActiveMessages(SESSION_ID);
         long steerCount = active.stream().filter(m -> m.getMessageType() == MessageType.USER
@@ -536,11 +533,11 @@ class OpenAiMockExtendedTest {
 
     private SessionManager agent(ChatModel model, List<ToolCallbackProvider> providers,
                                  ToolCallingManager manager) {
-        return TestSessionManagers.create(model, sessions, turns, manager, providers);
+        return TestSessionManagers.create(model, sessions, repository, turns, manager, providers);
     }
 
     private List<StreamEvent> chat(SessionManager agent, String text) {
-        return agent.chat(SESSION_ID, text).collectList().block(TIMEOUT);
+        return agent.send(SESSION_ID, SessionManager.SendCommand.direct(text)).collectList().block(TIMEOUT);
     }
 
     private String textOf(List<StreamEvent> events) {
@@ -577,12 +574,12 @@ class OpenAiMockExtendedTest {
 
     private List<StreamEvent> decideAll(SessionManager agent, String questionId,
                                         boolean approved, String message) {
-        PendingApproval pending = agent.state(SESSION_ID).pendingApproval();
+        SessionManager.PendingApproval pending = agent.get(SESSION_ID, SessionManager.Projection.RUNTIME).pendingApproval();
         assertNotNull(pending);
         List<ToolDecision> decisions = pending.toolCalls().stream()
             .map(call -> new ToolDecision(call.key(), approved, message))
             .toList();
-        List<StreamEvent> resumed = agent.decide(SESSION_ID, questionId, decisions)
+        List<StreamEvent> resumed = agent.send(SESSION_ID, SessionManager.SendCommand.approve(questionId, decisions))
             .collectList().block(TIMEOUT);
         assertNotNull(resumed);
         return resumed;

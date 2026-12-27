@@ -11,8 +11,7 @@ import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionRepository;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.ai.session.SessionService;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
@@ -23,45 +22,35 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-@Service
-public class SessionLifecycleService {
+class SessionStore {
 
-    private static final int MAX_SESSION_TITLE_LENGTH = 200;
+    private static final int MAX_TITLE_LENGTH = 200;
     private static final Set<EventType> TIMELINE_TYPES = Set.of(
         EventType.MESSAGE, EventType.of("PING.AI.ERROR"), EventType.of("PING.AI.USAGE"));
 
-    private final org.springframework.ai.session.SessionService sessions;
-    private final SessionRepository sessionRepository;
+    private final SessionService sessions;
+    private final SessionRepository repository;
     private final TurnService turns;
 
-    public SessionLifecycleService(org.springframework.ai.session.SessionService sessions,
-                          SessionRepository sessionRepository,
-                          TurnService turns) {
-        this.sessions = Objects.requireNonNull(sessions, "sessionService 不能为空");
-        this.sessionRepository = sessionRepository;
-        this.turns = Objects.requireNonNull(turns, "turnService 不能为空");
+    SessionStore(SessionService sessions, SessionRepository repository, TurnService turns) {
+        this.sessions = Objects.requireNonNull(sessions, "sessions 不能为空");
+        this.repository = Objects.requireNonNull(repository, "sessionRepository 不能为空");
+        this.turns = Objects.requireNonNull(turns, "turns 不能为空");
     }
 
-    public Session createRaw(String title, Boolean archived) {
-        String sessionTitle = title == null || title.isBlank()
-            ? SessionMetadata.DEFAULT_TITLE : title.trim();
+    Session create(String title, Boolean archived) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put(SessionMetadata.AGENT, SessionMetadata.AGENT_VALUE);
-        metadata.put(SessionMetadata.TITLE, sessionTitle);
+        metadata.put(SessionMetadata.TITLE, title == null || title.isBlank()
+            ? SessionMetadata.DEFAULT_TITLE : title.trim());
         if (Boolean.TRUE.equals(archived)) {
             metadata.put(SessionMetadata.ARCHIVED, true);
         }
-        return sessions.create(CreateSessionRequest.builder()
-            .metadata(metadata)
-            .build());
+        return sessions.create(CreateSessionRequest.builder().metadata(metadata).build());
     }
 
-    public Session findSession(String sessionId) {
-        return requireSession(sessionId);
-    }
-
-    public Session requireSession(String sessionId) {
-        requireSessionId(sessionId);
+    Session require(String sessionId) {
+        requireId(sessionId);
         Session session = sessions.findById(sessionId);
         if (session == null) {
             throw new ServiceException(404, "SESSION_NOT_FOUND", "会话不存在: " + sessionId);
@@ -69,49 +58,26 @@ public class SessionLifecycleService {
         return session;
     }
 
-    public static void requireSessionId(String sessionId) {
-        if (sessionId == null || sessionId.isBlank()) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "sessionId 不能为空");
-        }
-    }
-
-    public Page findAgentSessions(int offset, int limit) {
-        List<Session> all = allAgentSessionsSorted();
-        int start = Math.min(Math.max(offset, 0), all.size());
-        int end = Math.min(start + Math.max(limit, 1), all.size());
-        return new Page(all.size(), all.subList(start, end));
-    }
-
-    public Session findLatestAgentSession(boolean includeArchived) {
-        for (Session session : allAgentSessionsSorted()) {
-            if (includeArchived || !isArchived(session)) {
-                return session;
-            }
-        }
-        return null;
-    }
-
-    public static boolean isArchived(Session session) {
-        return session.metadata() != null
-            && Boolean.TRUE.equals(session.metadata().get(SessionMetadata.ARCHIVED));
-    }
-
-    private List<Session> allAgentSessionsSorted() {
+    List<Session> allSorted() {
         return sessions.findByMetadata(SessionMetadata.AGENT, SessionMetadata.AGENT_VALUE).stream()
             .sorted(Comparator.comparing(Session::createdAt).reversed())
             .toList();
     }
 
-    public Session updateMetadata(String sessionId, String title, Boolean archived) {
-        Session session = requireSession(sessionId);
+    Session latest(boolean includeArchived) {
+        return allSorted().stream()
+            .filter(session -> includeArchived || !isArchived(session))
+            .findFirst()
+            .orElse(null);
+    }
+
+    Session updateMetadata(String sessionId, String title, Boolean archived) {
+        Session session = require(sessionId);
         if (title != null) {
-            validateSessionTitle(title);
+            validateTitle(title);
         }
         if (title == null && archived == null) {
             return session;
-        }
-        if (sessionRepository == null) {
-            throw new IllegalStateException("sessionRepository 不能为空");
         }
         Map<String, Object> metadata = session.metadata() == null
             ? new LinkedHashMap<>() : new LinkedHashMap<>(session.metadata());
@@ -125,7 +91,7 @@ public class SessionLifecycleService {
                 metadata.remove(SessionMetadata.ARCHIVED);
             }
         }
-        return sessionRepository.save(Session.builder()
+        return repository.save(Session.builder()
             .id(session.id())
             .createdAt(session.createdAt())
             .expiresAt(session.expiresAt())
@@ -133,18 +99,8 @@ public class SessionLifecycleService {
             .build());
     }
 
-    public static void validateSessionTitle(String title) {
-        if (!StringUtils.hasText(title)) {
-            throw new ServiceException(400, "INVALID_ARGUMENT", "title 不能为空");
-        }
-        if (title.trim().length() > MAX_SESSION_TITLE_LENGTH) {
-            throw new ServiceException(400, "INVALID_ARGUMENT",
-                "title 长度不能超过 " + MAX_SESSION_TITLE_LENGTH);
-        }
-    }
-
-    public Session generateTitle(String sessionId) {
-        Session session = requireSession(sessionId);
+    Session generateTitle(String sessionId) {
+        Session session = require(sessionId);
         String text = timelineEvents(sessionId).stream()
             .map(SessionEvent::getMessage)
             .filter(UserMessage.class::isInstance)
@@ -167,21 +123,21 @@ public class SessionLifecycleService {
         return updateMetadata(sessionId, line.substring(0, end), null);
     }
 
-    public void delete(String sessionId) {
-        requireSession(sessionId);
-        requireSessionIdle(sessionId);
+    void delete(String sessionId) {
+        require(sessionId);
+        requireIdle(sessionId);
         sessions.delete(sessionId);
     }
 
-    public void requireSessionIdle(String sessionId) {
+    void requireIdle(String sessionId) {
         TurnStatus status = turns.status(sessionId);
-        if (status.isRunning() || status.isParked()) {
+        if (status != null && (status.isRunning() || status.isParked())) {
             throw new ServiceException(409, "SESSION_BUSY",
                 "会话正在运行或等待审批，无法操作: " + sessionId);
         }
     }
 
-    public List<SessionEvent> timelineEvents(String sessionId) {
+    List<SessionEvent> timelineEvents(String sessionId) {
         EventFilter filter = EventFilter.builder()
             .activeView(true)
             .eventTypes(TIMELINE_TYPES)
@@ -189,11 +145,9 @@ public class SessionLifecycleService {
         return sessions.getEvents(sessionId, filter);
     }
 
-    public List<SessionEvent> prefixEvents(String sessionId, int userMessageIndex,
-                                           boolean includeTarget) {
+    List<SessionEvent> prefixEvents(String sessionId, int userMessageIndex, boolean includeTarget) {
         if (userMessageIndex < 0) {
-            throw new ServiceException(400, "INVALID_ARGUMENT",
-                "userMessageIndex 不能小于 0");
+            throw new ServiceException(400, "INVALID_ARGUMENT", "userMessageIndex 不能小于 0");
         }
         List<SessionEvent> prefix = new ArrayList<>();
         int index = 0;
@@ -209,11 +163,10 @@ public class SessionLifecycleService {
             }
             prefix.add(event);
         }
-        throw new ServiceException(404, "MESSAGE_NOT_FOUND",
-            "消息不存在: " + userMessageIndex);
+        throw new ServiceException(404, "MESSAGE_NOT_FOUND", "消息不存在: " + userMessageIndex);
     }
 
-    public void copyEvents(String targetSessionId, List<SessionEvent> events) {
+    void copyEvents(String targetSessionId, List<SessionEvent> events) {
         for (SessionEvent event : events) {
             SessionEvent.Builder builder = SessionEvent.builder()
                 .sessionId(targetSessionId)
@@ -229,36 +182,54 @@ public class SessionLifecycleService {
         }
     }
 
-    @Transactional
-    public void rewind(String sessionId, int userMessageIndex) {
-        Session source = requireSession(sessionId);
-        requireSessionIdle(sessionId);
+    void rewind(String sessionId, int userMessageIndex) {
+        Session source = require(sessionId);
+        requireIdle(sessionId);
         List<SessionEvent> prefix = prefixEvents(sessionId, userMessageIndex, false);
         Map<String, Object> metadata = source.metadata() == null
-            ? new LinkedHashMap<>(Map.of(
-                SessionMetadata.AGENT, SessionMetadata.AGENT_VALUE,
+            ? new LinkedHashMap<>(Map.of(SessionMetadata.AGENT, SessionMetadata.AGENT_VALUE,
                 SessionMetadata.TITLE, SessionMetadata.DEFAULT_TITLE))
             : new LinkedHashMap<>(source.metadata());
         sessions.delete(sessionId);
-        if (sessionRepository != null) {
-            sessionRepository.save(Session.builder()
-                .id(sessionId)
-                .createdAt(source.createdAt())
-                .expiresAt(source.expiresAt())
-                .metadata(metadata)
-                .build());
-        } else {
-            sessions.create(CreateSessionRequest.builder()
-                .id(sessionId)
-                .metadata(metadata)
-                .build());
-        }
+        repository.save(Session.builder()
+            .id(sessionId)
+            .createdAt(source.createdAt())
+            .expiresAt(source.expiresAt())
+            .metadata(metadata)
+            .build());
         copyEvents(sessionId, prefix);
     }
 
-    public static String branchTitle(Session source) {
-        String title = source.metadata() == null
-            ? null : Objects.toString(source.metadata().get(SessionMetadata.TITLE), null);
-        return (title == null || title.isBlank() ? SessionMetadata.DEFAULT_TITLE : title) + " · 分支";
+    static String branchTitle(Session source) {
+        return titleOf(source) + " · 分支";
+    }
+
+    static boolean isArchived(Session session) {
+        return session.metadata() != null
+            && Boolean.TRUE.equals(session.metadata().get(SessionMetadata.ARCHIVED));
+    }
+
+    static String titleOf(Session session) {
+        if (session.metadata() == null) {
+            return SessionMetadata.DEFAULT_TITLE;
+        }
+        Object title = session.metadata().get(SessionMetadata.TITLE);
+        return title == null ? SessionMetadata.DEFAULT_TITLE : title.toString();
+    }
+
+    static void requireId(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "sessionId 不能为空");
+        }
+    }
+
+    static void validateTitle(String title) {
+        if (!StringUtils.hasText(title)) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "title 不能为空");
+        }
+        if (title.trim().length() > MAX_TITLE_LENGTH) {
+            throw new ServiceException(400, "INVALID_ARGUMENT",
+                "title 长度不能超过 " + MAX_TITLE_LENGTH);
+        }
     }
 }

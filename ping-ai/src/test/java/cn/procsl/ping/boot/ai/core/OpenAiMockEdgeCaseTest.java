@@ -2,7 +2,7 @@ package cn.procsl.ping.boot.ai.core;
 
 import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
-import cn.procsl.ping.boot.ai.turn.ToolDecision;
+import cn.procsl.ping.boot.ai.session.SessionManager.ToolDecision;
 import cn.procsl.ping.boot.ai.stream.EventMapper;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
 
@@ -30,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("OpenAI 免注册 Mock 极端场景")
 class OpenAiMockEdgeCaseTest {
+    private SessionRepository repository;
+
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
 
@@ -39,7 +41,7 @@ class OpenAiMockEdgeCaseTest {
 
     @BeforeEach
     void setUp() {
-        SessionRepository repository = InMemorySessionRepository.builder().build();
+        this.repository = InMemorySessionRepository.builder().build();
         repository.save(Session.builder()
             .id("1")
             .metadata(Map.of("agent", "true"))
@@ -173,7 +175,7 @@ class OpenAiMockEdgeCaseTest {
             .map(call -> new ToolDecision(
                 String.valueOf(call.get("key")), false, "用户拒绝"))
             .toList();
-        List<StreamEvent> resumed = agent.decide("1", questionId, decisions)
+        List<StreamEvent> resumed = agent.send("1", SessionManager.SendCommand.approve(questionId, decisions))
             .collectList()
             .block(TIMEOUT);
 
@@ -227,11 +229,10 @@ class OpenAiMockEdgeCaseTest {
     }
 
     private SessionManager agent(org.springframework.ai.chat.model.ChatModel model) {
-        return TestSessionManagers.create(model, sessions, turns, tools,
-            List.of(TestToolProvider.provider()));
+        return TestSessionManagers.create(model, sessions, repository, turns, tools, List.of(TestToolProvider.provider()));
     }
 
     private List<StreamEvent> chat(SessionManager agent, String text) {
-        return agent.chat("1", text).collectList().block(TIMEOUT);
+        return agent.send("1", SessionManager.SendCommand.direct(text)).collectList().block(TIMEOUT);
     }
 }

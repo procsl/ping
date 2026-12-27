@@ -5,21 +5,13 @@ import cn.procsl.ping.boot.ai.api.RunChannel;
 import cn.procsl.ping.boot.ai.api.RunRequest;
 import cn.procsl.ping.boot.ai.api.SettingsChannel;
 import cn.procsl.ping.boot.ai.api.dto.SessionDtos;
-import cn.procsl.ping.boot.ai.session.FileAttachmentView;
-import cn.procsl.ping.boot.ai.session.MessagePartView;
-import cn.procsl.ping.boot.ai.session.MessageView;
-import cn.procsl.ping.boot.ai.session.SessionPage;
-import cn.procsl.ping.boot.ai.session.SessionView;
-import cn.procsl.ping.boot.ai.session.ToolCallView;
-import cn.procsl.ping.boot.ai.session.ToolResultView;
-import cn.procsl.ping.boot.ai.session.UsageView;
+import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
-import cn.procsl.ping.boot.ai.tool.builtin.EditTool;
-import cn.procsl.ping.boot.ai.tool.builtin.FileSearchTool;
-import cn.procsl.ping.boot.ai.tool.builtin.ReadTool;
-import cn.procsl.ping.boot.ai.tool.builtin.ShellTool;
-import cn.procsl.ping.boot.ai.tool.builtin.WriteTool;
-import cn.procsl.ping.boot.ai.turn.ToolDecision;
+import cn.procsl.ping.boot.ai.tool.EditTool;
+import cn.procsl.ping.boot.ai.tool.FileSearchTool;
+import cn.procsl.ping.boot.ai.tool.ReadTool;
+import cn.procsl.ping.boot.ai.tool.ShellTool;
+import cn.procsl.ping.boot.ai.tool.WriteTool;
 import cn.procsl.ping.boot.setting.Settings;
 import cn.procsl.ping.boot.setting.SettingsController;
 import org.springframework.aot.hint.MemberCategory;
@@ -55,10 +47,13 @@ public class AotConfiguration {
                 SessionDtos.CreateSessionRequest.class, SessionDtos.MessageOrderRequest.class,
                 SessionDtos.MessageStatusRequest.class, SessionDtos.PermissionRuleInput.class,
                 SessionDtos.ChatRequest.class, SessionDtos.DecisionRequest.class,
-                SessionView.class, SessionPage.class, MessageView.class,
-                MessagePartView.class, UsageView.class, ToolCallView.class,
-                ToolResultView.class, FileAttachmentView.class,
-                ToolDecision.class, RunRequest.class, RunRequest.PermissionRuleInput.class,
+                SessionManager.SessionView.class, SessionManager.SessionPage.class,
+                SessionManager.MessageView.class, SessionManager.MessagePartView.class,
+                SessionManager.UsageView.class, SessionManager.ToolCallView.class,
+                SessionManager.ToolResultView.class, SessionManager.FileAttachmentView.class,
+                SessionManager.SessionState.class, SessionManager.PendingApproval.class,
+                SessionManager.ApprovalToolCall.class, SessionManager.ToolDecision.class,
+                RunRequest.class, RunRequest.PermissionRuleInput.class,
                 cn.procsl.ping.boot.ai.stream.StreamEvent.class,
                 Settings.ScopeRef.class, Settings.Write.class, Settings.ResolvedView.class,
                 Settings.ValuesView.class, Settings.ScopeView.class,

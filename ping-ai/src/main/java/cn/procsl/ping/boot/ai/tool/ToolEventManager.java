@@ -1,4 +1,5 @@
 package cn.procsl.ping.boot.ai.tool;
+import cn.procsl.ping.boot.ai.common.ToolErrors;
 import cn.procsl.ping.boot.ai.stream.EventMapper;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import cn.procsl.ping.boot.ai.permission.PermissionEffect;

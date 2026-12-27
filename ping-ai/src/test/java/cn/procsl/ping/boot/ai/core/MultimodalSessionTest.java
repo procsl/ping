@@ -66,9 +66,9 @@ class MultimodalSessionTest {
         MediaFileService.FileInfo stored = files.store("cat.png", "image/png", png);
 
         List<Prompt> prompts = new CopyOnWriteArrayList<>();
-        SessionManager agent = agent(recordingModel(prompts), sessions, turns, files);
+        SessionManager agent = agent(recordingModel(prompts), sessions, turns, files, repository);
 
-        List<StreamEvent> events = agent.chat("1", "", List.of(stored.id()))
+        List<StreamEvent> events = agent.send("1", SessionManager.SendCommand.direct("", List.of(stored.id())))
             .collectList().block(TIMEOUT);
         assertNotNull(events);
         assertEquals("llm.done", events.get(events.size() - 1).type());
@@ -88,7 +88,7 @@ class MultimodalSessionTest {
             MediaFileService.fileIdsOf(storedUser.getMetadata()));
         assertTrue(storedUser.getMedia().isEmpty(), "落库消息不应携带二进制 MediaPart");
 
-        agent.chat("1", "换个角度再说说").collectList().block(TIMEOUT);
+        agent.send("1", SessionManager.SendCommand.direct("换个角度再说说")).collectList().block(TIMEOUT);
         List<UserMessage> secondPromptUsers = prompts.get(1).getInstructions().stream()
             .filter(UserMessage.class::isInstance).map(UserMessage.class::cast).toList();
         assertEquals(2, secondPromptUsers.size());
@@ -105,35 +105,35 @@ class MultimodalSessionTest {
         TurnService turns = new TurnService(sessions);
         JpaRepository<MediaFile, String> fileRepo = inMemoryFileRepo();
         MediaFileService files = new MediaFileService(fileRepo, 100L, TestMediaQueryGateways.fromRepository(fileRepo));
-        SessionManager agent = agent(recordingModel(new CopyOnWriteArrayList<>()), sessions, turns, files);
+        SessionManager agent = agent(recordingModel(new CopyOnWriteArrayList<>()), sessions, turns, files, repository);
 
         MediaFileService.FileInfo zip = files.store("archive.zip", "application/zip", new byte[]{80, 75, 3, 4});
         ServiceException unsupported = assertThrows(ServiceException.class,
-            () -> agent.chat("1", "总结", List.of(zip.id())));
+            () -> agent.send("1", SessionManager.SendCommand.direct("总结", List.of(zip.id()))));
         assertEquals(415, unsupported.getStatusCode());
         assertEquals("UNSUPPORTED_MEDIA_TYPE", unsupported.getCode());
 
         MediaFileService.FileInfo txt = files.store("note.txt", "text/plain", "正文内容".getBytes());
-        agent.chat("1", "总结", List.of(txt.id())).collectList().block(TIMEOUT);
+        agent.send("1", SessionManager.SendCommand.direct("总结", List.of(txt.id()))).collectList().block(TIMEOUT);
 
         ServiceException missing = assertThrows(ServiceException.class,
-            () -> agent.chat("1", "看图", List.of("missing-id")));
+            () -> agent.send("1", SessionManager.SendCommand.direct("看图", List.of("missing-id"))));
         assertEquals(404, missing.getStatusCode());
 
         ServiceException empty = assertThrows(ServiceException.class,
-            () -> agent.chat("1", "  ", List.of()));
+            () -> agent.send("1", SessionManager.SendCommand.direct("  ", List.of())));
         assertEquals(400, empty.getStatusCode());
     }
 
     private static SessionManager agent(ChatModel model, SessionService sessions,
-                                        TurnService turns, MediaFileService files) {
+                                        TurnService turns, MediaFileService files, SessionRepository repository) {
         ToolCallingManager toolManager = ToolCallingManager.builder()
             .toolCallConfirmationPolicy((call, metadata) -> true)
             .maxTotalToolCalls(5)
             .build();
         ChatClientFactory factory = new ChatClientFactory(
             model, null, sessions, toolManager, List.of(TestToolProvider.provider()));
-        return TestSessionManagers.create(sessions, turns, factory, null, null, null, files);
+        return TestSessionManagers.create(sessions, turns, factory, null, null, repository, files);
     }
 
     private static ChatModel recordingModel(List<Prompt> prompts) {

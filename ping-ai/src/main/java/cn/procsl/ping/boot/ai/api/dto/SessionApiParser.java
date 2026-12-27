@@ -2,14 +2,18 @@ package cn.procsl.ping.boot.ai.api.dto;
 
 import cn.procsl.ping.boot.ai.api.dto.SessionDtos.ChatRequest;
 import cn.procsl.ping.boot.ai.api.dto.SessionDtos.CreateSessionRequest;
-import cn.procsl.ping.boot.ai.api.dto.SessionDtos.PermissionRuleInput;
+import cn.procsl.ping.boot.ai.common.ServiceException;
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
-import cn.procsl.ping.boot.ai.session.SendMessageCommand;
-import cn.procsl.ping.boot.ai.session.SessionCreateCommand;
-import cn.procsl.ping.boot.ai.session.SessionUpdateCommand;
+import cn.procsl.ping.boot.ai.session.SessionManager.Approval;
+import cn.procsl.ping.boot.ai.session.SessionManager.CreateCommand;
+import cn.procsl.ping.boot.ai.session.SessionManager.Delivery;
+import cn.procsl.ping.boot.ai.session.SessionManager.Field;
+import cn.procsl.ping.boot.ai.session.SessionManager.SendCommand;
+import cn.procsl.ping.boot.ai.session.SessionManager.UpdateCommand;
 import tools.jackson.databind.JsonNode;
 
-import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,38 +24,39 @@ public final class SessionApiParser {
     private SessionApiParser() {
     }
 
-    public static SessionUpdateCommand toUpdateCommand(JsonNode body) {
+    public static UpdateCommand toUpdateCommand(JsonNode body) {
         if (body != null && !body.isObject()) {
             throw new IllegalArgumentException("请求体必须是 JSON 对象");
         }
-        Set<String> provided = new HashSet<>();
+        Set<Field> provided = EnumSet.noneOf(Field.class);
         if (body != null) {
-            if (body.has("title")) provided.add("title");
-            if (body.has("agent_id")) provided.add("agentId");
-            if (body.has("model_id")) provided.add("modelId");
-            if (body.has("model_name")) provided.add("modelName");
-            if (body.has("reasoning_effort")) provided.add("reasoningEffort");
-            if (body.has("tool_confirmations")) provided.add("toolConfirmations");
-            if (body.has("archived")) provided.add("archived");
+            if (body.has("title")) provided.add(Field.TITLE);
+            if (body.has("agent_id")) provided.add(Field.AGENT_ID);
+            if (body.has("model_id")) provided.add(Field.MODEL_ID);
+            if (body.has("model_name")) provided.add(Field.MODEL_NAME);
+            if (body.has("reasoning_effort")) provided.add(Field.REASONING_EFFORT);
+            if (body.has("tool_confirmations")) provided.add(Field.TOOL_CONFIRMATIONS);
+            if (body.has("archived")) provided.add(Field.ARCHIVED);
+            if (body.has("permission_rules")) provided.add(Field.PERMISSION_RULES);
         }
-        JsonNode confirmationsNode = body == null ? null : body.get("tool_confirmations");
-        return new SessionUpdateCommand(
+        return new UpdateCommand(
             provided,
             textValue(body, "title"),
             longValue(body == null ? null : body.get("agent_id")),
             longValue(body == null ? null : body.get("model_id")),
             textValue(body, "model_name"),
             textValue(body, "reasoning_effort"),
-            confirmations(confirmationsNode),
+            confirmations(body == null ? null : body.get("tool_confirmations")),
             archivedValue(body == null ? null : body.get("archived")),
+            permissionRules(body),
             body != null && body.path("cancel").asBoolean(false),
             indexValue(body),
             body != null && body.path("generate_title").asBoolean(false));
     }
 
-    public static SessionCreateCommand toCreateCommand(CreateSessionRequest body) {
+    public static CreateCommand toCreateCommand(CreateSessionRequest body) {
         if (body == null) {
-            return new SessionCreateCommand(null, null, null, null, null, null, null, null, null);
+            return CreateCommand.empty();
         }
         List<PermissionRule> rules = null;
         if (body.permissionRules() != null) {
@@ -62,20 +67,49 @@ public final class SessionApiParser {
                 return item.toDomain();
             }).toList();
         }
-        return new SessionCreateCommand(body.title(), body.agentId(), body.toolConfirmations(),
+        return new CreateCommand(body.title(), body.agentId(), body.toolConfirmations(),
             body.modelId(), body.modelName(), body.reasoningEffort(),
             body.sourceSessionId(), body.userMessageIndex(), rules, null);
     }
 
-    public static SendMessageCommand toSendCommand(ChatRequest request) {
+    public static SendCommand toSendCommand(ChatRequest request) {
         if (request == null) {
+            return SendCommand.empty();
+        }
+        Approval approval = request.approval() == null ? null
+            : new Approval(request.approval().questionId(), request.approval().decisions());
+        return new SendCommand(request.text(), request.fileIds(), request.modelFileIds(),
+            delivery(request.delivery()), request.first(), approval, request.clientMessageId(), List.of());
+    }
+
+    private static Delivery delivery(String value) {
+        if (value == null || value.isBlank()) {
+            return Delivery.AUTO;
+        }
+        return switch (value.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "queue" -> Delivery.QUEUE;
+            case "steer" -> Delivery.STEER;
+            default -> throw new ServiceException(400, "INVALID_ARGUMENT", "delivery 只能是 queue 或 steer");
+        };
+    }
+
+    private static List<PermissionRule> permissionRules(JsonNode body) {
+        JsonNode node = body == null ? null : body.get("permission_rules");
+        if (node == null || node.isNull()) {
             return null;
         }
-        SendMessageCommand.Approval approval = request.approval() == null ? null
-            : new SendMessageCommand.Approval(request.approval().questionId(),
-                request.approval().decisions());
-        return new SendMessageCommand(request.text(), request.fileIds(), request.modelFileIds(),
-            request.delivery(), request.first(), approval, request.clientMessageId());
+        if (!node.isArray()) {
+            throw new IllegalArgumentException("permission_rules 必须是数组或 null");
+        }
+        List<PermissionRule> rules = new ArrayList<>();
+        node.forEach(item -> {
+            if (!item.isObject()) {
+                throw new IllegalArgumentException("权限规则必须是对象");
+            }
+            rules.add(PermissionRule.of(textValue(item, "tool"),
+                textValue(item, "resource"), textValue(item, "effect")));
+        });
+        return rules;
     }
 
     private static Map<String, Boolean> confirmations(JsonNode node) {
@@ -124,9 +158,9 @@ public final class SessionApiParser {
         throw new IllegalArgumentException("user_message_index 必须是整数");
     }
 
-    private static String textValue(JsonNode body, String field) {
-        JsonNode node = body == null ? null : body.get(field);
-        return node == null || node.isNull() ? null : node.asString();
+    private static String textValue(JsonNode node, String field) {
+        JsonNode value = node == null ? null : node.get(field);
+        return value == null || value.isNull() ? null : value.asString();
     }
 
     private static Long longValue(JsonNode node) {

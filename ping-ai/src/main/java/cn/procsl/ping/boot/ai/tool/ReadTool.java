@@ -1,7 +1,6 @@
-package cn.procsl.ping.boot.ai.tool.builtin;
+package cn.procsl.ping.boot.ai.tool;
 import cn.procsl.ping.boot.ai.media.MediaFileService;
 import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
-import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
 
 import cn.procsl.ping.boot.ai.domain.MediaFile;
 import org.springframework.ai.tool.annotation.Tool;

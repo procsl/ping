@@ -63,7 +63,7 @@ class AgentChannelTest {
         ScriptedChatModel model = new ScriptedChatModel();
         model.then(toolCall("call-1", "sampleTool", "{}"));
         model.then(text("时间已获取"));
-        SessionManager agent = TestSessionManagers.create(model, sessions, turns, manager(), List.of(TestToolProvider.provider()));
+        SessionManager agent = TestSessionManagers.create(model, sessions, repository, turns, manager(), List.of(TestToolProvider.provider()));
 
         List<Map<String, Object>> pausedFrames = new CopyOnWriteArrayList<>();
         Dispatcher dispatcher = dispatcher(new AgentChannel(agent));
@@ -119,7 +119,7 @@ class AgentChannelTest {
         TurnService turns = new TurnService(sessions);
         ScriptedChatModel model = new ScriptedChatModel();
         model.then(Flux.never());
-        SessionManager agent = TestSessionManagers.create(model, sessions, turns, manager(), List.of(TestToolProvider.provider()));
+        SessionManager agent = TestSessionManagers.create(model, sessions, repository, turns, manager(), List.of(TestToolProvider.provider()));
         Dispatcher dispatcher = dispatcher(new AgentChannel(agent));
         List<Map<String, Object>> frames = new CopyOnWriteArrayList<>();
         List<Map<String, Object>> cancelFrames = new CopyOnWriteArrayList<>();
@@ -150,7 +150,7 @@ class AgentChannelTest {
         assertEquals(1, cancelFrames.size());
         assertEquals(true, headers(cancelFrames.get(0)).get("is_final"));
         assertEquals("STOPPED",
-            ((cn.procsl.ping.boot.ai.session.SessionView)
+            ((cn.procsl.ping.boot.ai.session.SessionManager.SessionView)
                 cancelFrames.get(0).get("body")).stopReason());
         running.get(5, TimeUnit.SECONDS);
         assertTrue(frames.stream().anyMatch(frame ->
@@ -161,10 +161,10 @@ class AgentChannelTest {
     @DisplayName("运行中发送消息自动进入队列，不再走新回合 chat")
     void runningSendMessageAutoQueues() {
         SessionManager sessions = org.mockito.Mockito.mock(SessionManager.class);
-        org.mockito.Mockito.when(sessions.sendMessage(org.mockito.ArgumentMatchers.eq("1"),
+        org.mockito.Mockito.when(sessions.send(org.mockito.ArgumentMatchers.eq("1"),
                 org.mockito.ArgumentMatchers.any()))
             .thenReturn(Flux.just(StreamEvent.of(
-                cn.procsl.ping.boot.ai.session.SessionSendService.MESSAGE_QUEUED,
+                cn.procsl.ping.boot.ai.session.SessionManager.MESSAGE_QUEUED,
                 Map.of("status", "queued"))));
         AgentChannel channel = new AgentChannel(sessions);
         Dispatcher dispatcher = dispatcher(channel);
@@ -177,13 +177,13 @@ class AgentChannelTest {
 
         assertEquals(2, frames.size());
         StreamEvent event = (StreamEvent) frames.get(0).get("body");
-        assertEquals(cn.procsl.ping.boot.ai.session.SessionSendService.MESSAGE_QUEUED, event.type());
+        assertEquals(cn.procsl.ping.boot.ai.session.SessionManager.MESSAGE_QUEUED, event.type());
         assertEquals("queued", event.payload().get("status"));
         assertEquals(true, headers(frames.get(1)).get("is_final"));
-        org.mockito.ArgumentCaptor<cn.procsl.ping.boot.ai.session.SendMessageCommand> captor =
+        org.mockito.ArgumentCaptor<cn.procsl.ping.boot.ai.session.SessionManager.SendCommand> captor =
             org.mockito.ArgumentCaptor.forClass(
-                cn.procsl.ping.boot.ai.session.SendMessageCommand.class);
-        org.mockito.Mockito.verify(sessions).sendMessage(
+                cn.procsl.ping.boot.ai.session.SessionManager.SendCommand.class);
+        org.mockito.Mockito.verify(sessions).send(
             org.mockito.ArgumentMatchers.eq("1"), captor.capture());
         assertEquals("排队吧", captor.getValue().text());
     }

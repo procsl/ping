@@ -1,8 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
 import cn.procsl.ping.boot.ai.session.SessionManager;
-import cn.procsl.ping.boot.ai.turn.ToolDecision;
-import cn.procsl.ping.boot.ai.session.SessionConfig;
-import cn.procsl.ping.boot.ai.session.Page;
+import cn.procsl.ping.boot.ai.session.SessionManager.ToolDecision;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
 
 import cn.procsl.ping.boot.ai.AgentApplication;
@@ -83,7 +81,7 @@ class JpaIntegrationTest {
         model.then(toolCall("call-1", "shell", "{\"command\":\"true\",\"description\":\"test\"}"));
         model.then(text("时间已获取"));
 
-        List<StreamEvent> paused = agent.chat("100", "现在几点")
+        List<StreamEvent> paused = agent.send("100", SessionManager.SendCommand.direct("现在几点"))
             .collectList()
             .block(TIMEOUT);
 
@@ -95,13 +93,12 @@ class JpaIntegrationTest {
         tools.jackson.databind.json.JsonMapper json = tools.jackson.databind.json.JsonMapper.builder()
             .propertyNamingStrategy(tools.jackson.databind.PropertyNamingStrategies.SNAKE_CASE)
             .build();
-        assertEquals(json.convertValue(agent.state("100").pendingApproval(), Map.class),
+        assertEquals(json.convertValue(agent.get("100", SessionManager.Projection.RUNTIME).pendingApproval(), Map.class),
             paused.get(1).payload());
         String questionId = (String) paused.get(1).payload().get("question_id");
         assertNotNull(questionId);
 
-        List<StreamEvent> resumed = agent.decide("100", questionId,
-                List.of(new ToolDecision("call-1", true, null)))
+        List<StreamEvent> resumed = agent.send("100", SessionManager.SendCommand.approve(questionId, List.of(new ToolDecision("call-1", true, null))))
             .collectList()
             .block(TIMEOUT);
 
@@ -137,28 +134,26 @@ class JpaIntegrationTest {
     @Test
     @DisplayName("分支继承模型覆盖配置，回滚保留原创建与过期时间")
     void branchInheritsModelConfigAndRewindKeepsTimestamps() {
-        var source = agent.createSession("源会话", null, null,
-            Map.of("model_id", "12", "model_name", "custom-model",
-                "reasoning_effort", "high"), null, null);
+        var source = agent.create(new SessionManager.CreateCommand("源会话", null, null, 12L, "custom-model", "high", null, null, null, null));
         String sourceId = source.id();
         model.then(text("答一"));
         model.then(text("答二"));
-        agent.chat(sourceId, "问一").collectList().block(TIMEOUT);
-        agent.chat(sourceId, "问二").collectList().block(TIMEOUT);
+        agent.send(sourceId, SessionManager.SendCommand.direct("问一")).collectList().block(TIMEOUT);
+        agent.send(sourceId, SessionManager.SendCommand.direct("问二")).collectList().block(TIMEOUT);
 
-        var original = agent.findSession(sourceId);
-        var branch = agent.branch(sourceId, 1);
-        SessionConfig branchConfig = agent.sessionConfig(branch.id());
+        var original = agent.get(sourceId, SessionManager.Projection.FULL);
+        var branch = agent.create(SessionManager.CreateCommand.fork(sourceId, 1));
+        SessionManager.SessionView branchConfig = agent.get(branch.id(), SessionManager.Projection.FULL);
         assertEquals(12L, branchConfig.modelId());
         assertEquals("custom-model", branchConfig.modelName());
         assertEquals("high", branchConfig.reasoningEffort());
 
-        agent.rewind(sourceId, 1);
-        var rewound = agent.findSession(sourceId);
+        agent.update(sourceId, SessionManager.UpdateCommand.rewind(1));
+        var rewound = agent.get(sourceId, SessionManager.Projection.FULL);
         assertEquals(original.createdAt(), rewound.createdAt());
         assertEquals(original.expiresAt(), rewound.expiresAt());
-        assertEquals(2, agent.findHistory(sourceId).size());
-        assertEquals(12L, agent.sessionConfig(sourceId).modelId());
+        assertEquals(2, agent.messages(sourceId, SessionManager.MessageScope.HISTORY).size());
+        assertEquals(12L, agent.get(sourceId, SessionManager.Projection.FULL).modelId());
     }
 
     @Test
@@ -175,7 +170,7 @@ class JpaIntegrationTest {
         model.then(Flux.concat(Flux.just(text("部分回复")),
             Flux.error(new IllegalStateException("模型失败"))));
 
-        List<StreamEvent> events = agent.chat("300", "开始")
+        List<StreamEvent> events = agent.send("300", SessionManager.SendCommand.direct("开始"))
             .collectList()
             .block(TIMEOUT);
 
@@ -186,9 +181,9 @@ class JpaIntegrationTest {
                 && "部分回复".equals(message.getText()))
             .findFirst()
             .orElseThrow();
-        assertEquals(true, partial.getMetadata().get(SessionManager.INTERRUPTED_METADATA));
+        assertEquals(true, partial.getMetadata().get(cn.procsl.ping.boot.ai.common.SessionMetadata.INTERRUPTED));
 
-        Page page = agent.findAgentSessions(0, 1);
+        var page = agent.list(1, 1);
         assertTrue(page.total() >= 2);
         assertEquals(1, page.items().size());
         assertEquals("301", page.items().get(0).id());
@@ -204,23 +199,23 @@ class JpaIntegrationTest {
         model.then(text("一"));
         model.then(text("二"));
         model.then(text("三"));
-        agent.chat("400", "问一").collectList().block(TIMEOUT);
-        agent.chat("400", "问二").collectList().block(TIMEOUT);
-        assertEquals(4, agent.findHistory("400").size());
+        agent.send("400", SessionManager.SendCommand.direct("问一")).collectList().block(TIMEOUT);
+        agent.send("400", SessionManager.SendCommand.direct("问二")).collectList().block(TIMEOUT);
+        assertEquals(4, agent.messages("400", SessionManager.MessageScope.HISTORY).size());
 
-        var branch = agent.branch("400", 1);
+        var branch = agent.create(SessionManager.CreateCommand.fork("400", 1));
         assertEquals("撤销测试 · 分支",
-            agent.findSession(branch.id()).metadata().get("title"));
-        assertEquals(3, agent.findHistory(branch.id()).size());
+            agent.get(branch.id(), SessionManager.Projection.FULL).title());
+        assertEquals(3, agent.messages(branch.id(), SessionManager.MessageScope.HISTORY).size());
 
-        agent.rewind("400", 1);
-        assertEquals(2, agent.findHistory("400").size());
+        agent.update("400", SessionManager.UpdateCommand.rewind(1));
+        assertEquals(2, agent.messages("400", SessionManager.MessageScope.HISTORY).size());
         assertEquals("撤销测试",
-            agent.findSession("400").metadata().get("title"));
+            agent.get("400", SessionManager.Projection.FULL).title());
 
-        agent.chat("400", "问三").collectList().block(TIMEOUT);
-        assertEquals(4, agent.findHistory("400").size());
-        assertEquals("三", agent.findHistory("400").get(3).message().getText());
+        agent.send("400", SessionManager.SendCommand.direct("问三")).collectList().block(TIMEOUT);
+        assertEquals(4, agent.messages("400", SessionManager.MessageScope.HISTORY).size());
+        assertEquals("三", agent.messages("400", SessionManager.MessageScope.HISTORY).get(3).text());
     }
 
     private static ChatResponse text(String text) {

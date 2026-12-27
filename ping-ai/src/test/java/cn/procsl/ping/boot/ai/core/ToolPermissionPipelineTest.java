@@ -2,7 +2,7 @@ package cn.procsl.ping.boot.ai.core;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
 import cn.procsl.ping.boot.ai.permission.ToolPermissionPolicy;
-import cn.procsl.ping.boot.ai.tool.ToolErrors;
+import cn.procsl.ping.boot.ai.common.ToolErrors;
 import cn.procsl.ping.boot.ai.tool.ToolEventManager;
 
 import org.junit.jupiter.api.BeforeEach;

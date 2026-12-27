@@ -5,10 +5,13 @@ import cn.procsl.ping.boot.ai.api.dto.SessionDtos.ChatRequest;
 import cn.procsl.ping.boot.ai.api.dto.SessionDtos.CreateSessionRequest;
 import cn.procsl.ping.boot.ai.api.dto.SessionDtos.MessageOrderRequest;
 import cn.procsl.ping.boot.ai.api.dto.SessionDtos.MessageStatusRequest;
-import cn.procsl.ping.boot.ai.session.MessageView;
 import cn.procsl.ping.boot.ai.session.SessionManager;
-import cn.procsl.ping.boot.ai.session.SessionPage;
-import cn.procsl.ping.boot.ai.session.SessionView;
+import cn.procsl.ping.boot.ai.session.SessionManager.MessageScope;
+import cn.procsl.ping.boot.ai.session.SessionManager.MessageView;
+import cn.procsl.ping.boot.ai.session.SessionManager.Projection;
+import cn.procsl.ping.boot.ai.session.SessionManager.QueueChange;
+import cn.procsl.ping.boot.ai.session.SessionManager.SessionPage;
+import cn.procsl.ping.boot.ai.session.SessionManager.SessionView;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -42,68 +45,80 @@ public class SessionController {
     @GetMapping
     public SessionPage findSessions(@RequestParam(defaultValue = "1") int offset,
                                     @RequestParam(defaultValue = "20") int limit) {
-        return sessions.findSessionPage(offset, limit);
+        return sessions.list(offset, limit);
     }
 
     @PostMapping
     public ResponseEntity<SessionView> createSession(
         @RequestBody(required = false) CreateSessionRequest body) {
         return ResponseEntity.status(HttpStatus.CREATED)
-            .body(sessions.createSessionView(SessionApiParser.toCreateCommand(body)));
+            .body(sessions.create(SessionApiParser.toCreateCommand(body)));
     }
 
     @GetMapping("/{sessionId}")
     public SessionView findSession(@PathVariable String sessionId,
                                    @RequestParam(value = "projection", required = false) String projection) {
-        return sessions.findSessionView(sessionId, "runtime".equals(projection));
+        return sessions.get(sessionId,
+            "runtime".equals(projection) ? Projection.RUNTIME : Projection.FULL);
     }
 
     @PutMapping("/{sessionId}")
     public SessionView updateSession(@PathVariable String sessionId,
                                      @RequestBody(required = false) JsonNode body) {
-        return sessions.updateSessionView(sessionId, SessionApiParser.toUpdateCommand(body));
+        return sessions.update(sessionId, SessionApiParser.toUpdateCommand(body));
     }
 
     @DeleteMapping("/{sessionId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteSession(@PathVariable String sessionId) {
-        sessions.deleteSession(sessionId);
+        sessions.delete(sessionId);
     }
 
     @GetMapping("/{sessionId}/messages")
     public List<MessageView> findMessages(@PathVariable String sessionId,
                                           @RequestParam(value = "view", required = false) String view) {
-        return sessions.findMessageViews(sessionId, view);
+        return sessions.messages(sessionId, messageScope(view));
     }
 
     @PostMapping(value = "/{sessionId}/messages", produces = "text/event-stream;charset=UTF-8")
     public Flux<ServerSentEvent<StreamEvent>> sendMessage(
         @PathVariable String sessionId, @RequestBody(required = false) ChatRequest request) {
-        return sse(sessions.sendMessage(sessionId, SessionApiParser.toSendCommand(request)));
+        return sse(sessions.send(sessionId, SessionApiParser.toSendCommand(request)));
     }
 
     @PatchMapping("/{sessionId}/messages")
     public List<MessageView> reorderMessages(@PathVariable String sessionId,
                                              @RequestBody(required = false) MessageOrderRequest body) {
-        return sessions.reorderMessages(sessionId, body == null ? null : body.orderedIds());
+        return sessions.changeQueue(sessionId,
+            QueueChange.reorder(body == null ? null : body.orderedIds()));
     }
 
     @PatchMapping("/{sessionId}/messages/{messageId}")
     public List<MessageView> updateMessage(@PathVariable String sessionId,
                                            @PathVariable String messageId,
                                            @RequestBody(required = false) MessageStatusRequest body) {
-        return sessions.updateMessageStatus(sessionId, messageId, body == null ? null : body.status());
+        return sessions.changeQueue(sessionId,
+            QueueChange.status(messageId, body == null ? null : body.status()));
     }
 
     @DeleteMapping("/{sessionId}/messages/{messageId}")
     public List<MessageView> removeMessage(@PathVariable String sessionId,
                                            @PathVariable String messageId) {
-        return sessions.removeMessage(sessionId, messageId);
+        return sessions.changeQueue(sessionId, QueueChange.remove(messageId));
+    }
+
+    static MessageScope messageScope(String view) {
+        if ("history".equals(view)) {
+            return MessageScope.HISTORY;
+        }
+        if ("pending".equals(view)) {
+            return MessageScope.PENDING;
+        }
+        return MessageScope.ALL;
     }
 
     private static Flux<ServerSentEvent<StreamEvent>> sse(Flux<StreamEvent> events) {
         return events.map(event -> ServerSentEvent.<StreamEvent>builder(event)
-            .event(event.type())
-            .build());
+            .event(event.type()).build());
     }
 }

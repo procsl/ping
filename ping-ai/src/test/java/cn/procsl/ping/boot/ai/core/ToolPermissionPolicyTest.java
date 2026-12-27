@@ -1,7 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
 import cn.procsl.ping.boot.ai.permission.PermissionEffect;
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
-import cn.procsl.ping.boot.ai.permission.PermissionRuleService;
 import cn.procsl.ping.boot.ai.permission.ToolPermissionPolicy;
 
 import org.junit.jupiter.api.DisplayName;
@@ -146,11 +145,10 @@ class ToolPermissionPolicyTest {
         assertEquals(PermissionEffect.ALLOW, fallbackConfirm.effectOf("x", "{}", null));
         assertEquals(PermissionEffect.ASK, fallbackConfirm.effectOf("x", "{}", CONFIRM_METADATA));
 
-        PermissionRuleService parser = new PermissionRuleService(null,
-            JsonMapper.builder().build(), null);
-        assertEquals(List.of(), parser.parseRulesJson(" "));
-        assertThrows(IllegalArgumentException.class, () -> parser.parseRulesJson("{broken json"));
+        JsonMapper json = JsonMapper.builder().build();
+        assertEquals(List.of(), PermissionRule.parseJson(" ", json));
+        assertThrows(IllegalArgumentException.class, () -> PermissionRule.parseJson("{broken json", json));
         assertThrows(IllegalArgumentException.class,
-            () -> parser.parseRulesJson("[{\"tool\":\"x\",\"effect\":\"bad\"}]"));
+            () -> PermissionRule.parseJson("[{\"tool\":\"x\",\"effect\":\"bad\"}]", json));
     }
 }

@@ -1,7 +1,9 @@
 package cn.procsl.ping.boot.ai.tool;
 import cn.procsl.ping.boot.ai.common.ServiceException;
 
-import cn.procsl.ping.boot.ai.config.AgentSettingKeys;
+import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
+import cn.procsl.ping.boot.ai.permission.ToolPermissionPolicy;
 import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
 import cn.procsl.ping.boot.ai.runtime.RuntimeSnapshot;
 import org.springframework.stereotype.Service;
@@ -47,17 +49,20 @@ public class ToolSettingService {
         Map<String, Boolean> merged = new LinkedHashMap<>(storedSettings());
         merged.putAll(normalized);
         settings.writeGlobal(
-            Map.of(AgentSettingKeys.TOOLS_CONFIRMATIONS, merged), List.of());
+            Map.of(RuntimeSettingsResolver.TOOLS_CONFIRMATIONS, merged), List.of());
         return listGlobal();
     }
 
-    private Map<String, Boolean> globalConfirmations() {
-        Map<String, Boolean> stored = storedSettings();
-        Map<String, Boolean> result = new LinkedHashMap<>();
-        for (ToolRegistry.ToolDescriptor tool : registry.descriptors()) {
-            result.put(tool.name(), stored.getOrDefault(tool.name(), tool.defaultRequiresConfirmation()));
+    public ToolPermissionPolicy policyFor(RuntimeSnapshot snapshot, List<PermissionRule> extraRules) {
+        List<PermissionRule> rules = new java.util.ArrayList<>(snapshot.permissionRules());
+        if (extraRules != null) {
+            rules.addAll(extraRules);
         }
-        return result;
+        return new ToolPermissionPolicy(rules, effectiveConfirmations(snapshot));
+    }
+
+    public ToolPermissionPolicy policyForSession(String sessionId, List<PermissionRule> extraRules) {
+        return policyFor(settings.resolve(sessionId), extraRules);
     }
 
     public Map<String, Boolean> normalizeSessionConfirmations(Map<String, Boolean> confirmations) {
@@ -82,7 +87,7 @@ public class ToolSettingService {
 
     public Map<String, Boolean> sessionOverrides(String sessionId) {
         Object raw = settings.sessionOverrides(sessionId)
-            .get(AgentSettingKeys.TOOLS_CONFIRMATIONS);
+            .get(RuntimeSettingsResolver.TOOLS_CONFIRMATIONS);
         if (!(raw instanceof Map<?, ?> map)) {
             return Map.of();
         }
@@ -118,7 +123,7 @@ public class ToolSettingService {
     }
 
     private Map<String, Boolean> storedSettings() {
-        Object raw = settings.globalOverrides().get(AgentSettingKeys.TOOLS_CONFIRMATIONS);
+        Object raw = settings.globalOverrides().get(RuntimeSettingsResolver.TOOLS_CONFIRMATIONS);
         if (!(raw instanceof Map<?, ?> map)) {
             return new LinkedHashMap<>();
         }

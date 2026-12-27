@@ -1,375 +1,442 @@
 package cn.procsl.ping.boot.ai.session;
 
+import cn.procsl.ping.boot.ai.agent.AgentConfigService;
 import cn.procsl.ping.boot.ai.common.ServiceException;
-import cn.procsl.ping.boot.ai.common.SessionMetadata;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.model.ChatClientFactory;
+import cn.procsl.ping.boot.ai.model.ModelConfigService;
+import cn.procsl.ping.boot.ai.model.ProviderModelService;
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
+import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
-import cn.procsl.ping.boot.ai.turn.ConversationService;
-import cn.procsl.ping.boot.ai.turn.SessionState;
-import cn.procsl.ping.boot.ai.turn.ToolDecision;
+import cn.procsl.ping.boot.ai.tool.ToolSettingService;
 import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionEvent;
+import org.springframework.ai.session.SessionRepository;
+import org.springframework.ai.session.SessionService;
+import org.springaicommunity.session.turn.TurnService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class SessionManager {
 
-    public static final String INTERRUPTED_METADATA = SessionMetadata.INTERRUPTED;
-    public static final String AGENT_ID_METADATA = SessionMetadata.AGENT_ID;
-    public static final String MODEL_ID_METADATA = SessionMetadata.MODEL_ID;
-    public static final String MODEL_NAME_METADATA = SessionMetadata.MODEL_NAME;
-    public static final String REASONING_EFFORT_METADATA = SessionMetadata.REASONING_EFFORT;
-    public static final String TITLE_METADATA = SessionMetadata.TITLE;
-    public static final String DEFAULT_TITLE = SessionMetadata.DEFAULT_TITLE;
-    public static final String ARCHIVED_METADATA = SessionMetadata.ARCHIVED;
+    public static final String MESSAGE_QUEUED = "message.queued";
+    private static final int MAX_TRACKED_CLIENT_MESSAGES = 500;
 
-    private final SessionLifecycleService sessionService;
-    private final SessionConfigService configService;
-    private final SessionHistoryService historyService;
-    private final InboxService inboxService;
-    private final ConversationService conversationService;
-    private final SessionQueryService queryService;
-    private final SessionSendService sendService;
+    private final SessionStore store;
+    private final SessionSettings settings;
+    private final SessionInbox inbox;
+    private final TurnRunner runner;
+    private final SessionViews views;
+    private final Map<String, Set<String>> clientMessageIds = new ConcurrentHashMap<>();
 
-    public SessionManager(SessionLifecycleService sessionService,
-                          SessionConfigService configService,
-                          SessionHistoryService historyService,
-                          InboxService inboxService,
-                          ConversationService conversationService,
-                          SessionQueryService queryService,
-                          SessionSendService sendService) {
-        this.sessionService = sessionService;
-        this.configService = configService;
-        this.historyService = historyService;
-        this.inboxService = inboxService;
-        this.conversationService = conversationService;
-        this.queryService = queryService;
-        this.sendService = sendService;
+    public SessionManager(SessionService sessions, SessionRepository sessionRepository,
+                          TurnService turnService, RuntimeSettingsResolver runtimeSettings,
+                          AgentConfigService agentConfigs, ToolSettingService toolSettings,
+                          ModelConfigService modelConfigs, ChatClientFactory chatClients,
+                          MediaFileService mediaFiles, ProviderModelService providerModels) {
+        this.store = new SessionStore(sessions, sessionRepository, turnService);
+        this.settings = new SessionSettings(store, runtimeSettings, agentConfigs, toolSettings, modelConfigs);
+        this.inbox = new SessionInbox(sessions, mediaFiles);
+        this.runner = new TurnRunner(store, settings, inbox, sessions, turnService, chatClients,
+            mediaFiles, modelConfigs, providerModels);
+        this.views = new SessionViews(store, settings, inbox, runner, mediaFiles);
     }
 
-    public SessionView createSessionView(SessionCreateCommand cmd) {
-        SessionCreateCommand command = cmd == null
-            ? new SessionCreateCommand(null, null, null, null, null, null, null, null, null) : cmd;
-        if (command.sourceSessionId() != null && !command.sourceSessionId().isBlank()) {
-            if (command.agentId() != null || command.modelId() != null || command.modelName() != null
-                    || command.reasoningEffort() != null || command.toolConfirmations() != null
-                    || (command.permissionRules() != null && !command.permissionRules().isEmpty())) {
-                throw new ServiceException(400, "INVALID_ARGUMENT",
-                    "fork 创建不支持同时指定运行配置覆盖，请创建后再更新");
-            }
-            String sourceId = command.sourceSessionId().trim();
-            Session forked = command.userMessageIndex() != null
-                ? branch(sourceId, command.userMessageIndex())
-                : fork(sourceId);
-            if (command.title() != null && !command.title().isBlank()) {
-                updateSession(forked.id(), SessionUpdate.titleOnly(command.title().trim()));
-                forked = findSession(forked.id());
-            }
-            return queryService.toView(forked);
+    public SessionPage list(int offset, int limit) {
+        return views.list(offset, limit);
+    }
+
+    public SessionView create(CreateCommand command) {
+        CreateCommand cmd = command == null ? CreateCommand.empty() : command;
+        if (cmd.sourceSessionId() != null && !cmd.sourceSessionId().isBlank()) {
+            rejectForkOverrides(cmd);
+            String sourceId = cmd.sourceSessionId().trim();
+            store.require(sourceId);
+            store.requireIdle(sourceId);
+            List<SessionEvent> events = cmd.userMessageIndex() != null
+                ? store.prefixEvents(sourceId, cmd.userMessageIndex(), true)
+                : store.timelineEvents(sourceId);
+            Session source = store.require(sourceId);
+            Session branch = store.create(cmd.title() == null || cmd.title().isBlank()
+                ? SessionStore.branchTitle(source) : cmd.title(), null);
+            settings.copySettings(sourceId, branch.id());
+            store.copyEvents(branch.id(), events);
+            return views.toView(store.require(branch.id()));
         }
-        return queryService.toView(create(command));
+        Session created = store.create(cmd.title(), cmd.archived());
+        settings.applyInitial(created.id(), cmd);
+        return views.toView(created);
     }
 
-    public Session create(SessionCreateCommand cmd) {
-        SessionCreateCommand command = cmd == null
-            ? new SessionCreateCommand(null, null, null, null, null, null, null, null, null) : cmd;
-        String title = command.title() == null || command.title().isBlank()
-            ? "新会话" : command.title().trim();
-        Session created = sessionService.createRaw(title, command.archived());
-        configService.applyInitialSettings(created.id(), command.agentId(), command.modelId(),
-            command.modelName(), command.reasoningEffort(), command.toolConfirmations(),
-            command.permissionRules());
-        return created;
+    public SessionView get(String sessionId, Projection projection) {
+        return views.find(sessionId, projection == Projection.RUNTIME);
+    }
+
+    public Optional<SessionView> latest(boolean includeArchived) {
+        Session session = store.latest(includeArchived);
+        return session == null ? Optional.empty() : Optional.of(views.toView(session));
     }
 
     @Transactional
-    public SessionView updateSessionView(String sessionId, SessionUpdateCommand cmd) {
-        SessionUpdateCommand command = cmd == null
-            ? new SessionUpdateCommand(null, null, null, null, null, null, null, null, false, null, false)
-            : cmd;
-        state(sessionId);
-        if (command.userMessageIndex() != null && command.userMessageIndex() < 0) {
+    public SessionView update(String sessionId, UpdateCommand command) {
+        UpdateCommand cmd = command == null ? UpdateCommand.empty() : command;
+        store.require(sessionId);
+        if (cmd.userMessageIndex() != null && cmd.userMessageIndex() < 0) {
             throw new ServiceException(400, "INVALID_ARGUMENT", "user_message_index 不能小于 0");
         }
-        if (command.cancel()) {
-            cancel(sessionId);
+        if (cmd.cancel()) {
+            runner.cancel(sessionId);
         }
-        if (command.userMessageIndex() != null) {
-            rewind(sessionId, command.userMessageIndex());
+        if (cmd.userMessageIndex() != null) {
+            store.rewind(sessionId, cmd.userMessageIndex());
         }
-        if (!command.provided().isEmpty()) {
-            updateSession(sessionId, new SessionUpdate(
-                command.provided(), command.title(), command.agentId(), command.modelId(),
-                command.modelName(), command.reasoningEffort(),
-                command.toolConfirmations(), command.archived()));
+        if (!cmd.provided().isEmpty()) {
+            settings.update(sessionId, cmd);
         }
-        if (command.generateTitle()) {
-            generateSessionTitle(sessionId);
+        if (cmd.generateTitle()) {
+            store.generateTitle(sessionId);
         }
-        return queryService.toView(findSession(sessionId));
+        return views.toView(store.require(sessionId));
     }
 
-    public SessionPage findSessionPage(int offset, int limit) {
-        return queryService.findSessions(offset, limit);
+    public void delete(String sessionId) {
+        store.delete(sessionId);
+        inbox.clear(sessionId);
+        settings.clearSettings(sessionId);
+        clientMessageIds.remove(sessionId);
     }
 
-    public SessionView findSessionView(String sessionId, boolean runtimeOnly) {
-        return queryService.findSession(sessionId, runtimeOnly);
+    public List<MessageView> messages(String sessionId, MessageScope scope) {
+        return views.messages(sessionId, scope);
     }
 
-    public List<MessageView> findMessageViews(String sessionId, String view) {
-        return queryService.findMessages(sessionId, view);
-    }
-
-    public Flux<StreamEvent> sendMessage(String sessionId, SendMessageCommand cmd) {
-        return sendService.sendMessage(sessionId, cmd);
-    }
-
-    public List<MessageView> reorderMessages(String sessionId, List<String> orderedIds) {
-        inboxService.inboxAction(sessionId, null, "reorder", orderedIds);
-        return queryService.findMessages(sessionId, "all");
-    }
-
-    public List<MessageView> updateMessageStatus(String sessionId, String messageId, String status) {
-        String value = status == null ? "" : status.trim().toLowerCase();
-        String action = switch (value) {
-            case "queue", "queued", "retry" -> "to_queue";
-            case "steer" -> "steer_now";
-            default -> throw new ServiceException(400, "INVALID_ARGUMENT",
-                "status 只能是 queued、retry 或 steer");
-        };
-        inboxService.inboxAction(sessionId, messageId, action, null);
-        return queryService.findMessages(sessionId, "all");
-    }
-
-    public List<MessageView> removeMessage(String sessionId, String messageId) {
-        inboxService.inboxAction(sessionId, messageId, "remove", null);
-        return queryService.findMessages(sessionId, "all");
-    }
-
-    public Session createSession(String title) {
-        return createDomainSession(title, null, null, null, null, null);
-    }
-
-    public Session createSession(String title, Long agentId) {
-        return createDomainSession(title, agentId, null, null, null, null);
-    }
-
-    public Session createSession(String title, Long agentId,
-                                 Map<String, Boolean> toolConfirmations) {
-        return createDomainSession(title, agentId, toolConfirmations, null, null, null);
-    }
-
-    public Session createSession(String title, Long agentId,
-                                 Map<String, Boolean> toolConfirmations,
-                                 Map<String, Object> inheritedMetadata) {
-        return createSession(title, agentId, toolConfirmations, inheritedMetadata, null, null);
-    }
-
-    public Session createSession(String title, Long agentId,
-                                 Map<String, Boolean> toolConfirmations,
-                                 Map<String, Object> inheritedMetadata,
-                                 List<PermissionRule> permissionRules,
-                                 Boolean archived) {
-        return createDomainSession(title, agentId, toolConfirmations,
-            inheritedMetadata, permissionRules, archived);
-    }
-
-    private Session createDomainSession(String title, Long agentId,
-                                        Map<String, Boolean> toolConfirmations,
-                                        Map<String, Object> inherited,
-                                        List<PermissionRule> rules, Boolean archived) {
-        Long modelId = inherited == null ? null : longValue(inherited.get(SessionMetadata.MODEL_ID));
-        String modelName = inherited == null || inherited.get(SessionMetadata.MODEL_NAME) == null
-            ? null : inherited.get(SessionMetadata.MODEL_NAME).toString();
-        String effort = inherited == null || inherited.get(SessionMetadata.REASONING_EFFORT) == null
-            ? null : inherited.get(SessionMetadata.REASONING_EFFORT).toString();
-        return create(new SessionCreateCommand(title, agentId, toolConfirmations,
-            modelId, modelName, effort, null, null, rules, archived));
-    }
-
-    private static Long longValue(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
+    public Flux<StreamEvent> send(String sessionId, SendCommand command) {
+        SendCommand cmd = command == null ? SendCommand.empty() : command;
+        store.require(sessionId);
+        if (cmd.approval() != null) {
+            return decide(sessionId, cmd);
         }
-        if (value == null) return null;
+        if (cmd.clientMessageId() != null && !cmd.clientMessageId().isBlank()
+                && !registerClientMessage(sessionId, cmd.clientMessageId())) {
+            return Flux.empty();
+        }
+        Delivery delivery = cmd.delivery() == null ? Delivery.AUTO : cmd.delivery();
+        if (delivery == Delivery.DIRECT) {
+            return runner.chat(sessionId, cmd.text(), cmd.fileIds(), cmd.modelFileIds(), cmd.permissionRules());
+        }
+        if (delivery == Delivery.QUEUE || delivery == Delivery.STEER) {
+            return enqueue(sessionId, cmd, delivery);
+        }
+        if (shouldQueue(sessionId)) {
+            return enqueue(sessionId, cmd, Delivery.AUTO);
+        }
         try {
-            return Long.valueOf(value.toString());
-        } catch (NumberFormatException error) {
-            return null;
+            return runner.chat(sessionId, cmd.text(), cmd.fileIds(), cmd.modelFileIds(), cmd.permissionRules());
+        } catch (ServiceException error) {
+            if ("AGENT_BUSY".equals(error.getCode())) {
+                return enqueue(sessionId, cmd, Delivery.AUTO);
+            }
+            throw error;
         }
     }
 
-    public Long sessionAgentId(String sessionId) {
-        return configService.sessionAgentId(sessionId);
-    }
-
-    public SessionConfig sessionConfig(String sessionId) {
-        return configService.sessionConfig(sessionId);
-    }
-
-    public SessionConfig sessionConfig(Session session) {
-        return configService.sessionConfig(session);
-    }
-
-    public SessionConfig updateSessionConfig(String sessionId, Long agentId,
-                                             Map<String, Boolean> toolConfirmations) {
-        return configService.updateSessionConfig(sessionId, agentId, toolConfirmations);
-    }
-
-    public SessionConfig updateSessionConfig(String sessionId, Long agentId,
-                                             Long modelId,
-                                             Map<String, Boolean> toolConfirmations,
-                                             String reasoningEffort) {
-        return configService.updateSessionConfig(sessionId, agentId, modelId,
-            toolConfirmations, reasoningEffort);
-    }
-
-    public SessionConfig updateSessionConfig(String sessionId, Long agentId,
-                                             Long modelId,
-                                             String modelName,
-                                             Map<String, Boolean> toolConfirmations,
-                                             String reasoningEffort) {
-        return configService.updateSessionConfig(sessionId, agentId, modelId,
-            modelName, toolConfirmations, reasoningEffort);
-    }
-
-    public Page findAgentSessions(int offset, int limit) {
-        return sessionService.findAgentSessions(offset, limit);
-    }
-
-    public Session findLatestAgentSession(boolean includeArchived) {
-        return sessionService.findLatestAgentSession(includeArchived);
-    }
-
-    public static boolean isArchived(Session session) {
-        return SessionLifecycleService.isArchived(session);
-    }
-
-    public List<PermissionRule> sessionPermissionRules(String sessionId) {
-        return configService.sessionPermissionRules(sessionId);
-    }
-
-    public Session updatePermissionRules(String sessionId, List<PermissionRule> rules) {
-        return configService.updatePermissionRules(sessionId, rules);
-    }
-
-    public Session updateRunConfig(String sessionId, Long agentId, Long modelId,
-                                   String modelName, Boolean archived) {
-        return configService.updateRunConfig(sessionId, agentId, modelId, modelName, archived);
-    }
-
-    public Session findSession(String sessionId) {
-        return sessionService.findSession(sessionId);
-    }
-
-    public Session updateSession(String sessionId, SessionUpdate update) {
-        return configService.updateSession(sessionId, update);
-    }
-
-    public Session generateSessionTitle(String sessionId) {
-        return sessionService.generateTitle(sessionId);
-    }
-
-    public void deleteSession(String sessionId) {
-        SessionState state = conversationService.state(sessionId);
-        if ("RUNNING".equals(state.status()) || state.pendingApproval() != null) {
-            throw new ServiceException(409, "SESSION_BUSY",
-                "会话正在运行或等待审批，无法删除: " + sessionId);
+    public List<MessageView> changeQueue(String sessionId, QueueChange change) {
+        store.require(sessionId);
+        QueueChange cmd = change == null ? null : change;
+        if (cmd == null) {
+            throw new ServiceException(400, "INVALID_ARGUMENT", "队列操作不能为空");
         }
-        inboxService.clear(sessionId);
-        configService.clearSessionSettings(sessionId);
-        sendService.clearSession(sessionId);
-        sessionService.delete(sessionId);
-    }
-
-    public List<HistoryItem> findHistory(String sessionId) {
-        return historyService.findHistory(sessionId);
-    }
-
-    public Session branch(String sessionId, int userMessageIndex) {
-        Session source = sessionService.requireSession(sessionId);
-        sessionService.requireSessionIdle(sessionId);
-        return copySessionToNew(source,
-            sessionService.prefixEvents(sessionId, userMessageIndex, true));
-    }
-
-    public Session fork(String sessionId) {
-        Session source = sessionService.requireSession(sessionId);
-        sessionService.requireSessionIdle(sessionId);
-        return copySessionToNew(source, sessionService.timelineEvents(sessionId));
-    }
-
-    private Session copySessionToNew(Session source, List<SessionEvent> events) {
-        Session branch = sessionService.createRaw(SessionLifecycleService.branchTitle(source), null);
-        configService.copySessionSettings(source.id(), branch.id());
-        sessionService.copyEvents(branch.id(), events);
-        return branch;
-    }
-
-    public void rewind(String sessionId, int userMessageIndex) {
-        sessionService.rewind(sessionId, userMessageIndex);
-    }
-
-    public Flux<StreamEvent> chat(String sessionId, String text) {
-        return conversationService.chat(sessionId, text);
-    }
-
-    public Flux<StreamEvent> chat(String sessionId, String text, List<String> fileIds) {
-        return conversationService.chat(sessionId, text, fileIds);
-    }
-
-    public Flux<StreamEvent> chat(String sessionId, String text, List<String> fileIds,
-                                  List<String> modelFileIds) {
-        return conversationService.chat(sessionId, text, fileIds, modelFileIds);
-    }
-
-    public Flux<StreamEvent> chat(String sessionId, String text, List<String> fileIds,
-                                  List<String> modelFileIds, List<PermissionRule> extraRules) {
-        return conversationService.chat(sessionId, text, fileIds, modelFileIds, extraRules);
-    }
-
-    public Flux<StreamEvent> decide(String sessionId, String questionId, List<ToolDecision> decisions) {
-        return conversationService.decide(sessionId, questionId, decisions);
-    }
-
-    public Flux<StreamEvent> decide(String sessionId, String questionId, List<ToolDecision> decisions,
-                                    List<PermissionRule> extraRules) {
-        return conversationService.decide(sessionId, questionId, decisions, extraRules);
-    }
-
-    public SessionState state(String sessionId) {
-        return conversationService.state(sessionId);
-    }
-
-    public SessionState stateOf(String sessionId) {
-        return conversationService.stateOf(sessionId);
-    }
-
-    public void cancel(String sessionId) {
-        conversationService.cancel(sessionId);
-    }
-
-    public List<InboxItem> inbox(String sessionId) {
-        return inboxService.inbox(sessionId);
-    }
-
-    public List<InboxItem> addInbox(String sessionId, String text, List<String> fileIds,
-                                    List<String> modelFileIds, String delivery, boolean first) {
-        return inboxService.addInbox(sessionId, text, fileIds, modelFileIds, delivery, first);
-    }
-
-    public List<InboxItem> inboxAction(String sessionId, String itemId, String action,
-                                       List<String> orderedIds) {
-        return inboxService.inboxAction(sessionId, itemId, action, orderedIds);
+        inbox.applyChange(sessionId, cmd.itemId(), cmd.action(), cmd.orderedIds(), runner.isBusy(sessionId));
+        if (cmd.action() == QueueChange.Action.REQUEUE || cmd.action() == QueueChange.Action.STEER) {
+            runner.scheduleDrain(sessionId);
+        }
+        return views.messages(sessionId, MessageScope.ALL);
     }
 
     public static ServiceException toServiceException(Throwable error, String sessionId) {
-        return ConversationService.toServiceException(error, sessionId);
+        return TurnRunner.toServiceException(error, sessionId);
+    }
+
+    private Flux<StreamEvent> decide(String sessionId, SendCommand cmd) {
+        if ((cmd.text() != null && !cmd.text().isBlank())
+                || !cmd.fileIds().isEmpty() || !cmd.modelFileIds().isEmpty()) {
+            throw invalid("approval 不能与文本或附件同时发送");
+        }
+        Approval approval = cmd.approval();
+        if (approval.questionId() == null || approval.questionId().isBlank()) {
+            throw invalid("question_id 不能为空");
+        }
+        if (approval.decisions() == null) {
+            throw invalid("decisions 不能为空");
+        }
+        return runner.decide(sessionId, approval.questionId(), approval.decisions(), cmd.permissionRules());
+    }
+
+    private Flux<StreamEvent> enqueue(String sessionId, SendCommand cmd, Delivery delivery) {
+        String mode = delivery == Delivery.STEER ? SessionInbox.DELIVERY_STEER : SessionInbox.DELIVERY_QUEUE;
+        inbox.enqueue(sessionId, cmd.text(), cmd.fileIds(), cmd.modelFileIds(), mode,
+            Boolean.TRUE.equals(cmd.first()), runner.isBusy(sessionId));
+        runner.scheduleDrain(sessionId);
+        return Flux.just(StreamEvent.of(MESSAGE_QUEUED, Map.of("session_id", sessionId, "status", "queued")));
+    }
+
+    private boolean shouldQueue(String sessionId) {
+        SessionState state = runner.stateOf(sessionId);
+        return "RUNNING".equals(state.status()) || "PARKED".equals(state.status())
+            || state.pendingApproval() != null;
+    }
+
+    private boolean registerClientMessage(String sessionId, String clientMessageId) {
+        Set<String> seen = clientMessageIds.computeIfAbsent(sessionId, k -> ConcurrentHashMap.newKeySet());
+        synchronized (seen) {
+            if (seen.contains(clientMessageId)) {
+                return false;
+            }
+            if (seen.size() >= MAX_TRACKED_CLIENT_MESSAGES) {
+                String oldest = seen.iterator().next();
+                seen.remove(oldest);
+            }
+            seen.add(clientMessageId);
+            return true;
+        }
+    }
+
+    private static void rejectForkOverrides(CreateCommand cmd) {
+        if (cmd.agentId() != null || cmd.modelId() != null || cmd.modelName() != null
+                || cmd.reasoningEffort() != null || cmd.toolConfirmations() != null
+                || (cmd.permissionRules() != null && !cmd.permissionRules().isEmpty())) {
+            throw new ServiceException(400, "INVALID_ARGUMENT",
+                "fork 创建不支持同时指定运行配置覆盖，请创建后再更新");
+        }
+    }
+
+    private static ServiceException invalid(String message) {
+        return new ServiceException(400, "INVALID_ARGUMENT", message);
+    }
+
+    public enum Projection { FULL, RUNTIME }
+
+    public enum MessageScope { ALL, HISTORY, PENDING }
+
+    public enum Delivery { AUTO, DIRECT, QUEUE, STEER }
+
+    public enum Field {
+        TITLE, AGENT_ID, MODEL_ID, MODEL_NAME, REASONING_EFFORT,
+        TOOL_CONFIRMATIONS, ARCHIVED, PERMISSION_RULES
+    }
+
+    public record CreateCommand(String title, Long agentId,
+                                Map<String, Boolean> toolConfirmations,
+                                Long modelId, String modelName, String reasoningEffort,
+                                String sourceSessionId, Integer userMessageIndex,
+                                List<PermissionRule> permissionRules, Boolean archived) {
+
+        public CreateCommand {
+            toolConfirmations = toolConfirmations == null ? null : Map.copyOf(toolConfirmations);
+            permissionRules = permissionRules == null ? null : List.copyOf(permissionRules);
+        }
+
+        public static CreateCommand empty() {
+            return new CreateCommand(null, null, null, null, null, null, null, null, null, null);
+        }
+
+        public static CreateCommand of(String title) {
+            return new CreateCommand(title, null, null, null, null, null, null, null, null, null);
+        }
+
+        public static CreateCommand fork(String sourceSessionId, Integer userMessageIndex) {
+            return new CreateCommand(null, null, null, null, null, null,
+                sourceSessionId, userMessageIndex, null, null);
+        }
+    }
+
+    public record UpdateCommand(Set<Field> provided, String title, Long agentId,
+                                Long modelId, String modelName, String reasoningEffort,
+                                Map<String, Boolean> toolConfirmations, Boolean archived,
+                                List<PermissionRule> permissionRules, boolean cancel,
+                                Integer userMessageIndex, boolean generateTitle) {
+
+        private static final Set<Field> CONFIG_FIELDS = Set.of(
+            Field.AGENT_ID, Field.MODEL_ID, Field.MODEL_NAME,
+            Field.REASONING_EFFORT, Field.TOOL_CONFIRMATIONS);
+
+        public UpdateCommand {
+            provided = provided == null ? Set.of() : Set.copyOf(provided);
+            toolConfirmations = toolConfirmations == null ? null : Map.copyOf(toolConfirmations);
+            permissionRules = permissionRules == null ? null : List.copyOf(permissionRules);
+        }
+
+        public boolean has(Field field) {
+            return provided.contains(field);
+        }
+
+        boolean hasAnyConfig() {
+            return provided.stream().anyMatch(CONFIG_FIELDS::contains);
+        }
+
+        public static UpdateCommand empty() {
+            return new UpdateCommand(Set.of(), null, null, null, null, null,
+                null, null, null, false, null, false);
+        }
+
+        public static UpdateCommand title(String title) {
+            return new UpdateCommand(Set.of(Field.TITLE), title, null, null, null, null,
+                null, null, null, false, null, false);
+        }
+
+        public static UpdateCommand cancelAction() {
+            return new UpdateCommand(Set.of(), null, null, null, null, null,
+                null, null, null, true, null, false);
+        }
+
+        public static UpdateCommand rewind(int userMessageIndex) {
+            return new UpdateCommand(Set.of(), null, null, null, null, null,
+                null, null, null, false, userMessageIndex, false);
+        }
+
+        public static UpdateCommand permissionRules(List<PermissionRule> rules) {
+            return new UpdateCommand(Set.of(Field.PERMISSION_RULES), null, null, null, null, null,
+                null, null, rules, false, null, false);
+        }
+
+        public static UpdateCommand runConfig(Long agentId, Long modelId, String modelName, Boolean archived) {
+            Set<Field> fields = java.util.EnumSet.noneOf(Field.class);
+            if (agentId != null) fields.add(Field.AGENT_ID);
+            if (modelId != null) fields.add(Field.MODEL_ID);
+            if (modelName != null && !modelName.isBlank()) fields.add(Field.MODEL_NAME);
+            if (archived != null) fields.add(Field.ARCHIVED);
+            return new UpdateCommand(fields, null, agentId, modelId, modelName, null,
+                null, archived, null, false, null, false);
+        }
+    }
+
+    public record SendCommand(String text, List<String> fileIds, List<String> modelFileIds,
+                                     Delivery delivery, Boolean first, Approval approval,
+                                     String clientMessageId, List<PermissionRule> permissionRules) {
+
+        public SendCommand {
+            fileIds = fileIds == null ? List.of() : List.copyOf(fileIds);
+            modelFileIds = modelFileIds == null ? List.of() : List.copyOf(modelFileIds);
+            permissionRules = permissionRules == null ? List.of() : List.copyOf(permissionRules);
+        }
+
+        public static SendCommand empty() {
+            return new SendCommand(null, List.of(), List.of(), Delivery.AUTO, null, null, null, List.of());
+        }
+
+        public static SendCommand direct(String text) {
+            return direct(text, List.of(), List.of(), List.of());
+        }
+
+        public static SendCommand direct(String text, List<String> fileIds) {
+            return direct(text, fileIds, List.of(), List.of());
+        }
+
+        public static SendCommand direct(String text, List<String> fileIds, List<String> modelFileIds) {
+            return direct(text, fileIds, modelFileIds, List.of());
+        }
+
+        public static SendCommand direct(String text, List<String> fileIds,
+                                                List<String> modelFileIds, List<PermissionRule> extraRules) {
+            return new SendCommand(text, fileIds, modelFileIds, Delivery.DIRECT, null, null, null, extraRules);
+        }
+
+        public static SendCommand approve(String questionId, List<ToolDecision> decisions) {
+            return approve(questionId, decisions, List.of());
+        }
+
+        public static SendCommand approve(String questionId, List<ToolDecision> decisions,
+                                                 List<PermissionRule> extraRules) {
+            return new SendCommand(null, List.of(), List.of(), Delivery.DIRECT, null,
+                new Approval(questionId, decisions), null, extraRules);
+        }
+    }
+
+    public record Approval(String questionId, List<ToolDecision> decisions) {
+    }
+
+    public record ToolDecision(String toolCallId, boolean approved, String message) {
+        public ToolDecision {
+            if (toolCallId == null || toolCallId.isBlank()) {
+                throw new IllegalArgumentException("toolCallId 不能为空");
+            }
+        }
+    }
+
+    public record QueueChange(String itemId, Action action, List<String> orderedIds) {
+        public enum Action { REORDER, REQUEUE, STEER, REMOVE }
+
+        public QueueChange {
+            orderedIds = orderedIds == null ? null : List.copyOf(orderedIds);
+        }
+
+        public static QueueChange reorder(List<String> orderedIds) {
+            return new QueueChange(null, Action.REORDER, orderedIds);
+        }
+
+        public static QueueChange status(String messageId, String status) {
+            String value = status == null ? "" : status.trim().toLowerCase(java.util.Locale.ROOT);
+            return switch (value) {
+                case "queue", "queued", "retry" -> new QueueChange(messageId, Action.REQUEUE, null);
+                case "steer" -> new QueueChange(messageId, Action.STEER, null);
+                default -> throw invalid("status 只能是 queued、retry 或 steer");
+            };
+        }
+
+        public static QueueChange remove(String messageId) {
+            return new QueueChange(messageId, Action.REMOVE, null);
+        }
+    }
+
+    public record SessionView(String id, String title, Long agentId, Long modelId,
+                              String modelName, String reasoningEffort,
+                              Map<String, Boolean> toolConfirmations, boolean archived,
+                              Instant createdAt, Instant expiresAt,
+                              String status, String stopReason, PendingApproval pendingApproval) {
+    }
+
+    public record SessionPage(long total, List<SessionView> items) {
+    }
+
+    public record MessageView(String id, String type, String text, String reasoning,
+                              List<ToolCallView> toolCalls, boolean interrupted,
+                              List<ToolResultView> toolResults, List<MessagePartView> parts,
+                              Instant createdAt, UsageView usage,
+                              List<FileAttachmentView> attachments,
+                              String status, String deliveryStatus) {
+    }
+
+    public record MessagePartView(String type, String text, String id, String name, String arguments) {
+    }
+
+    public record ToolCallView(String id, String name, String arguments) {
+    }
+
+    public record ToolResultView(String id, String name, String result, boolean isError) {
+    }
+
+    public record UsageView(Integer promptTokens, Integer completionTokens, Integer totalTokens) {
+    }
+
+    public record FileAttachmentView(String id, String name, String contentType, long size) {
+    }
+
+    public record SessionState(String status, String stopReason, PendingApproval pendingApproval) {
+    }
+
+    public record PendingApproval(String questionId, List<ApprovalToolCall> toolCalls) {
+    }
+
+    public record ApprovalToolCall(String key, String name, String arguments, boolean awaitingDecision) {
     }
 }

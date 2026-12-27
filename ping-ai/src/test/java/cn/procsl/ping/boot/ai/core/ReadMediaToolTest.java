@@ -1,5 +1,5 @@
 package cn.procsl.ping.boot.ai.core;
-import cn.procsl.ping.boot.ai.tool.builtin.ReadTool;
+import cn.procsl.ping.boot.ai.tool.ReadTool;
 import cn.procsl.ping.boot.ai.media.MediaFileService;
 import cn.procsl.ping.boot.ai.media.MediaHydrationAdvisor;
 import cn.procsl.ping.boot.ai.tool.ToolWorkspace;

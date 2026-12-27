@@ -1,5 +1,5 @@
 package cn.procsl.ping.boot.ai.stream;
-import cn.procsl.ping.boot.ai.tool.ToolResultMapper;
+import cn.procsl.ping.boot.ai.common.ToolErrors;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.MessagePart;
@@ -105,13 +105,28 @@ public final class EventMapper {
     }
 
     public static StreamEvent toolResult(ToolResultPart part) {
-        ToolResultMapper.Payload mapped = ToolResultMapper.toPayload(part);
+        ToolResultPayload mapped = toToolResult(part);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("id", mapped.id());
         payload.put("name", mapped.name());
         payload.put("result", mapped.result());
         payload.put("is_error", mapped.isError());
         return StreamEvent.of(TOOL_RESULT, payload);
+    }
+
+    public static ToolResultPayload toToolResult(ToolResultPart part) {
+        var response = part.toToolResponse();
+        String result = response.responseData() == null ? "" : response.responseData();
+        boolean resultError = ToolErrors.isError(result);
+        if (resultError) {
+            result = ToolErrors.strip(result);
+        }
+        String id = response.id() == null ? "" : response.id();
+        String name = response.name() == null ? "" : response.name();
+        return new ToolResultPayload(id, name, result, part.isError() || resultError);
+    }
+
+    public record ToolResultPayload(String id, String name, String result, boolean isError) {
     }
 
     public static StreamEvent usage(ChatResponse response) {

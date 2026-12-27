@@ -1,7 +1,7 @@
 package cn.procsl.ping.boot.ai.api.dto;
 
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
-import cn.procsl.ping.boot.ai.turn.ToolDecision;
+import cn.procsl.ping.boot.ai.session.SessionManager.ToolDecision;
 
 import java.util.List;
 import java.util.Map;

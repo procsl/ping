@@ -1,7 +1,5 @@
-package cn.procsl.ping.boot.ai.tool.builtin;
+package cn.procsl.ping.boot.ai.tool;
 import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
-import cn.procsl.ping.boot.ai.tool.Ripgrep;
-import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
 
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;

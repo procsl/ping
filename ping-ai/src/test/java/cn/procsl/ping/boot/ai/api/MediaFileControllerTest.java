@@ -119,7 +119,7 @@ class MediaFileControllerTest {
     @Test
     @DisplayName("文件名去路径穿越、超大文件拒绝、不支持媒体类型与历史附件展示")
     void securityAndSessionIntegration() {
-        Session session = sessionManager.createSession("看图会话");
+        var session = sessionManager.create(SessionManager.CreateCommand.of("看图会话"));
         ResponseEntity<Map<String, Object>> created = upload(
             "../escape.png", "image/png", new byte[]{10, 20, 30});
         String fileId = String.valueOf(created.getBody().get("id"));
@@ -153,7 +153,7 @@ class MediaFileControllerTest {
         String zipId = String.valueOf(upload("a.zip", "application/zip", new byte[]{80, 75, 3, 4}).getBody().get("id"));
         cn.procsl.ping.boot.ai.common.ServiceException unsupported = assertThrows(
             cn.procsl.ping.boot.ai.common.ServiceException.class,
-            () -> sessionManager.chat(session.id(), "读一下", List.of(zipId)));
+            () -> sessionManager.send(session.id(), SessionManager.SendCommand.direct("读一下", List.of(zipId))));
         assertEquals(415, unsupported.getStatusCode());
 
         byte[] tooBig = new byte[1024 * 1024 + 16];

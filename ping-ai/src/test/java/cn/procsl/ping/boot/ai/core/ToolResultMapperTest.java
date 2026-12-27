@@ -1,7 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
 import cn.procsl.ping.boot.ai.stream.EventMapper;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
-import cn.procsl.ping.boot.ai.tool.ToolResultMapper;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,7 +19,7 @@ class ToolResultMapperTest {
     void stripsToolErrorPrefixConsistently() {
         ToolResultPart part = ToolResultPart.of(
             new ToolResponseMessage.ToolResponse("call-1", "shell", "TOOL_ERROR: 执行失败"));
-        ToolResultMapper.Payload payload = ToolResultMapper.toPayload(part);
+        EventMapper.ToolResultPayload payload = EventMapper.toToolResult(part);
         assertEquals("call-1", payload.id());
         assertEquals("shell", payload.name());
         assertEquals("执行失败", payload.result());

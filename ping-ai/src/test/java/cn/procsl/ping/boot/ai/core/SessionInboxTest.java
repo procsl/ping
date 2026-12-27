@@ -4,7 +4,6 @@ import cn.procsl.ping.boot.ai.session.TestSessionManagers;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.model.ChatClientFactory;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
-import cn.procsl.ping.boot.ai.session.InboxItem;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -72,36 +71,36 @@ class SessionInboxTest {
         };
         SessionManager agent = agent(model, sessions, repository, turns, false);
 
-        Session session = agent.createSession("队列测试");
+        var session = agent.create(SessionManager.CreateCommand.of("队列测试"));
         String sid = session.id();
-        reactor.core.Disposable clientSub = agent.chat(sid, "慢任务").collectList().subscribe();
+        reactor.core.Disposable clientSub = agent.send(sid, SessionManager.SendCommand.direct("慢任务")).collectList().subscribe();
 
         awaitCondition(() -> promptsSeen.contains("慢任务"), Duration.ofSeconds(3));
-        agent.addInbox(sid, "排队A", null, null, "queue", false);
-        agent.addInbox(sid, "排队B", null, null, "queue", false);
-        agent.addInbox(sid, "插队C", null, null, "queue", true);
+        TestSessionManagers.enqueue(agent, sid, "排队A", "queue", false);
+        TestSessionManagers.enqueue(agent, sid, "排队B", "queue", false);
+        TestSessionManagers.enqueue(agent, sid, "插队C", "queue", true);
 
         assertEquals(List.of("插队C", "排队A", "排队B"),
-            agent.inbox(sid).stream().map(InboxItem::text).toList());
+            agent.messages(sid, SessionManager.MessageScope.PENDING).stream().map(SessionManager.MessageView::text).toList());
 
         // 模拟另一个服务实例/重启后冷缓存读取
         SessionManager freshInstance = agent(model, sessions, repository, new TurnService(sessions), false);
         assertEquals(List.of("插队C", "排队A", "排队B"),
-            freshInstance.inbox(sid).stream().map(InboxItem::text).toList());
+            freshInstance.messages(sid, SessionManager.MessageScope.PENDING).stream().map(SessionManager.MessageView::text).toList());
 
-        List<InboxItem> queued = agent.inbox(sid);
+        List<SessionManager.MessageView> queued = agent.messages(sid, SessionManager.MessageScope.PENDING);
         String idA = idOf(queued, "排队A");
         String idB = idOf(queued, "排队B");
         String idC = idOf(queued, "插队C");
-        agent.inboxAction(sid, idB, "reorder", List.of(idB, idA, idC));
+        TestSessionManagers.inboxAction(agent, sid, idB, "reorder", List.of(idB, idA, idC));
         assertEquals(List.of("排队B", "排队A", "插队C"),
-            agent.inbox(sid).stream().map(InboxItem::text).toList());
+            agent.messages(sid, SessionManager.MessageScope.PENDING).stream().map(SessionManager.MessageView::text).toList());
 
         // 前端本地取消消费，后端任务仍须完成并继续排空队列
         clientSub.dispose();
 
-        awaitCondition(() -> agent.inbox(sid).isEmpty() && promptsSeen.size() >= 4, TIMEOUT);
-        awaitCondition(() -> !"RUNNING".equals(agent.state(sid).status()), Duration.ofSeconds(5));
+        awaitCondition(() -> agent.messages(sid, SessionManager.MessageScope.PENDING).isEmpty() && promptsSeen.size() >= 4, TIMEOUT);
+        awaitCondition(() -> !"RUNNING".equals(agent.get(sid, SessionManager.Projection.RUNTIME).status()), Duration.ofSeconds(5));
 
         List<String> users = sessions.getActiveMessages(sid).stream()
             .filter(UserMessage.class::isInstance).map(Message::getText).toList();
@@ -133,24 +132,23 @@ class SessionInboxTest {
             }
         };
         SessionManager agent = agent(slowModel, sessions, repository, turns, false);
-        String sid = agent.createSession("操作测试").id();
-        reactor.core.Disposable sub = agent.chat(sid, "忙碌中").subscribe();
+        String sid = agent.create(SessionManager.CreateCommand.of("操作测试")).id();
+        reactor.core.Disposable sub = agent.send(sid, SessionManager.SendCommand.direct("忙碌中")).subscribe();
         awaitCondition(() -> !started.isEmpty(), Duration.ofSeconds(3));
 
-        InboxItem q1 = agent.addInbox(sid, "第一条", null, null, "queue", false).stream()
+        SessionManager.MessageView q1 = TestSessionManagers.enqueue(agent, sid, "第一条", "queue", false).stream()
             .filter(i -> i.text().equals("第一条")).findFirst().orElseThrow();
-        agent.addInbox(sid, "第二条", null, null, "queue", false);
-        List<InboxItem> afterRemove = agent.inboxAction(sid, q1.id(), "remove", null);
-        assertEquals(List.of("第二条"), afterRemove.stream().map(InboxItem::text).toList());
+        TestSessionManagers.enqueue(agent, sid, "第二条", "queue", false);
+        List<SessionManager.MessageView> afterRemove = TestSessionManagers.inboxAction(agent, sid, q1.id(), "remove", null);
+        assertEquals(List.of("第二条"), afterRemove.stream().map(SessionManager.MessageView::text).toList());
 
-        agent.addInbox(sid, "第三条", null, null, "queue", false);
-        List<InboxItem> two = agent.inbox(sid);
-        List<InboxItem> reordered = agent.inboxAction(sid, two.get(1).id(), "reorder",
-            List.of(two.get(1).id(), two.get(0).id()));
-        assertEquals(List.of("第三条", "第二条"), reordered.stream().map(InboxItem::text).toList());
+        TestSessionManagers.enqueue(agent, sid, "第三条", "queue", false);
+        List<SessionManager.MessageView> two = agent.messages(sid, SessionManager.MessageScope.PENDING);
+        List<SessionManager.MessageView> reordered = TestSessionManagers.inboxAction(agent, sid, two.get(1).id(), "reorder", List.of(two.get(1).id(), two.get(0).id()));
+        assertEquals(List.of("第三条", "第二条"), reordered.stream().map(SessionManager.MessageView::text).toList());
 
         sub.dispose();
-        agent.cancel(sid);
+        agent.update(sid, SessionManager.UpdateCommand.cancelAction());
     }
 
     @Test
@@ -184,7 +182,7 @@ class SessionInboxTest {
                     .filter(UserMessage.class::isInstance).map(Message::getText).toList());
                 if (round == 0) {
                     return Flux.defer(() -> {
-                        agentRef.get().addInbox(sidRef.get(), "请顺便注意引导内容", null, null, "steer", false);
+                        TestSessionManagers.enqueue(agentRef.get(), sidRef.get(), "请顺便注意引导内容", "steer", false);
                         AssistantMessage.ToolCall toolCall = new AssistantMessage.ToolCall(
                             "call-steer-1", "function", "sampleTool", "{}");
                         return Flux.just(new ChatResponse(List.of(new Generation(AssistantMessage.builder().content("").toolCalls(List.of(toolCall)).build()))));
@@ -196,14 +194,14 @@ class SessionInboxTest {
 
         SessionManager agent = agent(model, sessions, repository, turns, false);
         agentRef.set(agent);
-        String sid = agent.createSession("steer测试").id();
+        String sid = agent.create(SessionManager.CreateCommand.of("steer测试")).id();
         sidRef.set(sid);
 
-        List<StreamEvent> events = agent.chat(sid, "原始问题").collectList().block(TIMEOUT);
+        List<StreamEvent> events = agent.send(sid, SessionManager.SendCommand.direct("原始问题")).collectList().block(TIMEOUT);
         assertTrue(events != null && events.stream().anyMatch(e -> "inbox.steered".equals(e.type())));
         assertTrue(roundUsers.size() >= 2);
         assertTrue(roundUsers.get(1).contains("请顺便注意引导内容"));
-        assertEquals(0, agent.inbox(sid).size(), "steer 注入后不应继续残留在收件箱");
+        assertEquals(0, agent.messages(sid, SessionManager.MessageScope.PENDING).size(), "steer 注入后不应继续残留在收件箱");
 
         long storedCount = sessions.getActiveMessages(sid).stream()
             .filter(UserMessage.class::isInstance)
@@ -211,7 +209,7 @@ class SessionInboxTest {
         assertEquals(1, storedCount, "steer 用户消息在会话历史中只能出现一次");
     }
 
-    private static String idOf(List<InboxItem> items, String text) {
+    private static String idOf(List<SessionManager.MessageView> items, String text) {
         return items.stream().filter(i -> text.equals(i.text())).findFirst().orElseThrow().id();
     }
 
