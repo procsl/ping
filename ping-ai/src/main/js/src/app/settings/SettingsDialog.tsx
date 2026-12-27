@@ -5,7 +5,9 @@ import type {
     FileApi,
     ModelConfigView,
     SettingsApi,
+    WorkspaceApi,
 } from "../../sdk";
+import { createWorkspaceApi } from "../../sdk";
 import {
     ChevronLeftIcon,
     ChevronRightIcon,
@@ -22,8 +24,11 @@ import GeneralPanel from "./panels/GeneralPanel";
 import PermissionsPanel from "./panels/PermissionsPanel";
 import ProviderPanel from "./panels/ProviderPanel";
 import ToolsPanel from "./panels/ToolsPanel";
+import WorkspacesPanel from "./panels/WorkspacesPanel";
 
-export type SettingsSection = "general" | "agents" | "providers" | "tools" | "permissions";
+export type SettingsSection = "general" | "agents" | "providers" | "tools" | "permissions" | "workspaces";
+
+const DEFAULT_WORKSPACE_API = createWorkspaceApi();
 
 type Props = {
     open: boolean;
@@ -36,6 +41,7 @@ type Props = {
     onAgentsChanged: () => Promise<void>;
     onModelsChanged: () => Promise<void>;
     initialSection?: SettingsSection;
+    workspaceApi?: WorkspaceApi;
 };
 
 const NAV_ITEMS: Array<{
@@ -69,6 +75,12 @@ const NAV_ITEMS: Array<{
         icon: <ToolIcon className="h-4 w-4"/>,
     },
     {
+        id: "workspaces",
+        label: "工作区",
+        description: "本地目录、SSH 与代理",
+        icon: <CodeIcon className="h-4 w-4"/>,
+    },
+    {
         id: "permissions",
         label: "权限",
         description: "allow / ask / deny 规则",
@@ -87,6 +99,7 @@ export default function SettingsDialog({
     onAgentsChanged,
     onModelsChanged,
     initialSection = "general",
+    workspaceApi = DEFAULT_WORKSPACE_API,
 }: Props) {
     const [section, setSection] = useState<SettingsSection>(initialSection);
     const [mobileDetail, setMobileDetail] = useState(false);
@@ -207,6 +220,7 @@ export default function SettingsDialog({
                             />
                         )}
                         {section === "tools" && <ToolsPanel api={configApi}/>}
+                        {section === "workspaces" && <WorkspacesPanel api={workspaceApi}/>}
                         {section === "permissions" && (
                             <PermissionsPanel settingsApi={settingsApi} configApi={configApi}/>
                         )}

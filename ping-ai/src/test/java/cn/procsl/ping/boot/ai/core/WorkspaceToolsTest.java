@@ -3,9 +3,8 @@ import cn.procsl.ping.boot.ai.tool.FileSearchTool;
 import cn.procsl.ping.boot.ai.tool.ReadTool;
 import cn.procsl.ping.boot.ai.tool.ShellTool;
 import cn.procsl.ping.boot.ai.tool.WriteTool;
-import cn.procsl.ping.boot.ai.tool.Ripgrep;
 import cn.procsl.ping.boot.ai.tool.ToolRegistry;
-import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
+import cn.procsl.ping.boot.ai.workspace.Workspace;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,7 +32,7 @@ class WorkspaceToolsTest {
     @Test
     @DisplayName("读取按 OpenCode 格式输出、支持 0-based 行范围与文件建议")
     void readAndWrite() throws IOException {
-        ToolWorkspace workspace = new ToolWorkspace(tempDir);
+        Workspace workspace = Workspace.local(tempDir);
         WriteTool write = new WriteTool(workspace);
         ReadTool read = new ReadTool(workspace);
 
@@ -67,7 +66,7 @@ class WorkspaceToolsTest {
     @Test
     @DisplayName("Shell 执行、超时终止与输出截断")
     void shell() throws IOException {
-        ToolWorkspace workspace = new ToolWorkspace(tempDir);
+        Workspace workspace = Workspace.local(tempDir);
         ShellTool shell = new ShellTool(workspace);
         Files.createDirectories(tempDir.resolve("sub"));
 
@@ -123,8 +122,8 @@ class WorkspaceToolsTest {
         Files.setLastModifiedTime(javaFile, FileTime.fromMillis(1_700_000_002_000L));
         Files.setLastModifiedTime(textFile, FileTime.fromMillis(1_700_000_001_000L));
 
-        ToolWorkspace workspace = new ToolWorkspace(tempDir);
-        FileSearchTool search = new FileSearchTool(workspace, new Ripgrep(""));
+        Workspace workspace = Workspace.local(tempDir);
+        FileSearchTool search = new FileSearchTool(workspace);
 
         String glob = search.glob("**/*.java", null);
         assertTrue(glob.contains(javaFile.toAbsolutePath().normalize().toString()));
@@ -155,15 +154,15 @@ class WorkspaceToolsTest {
     @Test
     @DisplayName("write 拒绝 null 内容避免误清空已有文件")
     void writeNullContentFails() {
-        WriteTool write = new WriteTool(new ToolWorkspace(tempDir));
+        WriteTool write = new WriteTool(Workspace.local(tempDir));
         assertThrows(IllegalArgumentException.class, () -> write.write("keep.txt", null));
     }
 
     @Test
     @DisplayName("glob 先按修改时间全局排序再截取前 100 条")
     void globSortsAllMatchesBeforeLimit() throws Exception {
-        ToolWorkspace workspace = new ToolWorkspace(tempDir);
-        FileSearchTool search = new FileSearchTool(workspace, new Ripgrep(""));
+        Workspace workspace = Workspace.local(tempDir);
+        FileSearchTool search = new FileSearchTool(workspace);
         for (int i = 0; i < 120; i++) {
             Path file = Files.writeString(tempDir.resolve(String.format("f%03d.txt", i)), "x");
             Files.setLastModifiedTime(file, FileTime.fromMillis(1_700_000_000_000L + i * 1000L));
@@ -176,13 +175,13 @@ class WorkspaceToolsTest {
     @Test
     @DisplayName("工具回调结果原样返回，不被 JSON 二次转义")
     void toolResultsArePlainText() {
-        ToolWorkspace workspace = new ToolWorkspace(tempDir);
-        ToolRegistry registry = new ToolRegistry(List.of(), workspace, new Ripgrep(""));
-        var write = registry.callbacks().stream()
+        Workspace workspace = Workspace.local(tempDir);
+        ToolRegistry registry = new ToolRegistry(List.of());
+        var write = registry.forWorkspace(workspace).callbacks().stream()
             .filter(callback -> "write".equals(callback.getToolDefinition().name()))
             .findFirst()
             .orElseThrow();
-        var read = registry.callbacks().stream()
+        var read = registry.forWorkspace(workspace).callbacks().stream()
             .filter(callback -> "read".equals(callback.getToolDefinition().name()))
             .findFirst()
             .orElseThrow();
@@ -200,8 +199,8 @@ class WorkspaceToolsTest {
     @Test
     @DisplayName("工具注册名与默认确认标记")
     void registersToolsWithConfirmationDefaults() {
-        ToolWorkspace workspace = new ToolWorkspace(tempDir);
-        ToolRegistry registry = new ToolRegistry(List.of(), workspace, new Ripgrep(""));
+        Workspace workspace = Workspace.local(tempDir);
+        ToolRegistry registry = new ToolRegistry(List.of());
         Map<String, Boolean> tools = registry.descriptors().stream()
             .collect(Collectors.toMap(ToolRegistry.ToolDescriptor::name,
                 ToolRegistry.ToolDescriptor::defaultRequiresConfirmation));

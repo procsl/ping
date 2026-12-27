@@ -1,26 +1,17 @@
 package cn.procsl.ping.boot.ai.tool;
-import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
 
+import cn.procsl.ping.boot.ai.workspace.Workspace;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.util.StringUtils;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
-/** 精确字符串替换编辑工具，要求 old_string 唯一命中或使用 replace_all。 */
 public class EditTool {
 
-    private final ToolWorkspace workspace;
-    private final Map<String, Object> fileLocks = new ConcurrentHashMap<>();
+    private final Workspace workspace;
 
-    public EditTool(ToolWorkspace workspace) {
+    public EditTool(Workspace workspace) {
         this.workspace = Objects.requireNonNull(workspace, "workspace 不能为空");
     }
 
@@ -46,41 +37,36 @@ public class EditTool {
             throw new IllegalArgumentException("old_string 与 new_string 完全相同，无需修改");
         }
         boolean replaceAll = Boolean.TRUE.equals(replace_all);
-        Path file = workspace.resolve(path.trim());
-        if (ReadTool.isBlockedEnv(file)) {
-            throw new IllegalArgumentException("禁止编辑敏感环境文件: " + file);
+        String rel = workspace.relativePath(path.trim());
+        if (ReadTool.isBlockedEnv(rel)) {
+            throw new IllegalArgumentException("禁止编辑敏感环境文件: " + path);
         }
-        if (!Files.exists(file)) {
-            throw new IllegalArgumentException("文件不存在，无法 edit（新建文件请使用 write）: " + file);
-        }
-        if (!Files.isRegularFile(file)) {
-            throw new IllegalArgumentException("不是普通文件: " + file);
-        }
-        synchronized (fileLocks.computeIfAbsent(file.toString(), key -> new Object())) {
-            try {
-                String raw = Files.readString(file, StandardCharsets.UTF_8);
-                boolean crlf = raw.contains("\r\n");
-                String target = normalizeLineEndings(old_string, crlf);
-                String replacement = normalizeLineEndings(new_string, crlf);
-                int occurrences = countOccurrences(raw, target);
-                if (occurrences == 0) {
-                    throw new IllegalArgumentException(
-                        "未找到匹配的 old_string（注意空格、缩进与换行需完全一致），请先用 read 查看文件最新内容: " + workspace.display(file));
-                }
-                if (occurrences > 1 && !replaceAll) {
-                    throw new IllegalArgumentException(
-                        "old_string 在文件中出现了 " + occurrences + " 次，不唯一；请扩大上下文使其唯一，或设置 replace_all=true");
-                }
-                String updated = replaceAll
-                    ? raw.replace(target, replacement)
-                    : raw.substring(0, raw.indexOf(target)) + replacement + raw.substring(raw.indexOf(target) + target.length());
-                Files.writeString(file, updated, StandardCharsets.UTF_8,
-                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
-                int replaced = replaceAll ? occurrences : 1;
-                return "已编辑 " + workspace.display(file) + "（替换 " + replaced + " 处）";
-            } catch (IOException error) {
-                throw new IllegalArgumentException("编辑文件失败: " + error.getMessage());
+        synchronized (ToolFileLocks.lock(workspace, rel)) {
+            Workspace.Stat stat = workspace.stat(path);
+            if (!stat.exists()) {
+                throw new IllegalArgumentException("文件不存在，无法 edit（新建文件请使用 write）: " + path);
             }
+            if (!stat.regularFile()) {
+                throw new IllegalArgumentException("不是普通文件: " + path);
+            }
+            String raw = workspace.readText(path);
+            boolean crlf = raw.contains("\r\n");
+            String target = normalizeLineEndings(old_string, crlf);
+            String replacement = normalizeLineEndings(new_string, crlf);
+            int occurrences = countOccurrences(raw, target);
+            if (occurrences == 0) {
+                throw new IllegalArgumentException(
+                    "未找到匹配的 old_string（注意空格、缩进与换行需完全一致），请先用 read 查看文件最新内容: " + workspace.displayPath(rel));
+            }
+            if (occurrences > 1 && !replaceAll) {
+                throw new IllegalArgumentException(
+                    "old_string 在文件中出现了 " + occurrences + " 次，不唯一；请扩大上下文使其唯一，或设置 replace_all=true");
+            }
+            String updated = replaceAll ? raw.replace(target, replacement)
+                : raw.substring(0, raw.indexOf(target)) + replacement + raw.substring(raw.indexOf(target) + target.length());
+            workspace.writeText(path, updated);
+            int replaced = replaceAll ? occurrences : 1;
+            return "已编辑 " + workspace.displayPath(rel) + "（替换 " + replaced + " 处）";
         }
     }
 
@@ -94,9 +80,7 @@ public class EditTool {
         int from = 0;
         while (true) {
             int index = text.indexOf(target, from);
-            if (index < 0) {
-                return count;
-            }
+            if (index < 0) return count;
             count++;
             from = index + target.length();
         }

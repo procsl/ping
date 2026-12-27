@@ -11,6 +11,7 @@ import {
     createFileApi,
     createSessionApi,
     createSettingsApi,
+    createWorkspaceApi,
     type AgentConfigView,
     type ConfigApi,
     type FileApi,
@@ -20,6 +21,8 @@ import {
     type SessionUpdateInput,
     type SessionView,
     type SettingsApi,
+    type WorkspaceApi,
+    type WorkspaceCatalogView,
 } from "../sdk";
 import {
     createMediaAttachmentAdapter,
@@ -62,6 +65,7 @@ type WorkspaceProps = {
     sessionApi: SessionApi;
     configApi: ConfigApi;
     settingsApi: SettingsApi;
+    workspaceApi: WorkspaceApi;
     pool: ThreadSessionPool;
     draftConfigRef: {current: DraftThreadConfig};
     error: string;
@@ -76,6 +80,7 @@ export default function AgentApp() {
         return restPreferred ? new FallbackChannel(rest, ws) : new FallbackChannel(ws, rest);
     }, []);
     const sessionApi = useMemo(() => createSessionApi({transport: channel}), [channel]);
+    const workspaceApi = useMemo(() => createWorkspaceApi({transport: channel}), [channel]);
     const configApi = useMemo(() => createConfigApi(), []);
     const settingsApi = useMemo(() => createSettingsApi(), []);
     const fileApi = useMemo(() => createFileApi(), []);
@@ -146,6 +151,7 @@ export default function AgentApp() {
                 sessionApi={sessionApi}
                 configApi={configApi}
                 settingsApi={settingsApi}
+                workspaceApi={workspaceApi}
                 pool={pool}
                 draftConfigRef={draftConfigRef}
                 error={error}
@@ -162,6 +168,7 @@ function AgentWorkspace({
     sessionApi,
     configApi,
     settingsApi,
+    workspaceApi,
     pool,
     draftConfigRef,
     error,
@@ -179,6 +186,9 @@ function AgentWorkspace({
         useState<Record<string, boolean> | null>(null);
     const [draftPermissionRules, setDraftPermissionRules] =
         useState<PermissionRuleInput[] | null>(null);
+    const [workspaceCatalog, setWorkspaceCatalog] = useState<WorkspaceCatalogView | null>(null);
+    const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
+    const [activeWorkspace, setActiveWorkspace] = useState<{id: string; name: string} | null>(null);
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [configOpen, setConfigOpen] = useState(false);
     const [sessionConfigOpen, setSessionConfigOpen] = useState(false);
@@ -217,7 +227,34 @@ function AgentWorkspace({
         reasoningEffort,
         toolConfirmations: draftConfirmations,
         permissionRules: draftPermissionRules,
+        workspaceId: selectedWorkspaceId,
     };
+
+    useEffect(() => {
+        if (configOpen) return;
+        let cancelled = false;
+        void workspaceApi.findCatalog().then(catalog => {
+            if (cancelled) return;
+            setWorkspaceCatalog(catalog);
+            setSelectedWorkspaceId(prev => prev && catalog.items.some(item => item.id === prev)
+                ? prev : catalog.defaultId);
+        }).catch(() => undefined);
+        return () => { cancelled = true; };
+    }, [workspaceApi, configOpen]);
+
+    useEffect(() => {
+        if (!activeRemoteId) {
+            setActiveWorkspace(null);
+            return;
+        }
+        let cancelled = false;
+        void sessionApi.findSession(activeRemoteId).then(view => {
+            if (cancelled) return;
+            setActiveWorkspace(view.workspaceId
+                ? {id: view.workspaceId, name: view.workspaceName ?? view.workspaceId} : null);
+        }).catch(() => undefined);
+        return () => { cancelled = true; };
+    }, [activeRemoteId, sessionApi]);
 
     const loadConfig = useCallback(async () => {
         const [nextAgents, nextModels] = await Promise.all([
@@ -587,6 +624,28 @@ function AgentWorkspace({
                                 </button>
                             </div>
                         </header>
+                        <div className="flex items-center gap-2 px-3.5 pb-2 text-[11px] text-[var(--fg-muted)] md:px-4">
+                            <span className="shrink-0">工作区</span>
+                            {!activeRemoteId ? (
+                                <select
+                                    aria-label="选择工作区"
+                                    className="max-w-[240px] truncate rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] text-[var(--fg)] outline-none"
+                                    value={selectedWorkspaceId ?? ""}
+                                    onChange={event => setSelectedWorkspaceId(event.target.value || null)}
+                                >
+                                    {(workspaceCatalog?.items ?? []).map(item => (
+                                        <option key={item.id} value={item.id}>
+                                            {item.name}{item.type === "ssh" ? "（SSH）" : ""}
+                                        </option>
+                                    ))}
+                                    {!workspaceCatalog && <option value="">默认本地工作区</option>}
+                                </select>
+                            ) : (
+                                <span aria-label="当前工作区" className="max-w-[260px] truncate rounded-[6px] border border-[var(--border)] bg-[var(--bg-deep)] px-2 py-0.5 text-[11px] text-[var(--fg)]">
+                                    {activeWorkspace?.name ?? "…"}
+                                </span>
+                            )}
+                        </div>
                     </div>
 
                     <ChatThread
@@ -616,6 +675,7 @@ function AgentWorkspace({
                 open={configOpen}
                 api={configApi}
                 settingsApi={settingsApi}
+                workspaceApi={workspaceApi}
                 fileApi={fileApi}
                 agents={agents}
                 models={models}

@@ -1,7 +1,5 @@
-package cn.procsl.ping.boot.ai.tool;
+package cn.procsl.ping.boot.ai.workspace;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -18,20 +16,19 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 /** ripgrep 可执行文件定位与执行封装。 */
-@Component
-public class Ripgrep {
+class Ripgrep {
 
     private static final int MAX_CAPTURE_BYTES = 20 * 1024 * 1024;
 
     private final Path configured;
     private volatile Path resolved;
 
-    public Ripgrep(@Value("${ping.ai.ripgrep:}") String configured) {
+    Ripgrep(String configured) {
         this.configured = configured == null || configured.isBlank()
             ? null : Path.of(configured).toAbsolutePath().normalize();
     }
 
-    public RunResult run(Path cwd, List<String> arguments) {
+    RunResult run(Path cwd, List<String> arguments) {
         List<String> command = new ArrayList<>(arguments.size() + 1);
         command.add(executable().toString());
         command.addAll(arguments);
@@ -136,6 +133,6 @@ public class Ripgrep {
         return null;
     }
 
-    public record RunResult(int exitCode, String stdout, String stderr) {
+    record RunResult(int exitCode, String stdout, String stderr) {
     }
 }

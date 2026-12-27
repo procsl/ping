@@ -4,6 +4,11 @@ export const SETTING_KEYS = {
     reasoningEffort: "runtime.reasoning_effort",
     toolConfirmations: "tools.confirmations",
     permissionRules: "permissions.rules",
+    sshProxies: "ssh.proxies",
+    sshConfigs: "ssh.configs",
+    workspaceItems: "workspaces.items",
+    workspaceDefaultId: "workspace.default_id",
+    sessionWorkspaceId: "workspace.id",
 } as const;
 
 export const GLOBAL_SCOPE = {name: "global", id: ""} as const;

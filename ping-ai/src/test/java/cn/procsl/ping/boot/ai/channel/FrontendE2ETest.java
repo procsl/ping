@@ -120,7 +120,8 @@ class FrontendE2ETest {
             "src/test/ts/reconnect-recovery.test.ts",
             "src/test/ts/transport-fallback.test.ts",
             "src/test/ts/settings-ui.test.ts",
-            "src/test/ts/settings-ui-components.test.ts");
+            "src/test/ts/settings-ui-components.test.ts",
+            "src/test/ts/workspace.test.ts");
         for (String source : testSources) {
             String name = Path.of(source).getFileName().toString().replace(".ts", ".mjs");
             boolean componentTest = source.contains("settings-ui-components");

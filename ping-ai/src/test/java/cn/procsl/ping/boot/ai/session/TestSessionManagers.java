@@ -11,7 +11,10 @@ import cn.procsl.ping.boot.ai.runtime.RuntimeSnapshot;
 import cn.procsl.ping.boot.ai.session.SessionManager.MessageScope;
 import cn.procsl.ping.boot.ai.session.SessionManager.MessageView;
 import cn.procsl.ping.boot.ai.session.SessionManager.QueueChange;
+import cn.procsl.ping.boot.ai.tool.ToolRegistry;
 import cn.procsl.ping.boot.ai.tool.ToolSettingService;
+import cn.procsl.ping.boot.ai.workspace.TestWorkspaces;
+import cn.procsl.ping.boot.ai.workspace.Workspaces;
 import org.springaicommunity.session.turn.TurnService;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.model.tool.ToolCallingManager;
@@ -19,12 +22,15 @@ import org.springframework.ai.session.SessionRepository;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.tool.ToolCallbackProvider;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -58,28 +64,41 @@ public final class TestSessionManagers {
             mediaFiles, modelConfigs, providerModels, null);
     }
 
-    @SuppressWarnings("unchecked")
     public static SessionManager create(SessionService sessions, TurnService turns,
                                         ChatClientFactory chatClients, AgentConfigService agentConfigs,
                                         ToolSettingService toolSettings, SessionRepository sessionRepository,
                                         MediaFileService mediaFiles, ModelConfigService modelConfigs,
                                         ProviderModelService providerModels,
                                         RuntimeSettingsResolver runtimeSettings) {
+        return createInternal(sessions, turns, chatClients, agentConfigs, toolSettings, sessionRepository,
+            mediaFiles, modelConfigs, providerModels, runtimeSettings,
+            TestWorkspaces.create(Path.of(System.getProperty("java.io.tmpdir"))));
+    }
+
+    public static SessionManager createWithWorkspaces(SessionService sessions, TurnService turns,
+                                                      ChatClientFactory chatClients,
+                                                      ToolSettingService toolSettings,
+                                                      MediaFileService mediaFiles,
+                                                      SessionRepository sessionRepository,
+                                                      RuntimeSettingsResolver runtimeSettings,
+                                                      Workspaces workspaces) {
+        return createInternal(sessions, turns, chatClients, null, toolSettings, sessionRepository,
+            mediaFiles, null, null, runtimeSettings, workspaces);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static SessionManager createInternal(SessionService sessions, TurnService turns,
+                                                 ChatClientFactory chatClients,
+                                                 AgentConfigService agentConfigs,
+                                                 ToolSettingService toolSettings,
+                                                 SessionRepository sessionRepository,
+                                                 MediaFileService mediaFiles,
+                                                 ModelConfigService modelConfigs,
+                                                 ProviderModelService providerModels,
+                                                 RuntimeSettingsResolver runtimeSettings,
+                                                 Workspaces workspaces) {
         AgentConfigService agents = agentConfigs != null ? agentConfigs : mock(AgentConfigService.class);
-        ToolSettingService tools = toolSettings != null ? toolSettings : mock(ToolSettingService.class);
-        if (toolSettings == null) {
-            when(tools.normalizeSessionConfirmations(any())).thenAnswer(inv -> inv.getArgument(0));
-            when(tools.effectiveConfirmations(any())).thenAnswer(inv ->
-                ((RuntimeSnapshot) inv.getArgument(0)).toolConfirmations());
-            when(tools.policyFor(any(), any())).thenAnswer(inv -> {
-                RuntimeSnapshot snapshot = inv.getArgument(0);
-                List<cn.procsl.ping.boot.ai.permission.PermissionRule> extra = inv.getArgument(1);
-                java.util.ArrayList<cn.procsl.ping.boot.ai.permission.PermissionRule> rules =
-                    new java.util.ArrayList<>(snapshot.permissionRules());
-                if (extra != null) rules.addAll(extra);
-                return new ToolPermissionPolicy(rules, snapshot.toolConfirmations());
-            });
-        }
+        ToolSettingService tools = toolSettings != null ? toolSettings : defaultTools();
         ModelConfigService models = modelConfigs != null ? modelConfigs : mock(ModelConfigService.class);
         ProviderModelService providers = providerModels != null ? providerModels : mock(ProviderModelService.class);
         if (providerModels == null) {
@@ -98,16 +117,54 @@ public final class TestSessionManagers {
             });
             when(files.describe(any())).thenReturn(List.of());
         }
-        RuntimeSettingsResolver settings = runtimeSettings != null ? runtimeSettings : mock(RuntimeSettingsResolver.class);
-        if (runtimeSettings == null) {
-            RuntimeSnapshot empty = new RuntimeSnapshot(null, null, null, Map.of(), List.of());
-            when(settings.resolve(anyString())).thenReturn(empty);
-            when(settings.resolveDefault()).thenReturn(empty);
-            when(settings.sessionOverrides(anyString())).thenReturn(Map.of());
-            when(settings.globalOverrides()).thenReturn(Map.of());
-        }
+        RuntimeSettingsResolver settings = runtimeSettings != null
+            ? runtimeSettings : memoryRuntimeSettings();
+        ToolRegistry registry = new ToolRegistry(List.of(), files);
         return new SessionManager(sessions, sessionRepository, turns, settings, agents, tools,
-            models, chatClients, files, providers);
+            models, chatClients, files, providers, workspaces, registry);
+    }
+
+    private static ToolSettingService defaultTools() {
+        ToolSettingService tools = mock(ToolSettingService.class);
+        when(tools.normalizeSessionConfirmations(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(tools.effectiveConfirmations(any())).thenAnswer(inv ->
+            ((RuntimeSnapshot) inv.getArgument(0)).toolConfirmations());
+        when(tools.policyFor(any(), any())).thenAnswer(inv -> {
+            RuntimeSnapshot snapshot = inv.getArgument(0);
+            List<cn.procsl.ping.boot.ai.permission.PermissionRule> extra = inv.getArgument(1);
+            java.util.ArrayList<cn.procsl.ping.boot.ai.permission.PermissionRule> rules =
+                new java.util.ArrayList<>(snapshot.permissionRules());
+            if (extra != null) rules.addAll(extra);
+            return new ToolPermissionPolicy(rules, snapshot.toolConfirmations());
+        });
+        return tools;
+    }
+
+    private static RuntimeSettingsResolver memoryRuntimeSettings() {
+        RuntimeSettingsResolver settings = mock(RuntimeSettingsResolver.class);
+        Map<String, Map<String, Object>> sessionStore = new ConcurrentHashMap<>();
+        when(settings.resolve(anyString())).thenAnswer(inv -> new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
+        when(settings.resolve(anyString(), any())).thenAnswer(inv ->
+            new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
+        when(settings.resolveDefault()).thenReturn(new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
+        when(settings.sessionOverrides(anyString())).thenAnswer(inv ->
+            Map.copyOf(sessionStore.getOrDefault(inv.getArgument(0), Map.of())));
+        when(settings.globalOverrides()).thenReturn(Map.of());
+        doAnswer(inv -> {
+            String sid = inv.getArgument(0);
+            Map<String, Object> map = new ConcurrentHashMap<>(sessionStore.getOrDefault(sid, Map.of()));
+            Map<String, Object> values = inv.getArgument(1);
+            if (values != null) map.putAll(values);
+            List<String> clear = inv.getArgument(2);
+            if (clear != null) clear.forEach(map::remove);
+            sessionStore.put(sid, map);
+            return null;
+        }).when(settings).writeSession(anyString(), any(), any());
+        doAnswer(inv -> {
+            sessionStore.remove(inv.getArgument(0));
+            return null;
+        }).when(settings).clearSession(anyString());
+        return settings;
     }
 
     public static List<MessageView> enqueue(SessionManager manager, String sessionId, String text,

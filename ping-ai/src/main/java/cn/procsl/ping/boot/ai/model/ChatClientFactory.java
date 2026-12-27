@@ -44,7 +44,8 @@ public class ChatClientFactory {
     private final SessionService sessions;
     private final ToolCallingManagerProvider managerProvider;
     private final ToolCallingManager fixedManager;
-    private final List<ToolCallback> toolCallbacks;
+    private final List<ToolCallback> externalCallbacks;
+    private final boolean sessionTools;
     private final Map<ModelKey, ChatModel> modelCache = new ConcurrentHashMap<>();
     private final Map<String, ChatModel> defaultModelCache = new ConcurrentHashMap<>();
 
@@ -58,7 +59,8 @@ public class ChatClientFactory {
         this.managerProvider = Objects.requireNonNull(managerProvider,
             "toolCallingManagerProvider 不能为空");
         this.fixedManager = null;
-        this.toolCallbacks = Objects.requireNonNull(registry, "toolRegistry 不能为空").callbacks();
+        this.externalCallbacks = Objects.requireNonNull(registry, "toolRegistry 不能为空").externalCallbacks();
+        this.sessionTools = true;
     }
 
     public ChatClientFactory(ChatModel defaultModel, ModelConfigService models,
@@ -69,52 +71,34 @@ public class ChatClientFactory {
         this.sessions = Objects.requireNonNull(sessions, "sessionService 不能为空");
         this.managerProvider = null;
         this.fixedManager = Objects.requireNonNull(fixedManager, "tools 不能为空");
-        this.toolCallbacks = callbacks(providers);
+        this.externalCallbacks = callbacks(providers);
+        this.sessionTools = false;
     }
 
-    public ChatClient create(AgentConfig agent) {
-        return create(agent, Map.of(), null);
+    public List<ToolCallback> externalCallbacks() {
+        return externalCallbacks;
     }
 
-    public ChatClient create(AgentConfig agent, Map<String, Boolean> toolConfirmations) {
-        return create(agent, toolConfirmations, null);
-    }
-
-    public ChatClient create(AgentConfig agent, Map<String, Boolean> toolConfirmations,
-                             Sinks.Many<StreamEvent> toolEvents) {
-        return create(agent, null, null, toolConfirmations, toolEvents);
-    }
-
-    public ChatClient create(AgentConfig agent, Long modelIdOverride,
-                             String reasoningEffort,
-                             Map<String, Boolean> toolConfirmations,
-                             Sinks.Many<StreamEvent> toolEvents) {
-        return create(agent, modelIdOverride, null, reasoningEffort, toolConfirmations, toolEvents);
+    public List<ToolCallback> toolCallbacks(List<ToolCallback> sessionBuiltIns) {
+        if (!sessionTools) {
+            return externalCallbacks;
+        }
+        List<ToolCallback> merged = new ArrayList<>(sessionBuiltIns);
+        merged.addAll(externalCallbacks);
+        return List.copyOf(merged);
     }
 
     public ChatClient create(AgentConfig agent, Long modelIdOverride,
-                             String modelNameOverride,
-                             String reasoningEffort,
-                             Map<String, Boolean> toolConfirmations,
-                             Sinks.Many<StreamEvent> toolEvents) {
-        return create(agent, modelIdOverride, modelNameOverride, reasoningEffort,
-            ToolPermissionPolicy.fromConfirmations(toolConfirmations), toolEvents);
-    }
-
-    public ChatClient create(AgentConfig agent, ToolPermissionPolicy permissionPolicy,
-                             Sinks.Many<StreamEvent> toolEvents) {
-        return create(agent, null, null, null, permissionPolicy, toolEvents);
-    }
-
-    public ChatClient create(AgentConfig agent, Long modelIdOverride,
-                             String modelNameOverride,
-                             String reasoningEffort,
+                             String modelNameOverride, String reasoningEffort,
                              ToolPermissionPolicy permissionPolicy,
+                             List<ToolCallback> toolCallbacks,
                              Sinks.Many<StreamEvent> toolEvents) {
         ToolCallingManager manager = toolCallingManager(permissionPolicy, toolEvents);
+        ToolCallback[] callbacks = toolCallbacks == null
+            ? new ToolCallback[0] : toolCallbacks.toArray(new ToolCallback[0]);
         return ChatClient.builder(resolveModel(agent, modelIdOverride, modelNameOverride, reasoningEffort))
             .defaultSystem(systemPrompt(agent))
-            .defaultTools(toolCallbacks.toArray())
+            .defaultTools(callbacks)
             .defaultAdvisors(TurnAdvisors.builder(sessions)
                 .toolCallingManager(manager)
                 .sessionAdvisors(session -> session.compaction(
@@ -150,12 +134,6 @@ public class ChatClientFactory {
 
     public boolean hasModel(Long modelId) {
         return modelId != null && models != null && models.findOrNull(modelId) != null;
-    }
-
-    public boolean hasTool(String toolName) {
-        return toolName != null && toolCallbacks.stream()
-            .anyMatch(callback -> callback.getToolDefinition() != null
-                && toolName.equals(callback.getToolDefinition().name()));
     }
 
     private ChatModel resolveModel(AgentConfig agent, Long modelIdOverride,

@@ -1,31 +1,24 @@
 package cn.procsl.ping.boot.ai.tool;
-import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
 
+import cn.procsl.ping.boot.ai.workspace.Workspace;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
-/** 内置文件搜索工具：基于 ripgrep 实现 glob 与 grep。 */
 public class FileSearchTool {
 
     private static final int SEARCH_LIMIT = 100;
     private static final String TRUNCATED_MESSAGE =
         "(Results are truncated. Consider using a more specific path or pattern.)";
 
-    private final ToolWorkspace workspace;
-    private final Ripgrep ripgrep;
+    private final Workspace workspace;
 
-    public FileSearchTool(ToolWorkspace workspace, Ripgrep ripgrep) {
+    public FileSearchTool(Workspace workspace) {
         this.workspace = Objects.requireNonNull(workspace, "workspace 不能为空");
-        this.ripgrep = Objects.requireNonNull(ripgrep, "ripgrep 不能为空");
     }
 
     @Tool(name = "glob",
@@ -38,29 +31,14 @@ public class FileSearchTool {
         if (pattern == null || pattern.isBlank()) {
             throw new IllegalArgumentException("pattern 不能为空");
         }
-        Path search = resolveSearchPath(path);
-        if (!Files.isDirectory(search)) {
-            throw new IllegalArgumentException("目录不存在: " + search);
+        Workspace.Stat stat = workspace.stat(path);
+        if (!stat.exists() || !stat.directory()) {
+            throw new IllegalArgumentException("目录不存在: " + displayFull(path));
         }
-        List<String> args = new ArrayList<>(List.of(
-            "--files", "--follow", "--hidden", "--glob=!.git/*", "--glob=" + pattern));
-        Ripgrep.RunResult result = ripgrep.run(search, args);
-        if (result.exitCode() != 0) {
-            if (result.exitCode() == 1) {
-                return "No files found";
-            }
-            throw new IllegalStateException("ripgrep failed: " + result.stderr().trim());
-        }
-        List<String> outputLines = result.stdout().lines()
-            .filter(line -> !line.isEmpty())
-            .toList();
-        List<FileEntry> files = new ArrayList<>(outputLines.size());
-        for (String line : outputLines) {
-            Path full = search.resolve(line).normalize();
-            if (!full.isAbsolute()) {
-                full = full.toAbsolutePath().normalize();
-            }
-            files.add(new FileEntry(full.toString(), lastModified(full)));
+        List<Workspace.SearchHit> hits = workspace.search(new Workspace.SearchQuery(false, pattern, path, null));
+        List<FileEntry> files = new ArrayList<>(hits.size());
+        for (Workspace.SearchHit hit : hits) {
+            files.add(new FileEntry(workspace.fullPath(hit.path()), hit.modifiedAt()));
         }
         files.sort(Comparator.comparingLong(FileEntry::modified).reversed()
             .thenComparing(FileEntry::path));
@@ -91,32 +69,22 @@ public class FileSearchTool {
         if (pattern == null || pattern.isBlank()) {
             throw new IllegalArgumentException("pattern 不能为空");
         }
-        Path search = resolveSearchPath(path);
-        if (!Files.exists(search)) {
-            throw new IllegalArgumentException("路径不存在: " + search);
+        Workspace.Stat stat = workspace.stat(path);
+        if (!stat.exists()) {
+            throw new IllegalArgumentException("路径不存在: " + displayFull(path));
         }
-        List<String> args = new ArrayList<>(List.of(
-            "-nH", "--field-match-separator=|", "--regexp", pattern));
-        if (include != null && !include.isBlank()) {
-            args.add("--glob");
-            args.add(include);
+        List<Workspace.SearchHit> hits = workspace.search(new Workspace.SearchQuery(true, pattern, path, include));
+        List<GrepEntry> matches = new ArrayList<>(hits.size());
+        for (Workspace.SearchHit hit : hits) {
+            matches.add(new GrepEntry(workspace.fullPath(hit.path()), hit.modifiedAt(),
+                hit.lineNumber(), hit.lineText()));
         }
-        args.add(search.toString());
-        Ripgrep.RunResult result = ripgrep.run(workspace.root(), args);
-        if (result.exitCode() == 1) {
-            return "No files found";
-        }
-        if (result.exitCode() != 0) {
-            throw new IllegalStateException("ripgrep failed: " + result.stderr().trim());
-        }
-        List<GrepEntry> matches = parseMatches(result.stdout());
         if (matches.isEmpty()) {
             return "No files found";
         }
         matches.sort(Comparator.comparingLong(GrepEntry::modified).reversed());
         boolean truncated = matches.size() > SEARCH_LIMIT;
-        List<GrepEntry> finalMatches = truncated
-            ? matches.subList(0, SEARCH_LIMIT) : matches;
+        List<GrepEntry> finalMatches = truncated ? matches.subList(0, SEARCH_LIMIT) : matches;
         List<String> output = new ArrayList<>(finalMatches.size() * 2 + 3);
         output.add("Found " + finalMatches.size() + " matches");
         String currentFile = "";
@@ -137,56 +105,11 @@ public class FileSearchTool {
         return String.join("\n", output);
     }
 
-    private List<GrepEntry> parseMatches(String stdout) {
-        String trimmed = stdout.trim();
-        if (trimmed.isEmpty()) {
-            return List.of();
-        }
-        List<GrepEntry> matches = new ArrayList<>();
-        for (String line : trimmed.split("\n")) {
-            if (line.isEmpty()) {
-                continue;
-            }
-            String[] parts = line.split("\\|", -1);
-            if (parts.length < 3 || parts[0].isEmpty() || parts[1].isEmpty()) {
-                continue;
-            }
-            int lineNumber;
-            try {
-                lineNumber = Integer.parseInt(parts[1]);
-            } catch (NumberFormatException error) {
-                continue;
-            }
-            String lineText = String.join("|",
-                java.util.Arrays.copyOfRange(parts, 2, parts.length));
-            Path file = Path.of(parts[0]);
-            if (!file.isAbsolute()) {
-                file = workspace.root().resolve(file).normalize();
-            }
-            Long modified = lastModifiedOrNull(file);
-            if (modified == null) {
-                continue;
-            }
-            matches.add(new GrepEntry(file.toString(), modified, lineNumber, lineText));
-        }
-        return matches;
-    }
-
-    private Path resolveSearchPath(String path) {
-        return path == null || path.isBlank() ? workspace.root() : workspace.resolve(path);
-    }
-
-    private static long lastModified(Path file) {
-        Long modified = lastModifiedOrNull(file);
-        return modified == null ? 0 : modified;
-    }
-
-    private static Long lastModifiedOrNull(Path file) {
+    private String displayFull(String path) {
         try {
-            FileTime time = Files.getLastModifiedTime(file);
-            return time.toMillis();
-        } catch (IOException error) {
-            return null;
+            return workspace.fullPath(workspace.relativePath(path));
+        } catch (RuntimeException error) {
+            return String.valueOf(path);
         }
     }
 

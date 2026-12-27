@@ -1,25 +1,16 @@
 package cn.procsl.ping.boot.ai.tool;
-import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
 
+import cn.procsl.ping.boot.ai.workspace.Workspace;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
-/** 内置文件写入工具。 */
 public class WriteTool {
 
-    private final ToolWorkspace workspace;
-    private final Map<String, Object> fileLocks = new ConcurrentHashMap<>();
+    private final Workspace workspace;
 
-    public WriteTool(ToolWorkspace workspace) {
+    public WriteTool(Workspace workspace) {
         this.workspace = Objects.requireNonNull(workspace, "workspace 不能为空");
     }
 
@@ -31,26 +22,19 @@ public class WriteTool {
         if (content == null) {
             throw new IllegalArgumentException("content 不能为空");
         }
-        Path file = workspace.resolve(path);
-        if (ReadTool.isBlockedEnv(file)) {
-            throw new IllegalArgumentException("禁止写入敏感环境文件: " + file);
+        String rel = workspace.relativePath(path);
+        if (rel.isEmpty()) {
+            throw new IllegalArgumentException("path 不能为空");
         }
-        synchronized (fileLocks.computeIfAbsent(file.toString(), key -> new Object())) {
-            if (Files.isDirectory(file)) {
+        if (ReadTool.isBlockedEnv(rel)) {
+            throw new IllegalArgumentException("禁止写入敏感环境文件: " + path);
+        }
+        synchronized (ToolFileLocks.lock(workspace, rel)) {
+            if (workspace.stat(path).directory()) {
                 throw new IllegalArgumentException("目标是目录，无法写入: " + path);
             }
-            try {
-                Path parent = file.getParent();
-                if (parent != null) {
-                    Files.createDirectories(parent);
-                }
-                Files.writeString(file, content, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
-                    StandardOpenOption.WRITE);
-                return "已写入 " + workspace.display(file) + "（" + content.length() + " 字符）";
-            } catch (IOException error) {
-                throw new IllegalArgumentException("写入文件失败: " + error.getMessage());
-            }
+            workspace.writeText(path, content);
+            return "已写入 " + workspace.displayPath(rel) + "（" + content.length() + " 字符）";
         }
     }
 }

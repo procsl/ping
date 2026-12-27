@@ -5,6 +5,7 @@ import type {
     FileApi,
     ModelConfigView,
     SettingsApi,
+    WorkspaceApi,
 } from "../sdk";
 import { createSettingsApi } from "../sdk";
 import SettingsDialog from "./settings/SettingsDialog";
@@ -21,6 +22,7 @@ type Props = {
     onModelsChanged: () => Promise<void>;
     settingsApi?: SettingsApi;
     initialSection?: SettingsSection;
+    workspaceApi?: WorkspaceApi;
 };
 
 export default function ConfigDialog(props: Props) {
@@ -30,6 +32,7 @@ export default function ConfigDialog(props: Props) {
             open={props.open}
             configApi={props.api}
             settingsApi={props.settingsApi ?? fallbackSettingsApi}
+            workspaceApi={props.workspaceApi}
             fileApi={props.fileApi}
             agents={props.agents}
             models={props.models}

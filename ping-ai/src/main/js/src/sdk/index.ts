@@ -26,6 +26,19 @@ export {
     type SettingValuesPatch,
 } from "./settings-api";
 export {
+    createWorkspaceApi,
+    type WorkspaceApi,
+    type WorkspaceApiOptions,
+    type WorkspaceItem,
+    type WorkspaceCatalogView,
+    type WorkspaceTestInput,
+    type WorkspaceTestResult,
+    type ProxyProfileInput,
+    type ProxyProfileView,
+    type SshProfileInput,
+    type SshProfileView,
+} from "./workspace-api";
+export {
     createJsonRequester,
     SessionApiError,
     type FetchLike,

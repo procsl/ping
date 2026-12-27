@@ -12,6 +12,8 @@ import cn.procsl.ping.boot.ai.session.SessionManager.ToolCallView;
 import cn.procsl.ping.boot.ai.session.SessionManager.ToolResultView;
 import cn.procsl.ping.boot.ai.session.SessionManager.UsageView;
 import cn.procsl.ping.boot.ai.stream.EventMapper;
+import cn.procsl.ping.boot.ai.workspace.Workspace;
+import cn.procsl.ping.boot.ai.workspace.Workspaces;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -41,14 +43,16 @@ class SessionViews {
     private final SessionInbox inbox;
     private final TurnRunner runner;
     private final MediaFileService mediaFiles;
+    private final Workspaces workspaces;
 
     SessionViews(SessionStore store, SessionSettings settings, SessionInbox inbox,
-                 TurnRunner runner, MediaFileService mediaFiles) {
+                 TurnRunner runner, MediaFileService mediaFiles, Workspaces workspaces) {
         this.store = Objects.requireNonNull(store, "store 不能为空");
         this.settings = Objects.requireNonNull(settings, "settings 不能为空");
         this.inbox = Objects.requireNonNull(inbox, "inbox 不能为空");
         this.runner = Objects.requireNonNull(runner, "runner 不能为空");
         this.mediaFiles = Objects.requireNonNull(mediaFiles, "mediaFiles 不能为空");
+        this.workspaces = Objects.requireNonNull(workspaces, "workspaces 不能为空");
     }
 
     SessionPage list(int offset, int limit) {
@@ -74,6 +78,7 @@ class SessionViews {
     private SessionView toView(Session session, boolean includeConfig, boolean includePending) {
         SessionSettings.Config config = includeConfig ? settings.viewConfig(session.id()) : null;
         SessionManager.SessionState state = runner.stateOf(session.id());
+        Workspace workspace = workspaces.open(settings.workspaceId(session.id()));
         return new SessionView(
             session.id(),
             SessionStore.titleOf(session),
@@ -85,7 +90,8 @@ class SessionViews {
             SessionStore.isArchived(session),
             session.createdAt(), session.expiresAt(),
             state.status(), state.stopReason(),
-            includePending ? state.pendingApproval() : null);
+            includePending ? state.pendingApproval() : null,
+            workspace.id(), workspace.name());
     }
 
     List<MessageView> messages(String sessionId, MessageScope scope) {

@@ -12,6 +12,7 @@ export type DraftThreadConfig = {
     reasoningEffort?: string;
     toolConfirmations?: Record<string, boolean> | null;
     permissionRules?: PermissionRuleInput[] | null;
+    workspaceId?: string | null;
 };
 
 export type ThreadListAdapterOptions = {
@@ -62,6 +63,7 @@ export function createThreadListAdapter(options: ThreadListAdapterOptions): Remo
                 : draft.toolConfirmations ?? null;
             const permissionRules = permissionRulesInput(custom.permissionRules)
                 ?? draft.permissionRules ?? null;
+            const workspaceId = stringOrNull(custom.workspaceId) ?? stringOrNull(draft.workspaceId);
             const created = await report(() => options.sessionApi.createSession({
                 title: DEFAULT_TITLE,
                 agentId,
@@ -70,6 +72,7 @@ export function createThreadListAdapter(options: ThreadListAdapterOptions): Remo
                 reasoningEffort,
                 toolConfirmations,
                 ...(permissionRules != null ? {permissionRules} : {}),
+                ...(workspaceId != null ? {workspaceId} : {}),
             }));
             return {remoteId: created.id};
         },
@@ -137,6 +140,8 @@ function toThreadMeta(view: SessionView): ThreadMeta {
             modelName: view.modelName ?? null,
             reasoningEffort: view.reasoningEffort ?? "default",
             toolConfirmations: view.toolConfirmations ?? {},
+            workspaceId: view.workspaceId ?? null,
+            workspaceName: view.workspaceName ?? null,
             createdAt: view.createdAt,
         },
     };

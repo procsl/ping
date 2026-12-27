@@ -104,6 +104,8 @@ export type SessionView = {
     status?: string;
     stopReason?: string | null;
     pendingApproval?: PendingApproval | null;
+    workspaceId?: string | null;
+    workspaceName?: string | null;
 };
 
 export type SessionUpdateInput = {

@@ -28,6 +28,9 @@ public final class SessionApiParser {
         if (body != null && !body.isObject()) {
             throw new IllegalArgumentException("请求体必须是 JSON 对象");
         }
+        if (body != null && body.has("workspace_id")) {
+            throw new ServiceException(400, "WORKSPACE_IMMUTABLE", "会话创建后不能切换工作区");
+        }
         Set<Field> provided = EnumSet.noneOf(Field.class);
         if (body != null) {
             if (body.has("title")) provided.add(Field.TITLE);
@@ -69,7 +72,7 @@ public final class SessionApiParser {
         }
         return new CreateCommand(body.title(), body.agentId(), body.toolConfirmations(),
             body.modelId(), body.modelName(), body.reasoningEffort(),
-            body.sourceSessionId(), body.userMessageIndex(), rules, null);
+            body.sourceSessionId(), body.userMessageIndex(), rules, null, body.workspaceId());
     }
 
     public static SendCommand toSendCommand(ChatRequest request) {

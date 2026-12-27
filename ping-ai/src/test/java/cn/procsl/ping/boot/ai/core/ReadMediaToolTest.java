@@ -2,7 +2,7 @@ package cn.procsl.ping.boot.ai.core;
 import cn.procsl.ping.boot.ai.tool.ReadTool;
 import cn.procsl.ping.boot.ai.media.MediaFileService;
 import cn.procsl.ping.boot.ai.media.MediaHydrationAdvisor;
-import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
+import cn.procsl.ping.boot.ai.workspace.Workspace;
 
 import cn.procsl.ping.boot.ai.domain.MediaFile;
 import org.junit.jupiter.api.DisplayName;
@@ -48,7 +48,7 @@ class ReadMediaToolTest {
         Files.createDirectories(tempDir.resolve("sub"));
         Files.writeString(tempDir.resolve("b.txt"), "b");
         Files.writeString(tempDir.resolve("a.txt"), "a");
-        ReadTool tool = new ReadTool(new ToolWorkspace(tempDir));
+        ReadTool tool = new ReadTool(Workspace.local(tempDir));
 
         String result = tool.read(tempDir.toString(), null, null, null);
         assertTrue(result.startsWith("<dir>\n"));
@@ -66,7 +66,7 @@ class ReadMediaToolTest {
         Files.write(tempDir.resolve("pic.png"), png);
 
         MediaFileService files = mediaFiles();
-        ReadTool tool = new ReadTool(new ToolWorkspace(tempDir), files);
+        ReadTool tool = new ReadTool(Workspace.local(tempDir), files);
         String readResult = tool.read(tempDir.resolve("pic.png").toString(), null, null, null);
         assertTrue(readResult.contains("<media file_id=\""));
         assertTrue(readResult.contains("已读取图片 pic.png（32×24）"));
@@ -120,7 +120,7 @@ class ReadMediaToolTest {
         ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "png", out);
         Files.write(tempDir.resolve("a>b.png"), out.toByteArray());
         MediaFileService files = mediaFiles();
-        ReadTool tool = new ReadTool(new ToolWorkspace(tempDir), files);
+        ReadTool tool = new ReadTool(Workspace.local(tempDir), files);
         String result = tool.read(tempDir.resolve("a>b.png").toString(), null, null, null);
         assertFalse(result.contains("name=\"a>b.png\""));
         assertTrue(result.contains("a&gt;b.png"));

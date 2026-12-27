@@ -851,3 +851,53 @@ test("AgentPanel 编辑详情时保存模型与默认 Agent 设置", async () =>
         assert.deepEqual(settingCalls, ["delete:agent.default_id"]);
     });
 });
+
+test("SettingsDialog 工作区面板加载并保存代理与工作区配置", async () => {
+    await withDom(async ({document, mount, wait, click, setValue}) => {
+        const {createElement: h} = await import("react");
+        const SettingsDialog = (await import("../../main/js/src/app/settings/SettingsDialog")).default;
+        const savedProxies: unknown[] = [];
+        const savedWorkspaces: unknown[] = [];
+        const catalog = {
+            items: [{id: "local-default", name: "默认本地工作区", type: "local", config: {root: "/tmp"}}],
+            defaultId: "local-default",
+            sshProfiles: [],
+            proxies: [],
+        };
+        const workspaceApi = {
+            findCatalog: async () => catalog,
+            saveProxies: async (items: unknown[]) => { savedProxies.push(items); return catalog; },
+            saveSshProfiles: async () => catalog,
+            saveDefinitions: async (items: unknown[]) => { savedWorkspaces.push(items); return catalog; },
+            testConnection: async () => ({success: true, message: "ok", latencyMs: 1}),
+        };
+        await mount(h(SettingsDialog, {
+            open: true,
+            configApi: {},
+            settingsApi: {findDefinitions: async () => []},
+            fileApi: {},
+            agents: [agent],
+            models: [],
+            initialSection: "workspaces",
+            workspaceApi,
+            onClose: () => undefined,
+            onAgentsChanged: async () => undefined,
+            onModelsChanged: async () => undefined,
+        }));
+        await wait(() => [...document.querySelectorAll("button")]
+            .some(button => button.textContent?.trim() === "添加代理"));
+        const addProxy = [...document.querySelectorAll("button")]
+            .find(button => button.textContent?.trim() === "添加代理");
+        await click(addProxy ?? null);
+        await wait(() => document.querySelector('input[aria-label="代理地址-0"]') !== null);
+        await setValue(document.querySelector('input[aria-label="代理地址-0"]'), "127.0.0.1");
+        const saveProxy = [...document.querySelectorAll("button")]
+            .find(button => button.textContent?.trim() === "保存代理配置");
+        await click(saveProxy ?? null);
+        await wait(() => savedProxies.length === 1);
+        const firstBatch = savedProxies[0] as Array<{host: string; type: string}>;
+        assert.equal(firstBatch[0].host, "127.0.0.1");
+        assert.equal(firstBatch[0].type, "http");
+        assert.equal(savedWorkspaces.length, 0);
+    });
+});

@@ -1,8 +1,8 @@
 package cn.procsl.ping.boot.ai.tool;
-import cn.procsl.ping.boot.ai.media.MediaFileService;
-import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
 
 import cn.procsl.ping.boot.ai.domain.MediaFile;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.workspace.Workspace;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.util.StringUtils;
@@ -10,21 +10,14 @@ import org.springframework.util.StringUtils;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Stream;
 
-/** 内置文件读取工具，按 OpenCode 的读取约定返回行号文本、目录列表与多模态媒体引用。 */
 public class ReadTool {
 
     private static final int DEFAULT_READ_LIMIT = 2000;
@@ -49,15 +42,15 @@ public class ReadTool {
         Map.entry("mp4", "video/mp4"), Map.entry("webm", "video/webm"),
         Map.entry("mov", "video/quicktime"), Map.entry("mkv", "video/x-matroska"));
 
-    private final ToolWorkspace workspace;
+    private final Workspace workspace;
     private final MediaFileService mediaFiles;
 
-    public ReadTool(ToolWorkspace workspace) {
+    public ReadTool(Workspace workspace) {
         this(workspace, null);
     }
 
-    public ReadTool(ToolWorkspace workspace, MediaFileService mediaFiles) {
-        this.workspace = Objects.requireNonNull(workspace, "workspace 不能为空");
+    public ReadTool(Workspace workspace, MediaFileService mediaFiles) {
+        this.workspace = java.util.Objects.requireNonNull(workspace, "workspace 不能为空");
         this.mediaFiles = mediaFiles;
     }
 
@@ -82,39 +75,33 @@ public class ReadTool {
         if (!StringUtils.hasText(target)) {
             throw new IllegalArgumentException("path 不能为空");
         }
-        Path file = workspace.resolve(target);
-        if (isBlockedEnv(file)) {
-            throw new IllegalArgumentException("禁止读取敏感环境文件: " + file);
+        String rel = workspace.relativePath(target);
+        if (isBlockedEnv(rel)) {
+            throw new IllegalArgumentException("禁止读取敏感环境文件: " + target);
         }
-        if (!Files.exists(file)) {
-            throw new IllegalArgumentException(notFoundMessage(file));
+        Workspace.Stat stat = workspace.stat(target);
+        if (!stat.exists()) {
+            throw new IllegalArgumentException(notFoundMessage(rel));
         }
-        if (Files.isDirectory(file)) {
-            return readDirectory(file);
+        if (stat.directory()) {
+            return readDirectory(target);
         }
-        if (!Files.isRegularFile(file)) {
-            throw new IllegalArgumentException("不是普通文件: " + file);
+        if (!stat.regularFile()) {
+            throw new IllegalArgumentException("不是普通文件: " + target);
         }
-        long size = fileSize(file);
-        String fileName = file.getFileName() == null ? file.toString() : file.getFileName().toString();
-        String mediaType = MEDIA_EXTENSIONS.get(extensionOf(fileName));
         long maxFileBytes = mediaFiles != null ? mediaFiles.maxFileSize() : MAX_MEDIA_FILE_BYTES;
+        String fileName = fileNameOf(rel);
+        byte[] bytes = workspace.readBytes(target, maxFileBytes);
+        String mediaType = MEDIA_EXTENSIONS.get(extensionOf(fileName));
         if (mediaType != null) {
-            if (size > maxFileBytes) {
-                throw new IllegalArgumentException("媒体文件过大（最大 " + (maxFileBytes / 1024 / 1024) + "MB）: " + file);
-            }
-            byte[] bytes = readBytes(file);
             if (mediaType.startsWith("image/") && !hasImageMagic(bytes)) {
                 mediaType = null;
             } else {
-                return readMedia(file, fileName, mediaType, bytes);
+                return readMedia(fileName, mediaType, bytes);
             }
         }
-        if (size > maxFileBytes) {
-            throw new IllegalArgumentException("文件过大（最大 " + (maxFileBytes / 1024 / 1024) + "MB），请使用 shell 工具分段读取: " + file);
-        }
-        if (isBinaryFile(file, size)) {
-            throw new IllegalArgumentException("无法读取二进制文件: " + file);
+        if (isBinaryFile(fileName, bytes)) {
+            throw new IllegalArgumentException("无法读取二进制文件: " + target);
         }
         int start = offset == null ? 0 : offset;
         int count = limit == null ? DEFAULT_READ_LIMIT : limit;
@@ -124,7 +111,7 @@ public class ReadTool {
         if (count < 1) {
             throw new IllegalArgumentException("limit 必须大于 0");
         }
-        String text = readText(file);
+        String text = new String(bytes, StandardCharsets.UTF_8);
         String[] lines = text.split("\n", -1);
         int maxEnd = (int) Math.min((long) start + count, lines.length);
         List<String> content = new ArrayList<>();
@@ -167,35 +154,22 @@ public class ReadTool {
         return output.toString();
     }
 
-    private String readDirectory(Path dir) {
-        List<String> entries = new ArrayList<>();
-        try (Stream<Path> stream = Files.list(dir)) {
-            List<Path> sorted = stream
-                .sorted((a, b) -> {
-                    boolean aDir = Files.isDirectory(a);
-                    boolean bDir = Files.isDirectory(b);
-                    if (aDir != bDir) {
-                        return aDir ? -1 : 1;
-                    }
-                    return a.getFileName().toString()
-                        .compareToIgnoreCase(b.getFileName().toString());
-                })
-                .limit(MAX_DIR_ENTRIES + 1L)
-                .toList();
-            for (Path item : sorted) {
-                String name = item.getFileName().toString();
-                entries.add(name + (Files.isDirectory(item) ? "/" : ""));
-            }
-        } catch (IOException error) {
-            throw new IllegalArgumentException("读取目录失败: " + error.getMessage());
-        }
+    private String readDirectory(String target) {
+        List<Workspace.Entry> entries = workspace.list(target).stream()
+            .sorted((a, b) -> {
+                if (a.directory() != b.directory()) return a.directory() ? -1 : 1;
+                return a.name().compareToIgnoreCase(b.name());
+            })
+            .limit(MAX_DIR_ENTRIES + 1L)
+            .toList();
         boolean truncated = entries.size() > MAX_DIR_ENTRIES;
-        if (truncated) {
-            entries = entries.subList(0, MAX_DIR_ENTRIES);
+        List<String> names = new ArrayList<>();
+        for (Workspace.Entry entry : entries.subList(0, Math.min(entries.size(), MAX_DIR_ENTRIES))) {
+            names.add(entry.name() + (entry.directory() ? "/" : ""));
         }
         StringBuilder output = new StringBuilder("<dir>\n");
-        output.append(String.join("\n", entries));
-        output.append("\n\n(").append(entries.size()).append(" entries");
+        output.append(String.join("\n", names));
+        output.append("\n\n(").append(names.size()).append(" entries");
         if (truncated) {
             output.append(", 已截断");
         }
@@ -203,9 +177,36 @@ public class ReadTool {
         return output.toString();
     }
 
-    private String readMedia(Path file, String fileName, String contentType, byte[] bytes) {
+    private String notFoundMessage(String rel) {
+        String display = workspace.fullPath(rel);
+        int slash = rel.lastIndexOf('/');
+        String parentRel = slash < 0 ? "" : rel.substring(0, slash);
+        String base = fileNameOf(rel).toLowerCase(Locale.ROOT);
+        if (base.isBlank()) return "File not found: " + display;
+        Set<String> suggestions = new LinkedHashSet<>();
+        try {
+            workspace.list(parentRel).stream()
+                .map(Workspace.Entry::name).filter(name -> !name.isBlank())
+                .sorted()
+                .filter(name -> {
+                    String lower = name.toLowerCase(Locale.ROOT);
+                    return lower.contains(base) || base.contains(lower);
+                })
+                .limit(3)
+                .map(name -> workspace.fullPath(parentRel.isEmpty() ? name : parentRel + "/" + name))
+                .forEach(suggestions::add);
+        } catch (RuntimeException ignored) {
+        }
+        if (suggestions.isEmpty()) {
+            return "File not found: " + display;
+        }
+        return "File not found: " + display + "\n\nDid you mean one of these?\n"
+            + String.join("\n", suggestions);
+    }
+
+    private String readMedia(String fileName, String contentType, byte[] bytes) {
         if (mediaFiles == null) {
-            throw new IllegalArgumentException("当前未配置媒体存储，无法读取媒体文件: " + file);
+            throw new IllegalArgumentException("当前未配置媒体存储，无法读取媒体文件: " + fileName);
         }
         MediaFileService.FileInfo info = mediaFiles.store(fileName, contentType, bytes);
         return mediaBlock(info.id(), fileName, contentType, bytes, info.size());
@@ -237,14 +238,10 @@ public class ReadTool {
     }
 
     private static String fileIdFromUrl(String path) {
-        if (path == null) {
-            return null;
-        }
+        if (path == null) return null;
         String value = path.trim();
         String prefix = "/v1/ai/files/";
-        if (!value.startsWith(prefix)) {
-            return null;
-        }
+        if (!value.startsWith(prefix)) return null;
         String rest = value.substring(prefix.length());
         int end = rest.length();
         int query = rest.indexOf('?');
@@ -278,30 +275,18 @@ public class ReadTool {
     private static String imageDimensions(byte[] bytes) {
         try {
             BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
-            if (image != null) {
-                return image.getWidth() + "×" + image.getHeight();
-            }
+            if (image != null) return image.getWidth() + "×" + image.getHeight();
         } catch (Exception ignored) {
         }
         return "";
     }
 
     private static boolean hasImageMagic(byte[] bytes) {
-        if (bytes.length < 4) {
-            return false;
-        }
-        if ((bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
-            return true;
-        }
-        if ((bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8) {
-            return true;
-        }
-        if (bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F') {
-            return true;
-        }
-        if (bytes[0] == 'B' && bytes[1] == 'M') {
-            return true;
-        }
+        if (bytes.length < 4) return false;
+        if ((bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') return true;
+        if ((bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8) return true;
+        if (bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F') return true;
+        if (bytes[0] == 'B' && bytes[1] == 'M') return true;
         return bytes.length >= 12 && bytes[0] == 'R' && bytes[1] == 'I'
             && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
     }
@@ -311,103 +296,35 @@ public class ReadTool {
         return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 
+    private static String fileNameOf(String rel) {
+        int slash = rel.lastIndexOf('/');
+        return slash < 0 ? rel : rel.substring(slash + 1);
+    }
+
     private static String xmlAttr(String raw) {
         return raw.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
-    static boolean isBlockedEnv(Path file) {
-        String path = file.toString();
-        if (!path.contains(".env")) {
-            return false;
-        }
+    static boolean isBlockedEnv(String path) {
+        if (path == null || !path.contains(".env")) return false;
         for (String allowed : ENV_WHITELIST) {
-            if (path.endsWith(allowed)) {
-                return false;
-            }
+            if (path.endsWith(allowed)) return false;
         }
         return true;
     }
 
-    private String notFoundMessage(Path file) {
-        Path parent = file.getParent();
-        String base = file.getFileName() == null ? "" : file.getFileName().toString();
-        if (parent == null || base.isBlank() || !Files.isDirectory(parent)) {
-            return "File not found: " + file;
-        }
-        Set<String> suggestions = new LinkedHashSet<>();
-        String lowerBase = base.toLowerCase(Locale.ROOT);
-        try (Stream<Path> entries = Files.list(parent)) {
-            entries.sorted()
-                .map(item -> item.getFileName() == null ? "" : item.getFileName().toString())
-                .filter(name -> !name.isBlank())
-                .filter(name -> {
-                    String lower = name.toLowerCase(Locale.ROOT);
-                    return lower.contains(lowerBase) || lowerBase.contains(lower);
-                })
-                .limit(3)
-                .forEach(name -> suggestions.add(parent.resolve(name).toString()));
-        } catch (IOException ignored) {
-        }
-        if (suggestions.isEmpty()) {
-            return "File not found: " + file;
-        }
-        return "File not found: " + file + "\n\nDid you mean one of these?\n"
-            + String.join("\n", suggestions);
-    }
-
-    private static long fileSize(Path file) {
-        try {
-            return Files.size(file);
-        } catch (IOException error) {
-            throw new IllegalArgumentException("读取文件信息失败: " + error.getMessage());
-        }
-    }
-
-    private static byte[] readBytes(Path file) {
-        try {
-            return Files.readAllBytes(file);
-        } catch (IOException error) {
-            throw new IllegalArgumentException("读取文件失败: " + error.getMessage());
-        }
-    }
-
-    private static String readText(Path file) {
-        try {
-            return Files.readString(file, StandardCharsets.UTF_8);
-        } catch (IOException error) {
-            throw new IllegalArgumentException("读取文件失败: " + error.getMessage());
-        }
-    }
-
-    private static boolean isBinaryFile(Path file, long size) {
-        String name = file.getFileName() == null ? "" : file.getFileName().toString().toLowerCase(Locale.ROOT);
+    private static boolean isBinaryFile(String name, byte[] bytes) {
+        String lower = name.toLowerCase(Locale.ROOT);
         for (String extension : BINARY_EXTENSIONS) {
-            if (name.endsWith(extension)) {
-                return true;
-            }
+            if (lower.endsWith(extension)) return true;
         }
-        if (size == 0) {
-            return false;
-        }
-        byte[] buffer = new byte[(int) Math.min(BINARY_SNIFF_BYTES, size)];
-        int read;
-        try (InputStream input = Files.newInputStream(file)) {
-            read = input.read(buffer);
-        } catch (IOException error) {
-            throw new IllegalArgumentException("读取文件失败: " + error.getMessage());
-        }
-        if (read <= 0) {
-            return false;
-        }
+        if (bytes.length == 0) return false;
+        int read = Math.min(BINARY_SNIFF_BYTES, bytes.length);
         int nonPrintable = 0;
-        for (int index = 0; index < read; index++) {
-            int value = buffer[index] & 0xFF;
-            if (value == 0) {
-                return true;
-            }
-            if (value < 9 || (value > 13 && value < 32)) {
-                nonPrintable++;
-            }
+        for (int i = 0; i < read; i++) {
+            int value = bytes[i] & 0xFF;
+            if (value == 0) return true;
+            if (value < 9 || (value > 13 && value < 32)) nonPrintable++;
         }
         return (double) nonPrintable / read > 0.3;
     }

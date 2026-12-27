@@ -4,6 +4,8 @@ import cn.procsl.ping.boot.ai.api.AgentChannel;
 import cn.procsl.ping.boot.ai.api.RunChannel;
 import cn.procsl.ping.boot.ai.api.RunRequest;
 import cn.procsl.ping.boot.ai.api.SettingsChannel;
+import cn.procsl.ping.boot.ai.api.WorkspaceChannel;
+import cn.procsl.ping.boot.ai.workspace.Workspaces;
 import cn.procsl.ping.boot.ai.api.dto.SessionDtos;
 import cn.procsl.ping.boot.ai.session.SessionManager;
 import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
@@ -38,7 +40,7 @@ public class AotConfiguration {
             hints.reflection().registerType(PlainTextToolResultConverter.class,
                 MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS);
             for (Class<?> adapter : new Class<?>[]{
-                AgentChannel.class, RunChannel.class, SettingsChannel.class}) {
+                AgentChannel.class, RunChannel.class, SettingsChannel.class, WorkspaceChannel.class}) {
                 hints.reflection().registerType(adapter,
                     MemberCategory.INVOKE_PUBLIC_METHODS,
                     MemberCategory.INTROSPECT_PUBLIC_METHODS);
@@ -61,7 +63,13 @@ public class AotConfiguration {
                 Settings.DefinitionSeed.class, Settings.Change.class,
                 SettingsController.ValueRequest.class, SettingsController.PatchRequest.class,
                 SettingsChannel.ResolveRequest.class, SettingsChannel.ScopeIdRequest.class,
-                SettingsChannel.WriteRequest.class, SettingsChannel.ValueRequest.class}) {
+                SettingsChannel.WriteRequest.class, SettingsChannel.ValueRequest.class,
+                Workspaces.WorkspaceItem.class, Workspaces.CatalogView.class,
+                Workspaces.SshProfileInput.class, Workspaces.SshProfileView.class,
+                Workspaces.ProxyProfileInput.class, Workspaces.ProxyProfileView.class,
+                Workspaces.SaveProxiesRequest.class, Workspaces.SaveSshProfilesRequest.class,
+                Workspaces.SaveWorkspacesRequest.class, Workspaces.TestRequest.class,
+                Workspaces.TestResult.class}) {
                 hints.reflection().registerType(dto,
                     MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS,
                     MemberCategory.INVOKE_PUBLIC_METHODS,

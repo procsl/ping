@@ -84,6 +84,8 @@ class SessionManagerLifecycleTest {
         runtimeSettings = mock(RuntimeSettingsResolver.class);
         when(runtimeSettings.resolve(anyString())).thenReturn(
             new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
+        when(runtimeSettings.resolve(anyString(), org.mockito.ArgumentMatchers.any())).thenReturn(
+            new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
         when(runtimeSettings.resolveDefault()).thenReturn(
             new RuntimeSnapshot(null, null, null, Map.of(), List.of()));
         when(runtimeSettings.sessionOverrides(anyString())).thenReturn(Map.of());

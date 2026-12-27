@@ -10,6 +10,8 @@ import cn.procsl.ping.boot.ai.permission.PermissionRule;
 import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import cn.procsl.ping.boot.ai.tool.ToolSettingService;
+import cn.procsl.ping.boot.ai.tool.ToolRegistry;
+import cn.procsl.ping.boot.ai.workspace.Workspaces;
 import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionEvent;
 import org.springframework.ai.session.SessionRepository;
@@ -43,13 +45,14 @@ public class SessionManager {
                           TurnService turnService, RuntimeSettingsResolver runtimeSettings,
                           AgentConfigService agentConfigs, ToolSettingService toolSettings,
                           ModelConfigService modelConfigs, ChatClientFactory chatClients,
-                          MediaFileService mediaFiles, ProviderModelService providerModels) {
+                          MediaFileService mediaFiles, ProviderModelService providerModels,
+                          Workspaces workspaces, ToolRegistry toolRegistry) {
         this.store = new SessionStore(sessions, sessionRepository, turnService);
-        this.settings = new SessionSettings(store, runtimeSettings, agentConfigs, toolSettings, modelConfigs);
+        this.settings = new SessionSettings(store, runtimeSettings, agentConfigs, toolSettings, modelConfigs, workspaces);
         this.inbox = new SessionInbox(sessions, mediaFiles);
         this.runner = new TurnRunner(store, settings, inbox, sessions, turnService, chatClients,
-            mediaFiles, modelConfigs, providerModels);
-        this.views = new SessionViews(store, settings, inbox, runner, mediaFiles);
+            mediaFiles, modelConfigs, providerModels, workspaces, toolRegistry);
+        this.views = new SessionViews(store, settings, inbox, runner, mediaFiles, workspaces);
     }
 
     public SessionPage list(int offset, int limit) {
@@ -214,7 +217,8 @@ public class SessionManager {
     private static void rejectForkOverrides(CreateCommand cmd) {
         if (cmd.agentId() != null || cmd.modelId() != null || cmd.modelName() != null
                 || cmd.reasoningEffort() != null || cmd.toolConfirmations() != null
-                || (cmd.permissionRules() != null && !cmd.permissionRules().isEmpty())) {
+                || (cmd.permissionRules() != null && !cmd.permissionRules().isEmpty())
+                || (cmd.workspaceId() != null && !cmd.workspaceId().isBlank())) {
             throw new ServiceException(400, "INVALID_ARGUMENT",
                 "fork 创建不支持同时指定运行配置覆盖，请创建后再更新");
         }
@@ -239,11 +243,20 @@ public class SessionManager {
                                 Map<String, Boolean> toolConfirmations,
                                 Long modelId, String modelName, String reasoningEffort,
                                 String sourceSessionId, Integer userMessageIndex,
-                                List<PermissionRule> permissionRules, Boolean archived) {
+                                List<PermissionRule> permissionRules, Boolean archived,
+                                String workspaceId) {
 
         public CreateCommand {
             toolConfirmations = toolConfirmations == null ? null : Map.copyOf(toolConfirmations);
             permissionRules = permissionRules == null ? null : List.copyOf(permissionRules);
+        }
+
+        public CreateCommand(String title, Long agentId, Map<String, Boolean> toolConfirmations,
+                             Long modelId, String modelName, String reasoningEffort,
+                             String sourceSessionId, Integer userMessageIndex,
+                             List<PermissionRule> permissionRules, Boolean archived) {
+            this(title, agentId, toolConfirmations, modelId, modelName, reasoningEffort,
+                sourceSessionId, userMessageIndex, permissionRules, archived, null);
         }
 
         public static CreateCommand empty() {
@@ -402,7 +415,15 @@ public class SessionManager {
                               String modelName, String reasoningEffort,
                               Map<String, Boolean> toolConfirmations, boolean archived,
                               Instant createdAt, Instant expiresAt,
-                              String status, String stopReason, PendingApproval pendingApproval) {
+                              String status, String stopReason, PendingApproval pendingApproval,
+                              String workspaceId, String workspaceName) {
+        public SessionView(String id, String title, Long agentId, Long modelId, String modelName,
+                           String reasoningEffort, Map<String, Boolean> toolConfirmations, boolean archived,
+                           Instant createdAt, Instant expiresAt, String status, String stopReason,
+                           PendingApproval pendingApproval) {
+            this(id, title, agentId, modelId, modelName, reasoningEffort, toolConfirmations, archived,
+                createdAt, expiresAt, status, stopReason, pendingApproval, null, null);
+        }
     }
 
     public record SessionPage(long total, List<SessionView> items) {

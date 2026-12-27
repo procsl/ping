@@ -6,10 +6,9 @@ import cn.procsl.ping.boot.ai.session.SessionManager.ToolDecision;
 import cn.procsl.ping.boot.ai.tool.WriteTool;
 import cn.procsl.ping.boot.ai.stream.EventMapper;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
-import cn.procsl.ping.boot.ai.tool.Ripgrep;
 import cn.procsl.ping.boot.ai.common.ToolErrors;
 import cn.procsl.ping.boot.ai.tool.ToolRegistry;
-import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
+import cn.procsl.ping.boot.ai.workspace.Workspace;
 import cn.procsl.ping.boot.ai.common.ServiceException;
 import cn.procsl.ping.boot.ai.domain.MediaFile;
 
@@ -43,6 +42,7 @@ import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -172,8 +172,8 @@ class ToolExecutionEdgeCaseTest {
     @Test
     @DisplayName("write 参数因输出上限截断时不写入半截文件、结果带截断提示并可继续对话")
     void truncatedWriteArgumentsNeverWriteHalfFile() {
-        ToolWorkspace workspace = new ToolWorkspace(System.getProperty("java.io.tmpdir")
-            + "/ping-edge-" + System.nanoTime());
+        Workspace workspace = Workspace.local(Path.of(System.getProperty("java.io.tmpdir")
+            + "/ping-edge-" + System.nanoTime()));
         ToolCallingManager manager = ToolCallingManager.builder()
             .toolCallConfirmationPolicy((call, meta) -> false).build();
         WriteTool write = new WriteTool(workspace);
@@ -191,13 +191,13 @@ class ToolExecutionEdgeCaseTest {
         try {
             List<StreamEvent> events = agent.send("1", SessionManager.SendCommand.direct("写文件")).collectList().block();
             assertNotNull(events);
-            assertFalse(Files.exists(workspace.root().resolve("partial.txt")), "截断参数绝不能写入半个文件");
+            assertFalse(Files.exists(Path.of(workspace.fullPath("")).resolve("partial.txt")), "截断参数绝不能写入半个文件");
             assertTrue(events.stream().anyMatch(e -> EventMapper.DONE.equals(e.type())));
             ToolResponseMessage.ToolResponse r = lastToolResponses(prompts.get(1)).get(0);
             assertTrue(r.responseData().contains("截断") || r.responseData().contains("JSON"));
             assertPairedLastRound(prompts.get(1));
         } finally {
-            try (var walk = Files.walk(workspace.root())) {
+            try (var walk = Files.walk(Path.of(workspace.fullPath("")))) {
                 walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
                     try { Files.deleteIfExists(p); } catch (Exception ignored) { }
                 });
@@ -365,9 +365,9 @@ class ToolExecutionEdgeCaseTest {
     @Test
     @DisplayName("工具 schema 精简且无别名：read/write 统一 path、shell 必填仅 command、edit 暴露 SNAKE_CASE 参数")
     void toolSchemasAreUnambiguousAndMinimal() throws Exception {
-        ToolWorkspace workspace = new ToolWorkspace(System.getProperty("java.io.tmpdir"));
-        ToolRegistry registry = new ToolRegistry(List.of(), workspace, new Ripgrep(""));
-        Map<String, ToolCallback> byName = registry.callbacks().stream()
+        Workspace workspace = Workspace.local(Path.of(System.getProperty("java.io.tmpdir")));
+        ToolRegistry registry = new ToolRegistry(List.of());
+        Map<String, ToolCallback> byName = registry.forWorkspace(workspace).callbacks().stream()
             .collect(Collectors.toMap(cb -> cb.getToolDefinition().name(), cb -> cb, (a, b) -> a));
         assertTrue(byName.keySet().containsAll(List.of("read", "write", "edit", "shell", "glob", "grep")));
 

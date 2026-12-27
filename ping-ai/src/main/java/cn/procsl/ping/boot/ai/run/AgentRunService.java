@@ -128,6 +128,12 @@ public class AgentRunService {
                 command.modelId(), command.modelName(), null, null, null, null, command.archived())).id();
             created = true;
         }
+        if (command.workspaceId() != null && !command.workspaceId().isBlank()) {
+            String bound = sessions.get(targetId, Projection.RUNTIME).workspaceId();
+            if (!command.workspaceId().trim().equals(bound)) {
+                throw invalid("已有会话不能切换 workspace_id");
+            }
+        }
         applyRunConfig(targetId, command);
         return new PreparedRun(targetId, command, created, forkedFrom);
     }
@@ -287,11 +293,20 @@ public class AgentRunService {
     public record RunCommand(String sessionId, Boolean continueSession, Boolean fork,
                              String text, List<String> fileIds, List<String> modelFileIds,
                              Long agentId, Long modelId, String modelName, String title,
-                             Boolean archived, Boolean auto, List<PermissionRule> permissions) {
+                             Boolean archived, Boolean auto, List<PermissionRule> permissions,
+                             String workspaceId) {
         public RunCommand {
             fileIds = fileIds == null ? List.of() : List.copyOf(fileIds);
             modelFileIds = modelFileIds == null ? List.of() : List.copyOf(modelFileIds);
             permissions = permissions == null ? null : List.copyOf(permissions);
+        }
+
+        public RunCommand(String sessionId, Boolean continueSession, Boolean fork, String text,
+                          List<String> fileIds, List<String> modelFileIds, Long agentId, Long modelId,
+                          String modelName, String title, Boolean archived, Boolean auto,
+                          List<PermissionRule> permissions) {
+            this(sessionId, continueSession, fork, text, fileIds, modelFileIds, agentId, modelId, modelName,
+                title, archived, auto, permissions, null);
         }
     }
 

@@ -415,7 +415,7 @@ class AgentRunServiceTest {
         @SuppressWarnings("unchecked")
         TestRig() {
             ToolRegistry registry = mock(ToolRegistry.class);
-            when(registry.callbacks()).thenReturn(List.of(ToolCallbacks.from(tool)));
+            when(registry.externalCallbacks()).thenReturn(List.of(ToolCallbacks.from(tool)));
             ObjectProvider<ObservationRegistry> obs = mock(ObjectProvider.class);
             when(obs.getIfUnique(any(Supplier.class))).thenAnswer(inv -> {
                 Supplier<?> s = inv.getArgument(0);
@@ -433,6 +433,13 @@ class AgentRunServiceTest {
             java.util.Map<String, java.util.Map<String, Object>> sessionSettings = new java.util.HashMap<>();
             runtimeSettings = mock(RuntimeSettingsResolver.class);
             when(runtimeSettings.resolve(anyString())).thenAnswer(inv -> {
+                String sid = inv.getArgument(0);
+                java.util.Map<String, Object> overrides = sessionSettings.getOrDefault(sid, Map.of());
+                return new RuntimeSnapshot(null, null, null, Map.of(),
+                    PermissionRule.parseRulesValue(
+                        overrides.get(RuntimeSettingsResolver.PERMISSIONS_RULES)));
+            });
+            when(runtimeSettings.resolve(anyString(), any())).thenAnswer(inv -> {
                 String sid = inv.getArgument(0);
                 java.util.Map<String, Object> overrides = sessionSettings.getOrDefault(sid, Map.of());
                 return new RuntimeSnapshot(null, null, null, Map.of(),

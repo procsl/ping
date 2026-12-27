@@ -45,6 +45,11 @@ const MODES = [
 const SPECIALIZED_KEYS = new Set<string>([
     SETTING_KEYS.toolConfirmations,
     SETTING_KEYS.permissionRules,
+    SETTING_KEYS.sshProxies,
+    SETTING_KEYS.sshConfigs,
+    SETTING_KEYS.workspaceItems,
+    SETTING_KEYS.workspaceDefaultId,
+    SETTING_KEYS.sessionWorkspaceId,
 ]);
 
 const KEY_LABELS: Record<string, string> = {

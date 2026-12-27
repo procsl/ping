@@ -13,6 +13,8 @@ import cn.procsl.ping.boot.ai.session.SessionManager.CreateCommand;
 import cn.procsl.ping.boot.ai.session.SessionManager.Field;
 import cn.procsl.ping.boot.ai.session.SessionManager.UpdateCommand;
 import cn.procsl.ping.boot.ai.tool.ToolSettingService;
+import cn.procsl.ping.boot.ai.workspace.Workspace;
+import cn.procsl.ping.boot.ai.workspace.Workspaces;
 import org.springframework.ai.session.Session;
 
 import java.util.ArrayList;
@@ -33,19 +35,27 @@ class SessionSettings {
     private final AgentConfigService agentConfigs;
     private final ToolSettingService toolSettings;
     private final ModelConfigService modelConfigs;
+    private final Workspaces workspaces;
 
     SessionSettings(SessionStore store, RuntimeSettingsResolver runtimeSettings,
                     AgentConfigService agentConfigs, ToolSettingService toolSettings,
-                    ModelConfigService modelConfigs) {
+                    ModelConfigService modelConfigs, Workspaces workspaces) {
         this.store = Objects.requireNonNull(store, "store 不能为空");
         this.runtimeSettings = Objects.requireNonNull(runtimeSettings, "runtimeSettings 不能为空");
         this.agentConfigs = Objects.requireNonNull(agentConfigs, "agentConfigs 不能为空");
         this.toolSettings = Objects.requireNonNull(toolSettings, "toolSettings 不能为空");
         this.modelConfigs = Objects.requireNonNull(modelConfigs, "modelConfigs 不能为空");
+        this.workspaces = Objects.requireNonNull(workspaces, "workspaces 不能为空");
     }
 
     RuntimeSnapshot snapshot(String sessionId) {
-        return runtimeSettings.resolve(sessionId);
+        return runtimeSettings.resolve(sessionId, workspaces.open(workspaceId(sessionId)).projectKey());
+    }
+
+    String workspaceId(String sessionId) {
+        Object raw = runtimeSettings.sessionOverrides(sessionId).get(Workspaces.SESSION_WORKSPACE_KEY);
+        String value = raw == null ? null : raw.toString().trim();
+        return value == null || value.isEmpty() ? null : value;
     }
 
     ToolPermissionPolicy permissionPolicy(RuntimeSnapshot snapshot, List<PermissionRule> extraRules) {
@@ -94,6 +104,8 @@ class SessionSettings {
             values.put(RuntimeSettingsResolver.PERMISSIONS_RULES,
                 PermissionRule.normalizeForStorage(command.permissionRules()));
         }
+        Workspace selected = workspaces.open(command.workspaceId());
+        values.put(Workspaces.SESSION_WORKSPACE_KEY, selected.id());
         runtimeSettings.writeSession(sessionId, values, List.of());
     }
 

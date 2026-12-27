@@ -116,6 +116,7 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
                         ? {user_message_index: input.userMessageIndex} : {}),
                     ...(input.permissionRules != null
                         ? {permission_rules: input.permissionRules} : {}),
+                    ...(input.workspaceId != null ? {workspace_id: input.workspaceId} : {}),
                 }),
             });
             return toSessionView(wire);
@@ -179,6 +180,8 @@ type WireSession = {
     status?: string;
     stop_reason?: string | null;
     pending_approval?: unknown;
+    workspace_id?: string | null;
+    workspace_name?: string | null;
 };
 
 export type SessionCreateInput = {
@@ -191,6 +194,7 @@ export type SessionCreateInput = {
     sourceSessionId?: string | null;
     userMessageIndex?: number | null;
     permissionRules?: PermissionRuleInput[] | null;
+    workspaceId?: string | null;
 };
 
 type WireSessionPage = {
@@ -261,6 +265,8 @@ function toSessionView(wire: WireSession): SessionView {
         status: wire.status ?? "IDLE",
         stopReason: wire.stop_reason ?? null,
         pendingApproval: parsePendingApproval(wire.pending_approval),
+        workspaceId: wire.workspace_id ?? null,
+        workspaceName: wire.workspace_name ?? null,
     };
 }
 

@@ -16,6 +16,9 @@ import cn.procsl.ping.boot.ai.session.SessionManager.ApprovalToolCall;
 import cn.procsl.ping.boot.ai.session.SessionManager.PendingApproval;
 import cn.procsl.ping.boot.ai.session.SessionManager.SessionState;
 import cn.procsl.ping.boot.ai.session.SessionManager.ToolDecision;
+import cn.procsl.ping.boot.ai.tool.ToolRegistry;
+import cn.procsl.ping.boot.ai.workspace.Workspace;
+import cn.procsl.ping.boot.ai.workspace.Workspaces;
 import cn.procsl.ping.boot.ai.stream.EventMapper;
 import cn.procsl.ping.boot.ai.stream.PartialReplyAdvisor;
 import cn.procsl.ping.boot.ai.stream.SteerInjectionAdvisor;
@@ -81,13 +84,16 @@ class TurnRunner {
     private final MediaFileService mediaFiles;
     private final ModelConfigService modelConfigs;
     private final ProviderModelService providerModels;
+    private final Workspaces workspaces;
+    private final ToolRegistry toolRegistry;
     private final Map<String, Sinks.Empty<Void>> cancellations = new ConcurrentHashMap<>();
     private final Set<String> draining = ConcurrentHashMap.newKeySet();
 
     TurnRunner(SessionStore store, SessionSettings settings, SessionInbox inbox,
                SessionService sessions, TurnService turns, ChatClientFactory chatClients,
                MediaFileService mediaFiles, ModelConfigService modelConfigs,
-               ProviderModelService providerModels) {
+               ProviderModelService providerModels, Workspaces workspaces,
+               ToolRegistry toolRegistry) {
         this.store = Objects.requireNonNull(store, "store 不能为空");
         this.settings = Objects.requireNonNull(settings, "settings 不能为空");
         this.inbox = Objects.requireNonNull(inbox, "inbox 不能为空");
@@ -97,6 +103,8 @@ class TurnRunner {
         this.mediaFiles = Objects.requireNonNull(mediaFiles, "mediaFiles 不能为空");
         this.modelConfigs = Objects.requireNonNull(modelConfigs, "modelConfigs 不能为空");
         this.providerModels = Objects.requireNonNull(providerModels, "providerModels 不能为空");
+        this.workspaces = Objects.requireNonNull(workspaces, "workspaces 不能为空");
+        this.toolRegistry = Objects.requireNonNull(toolRegistry, "toolRegistry 不能为空");
     }
 
     Flux<StreamEvent> chat(String sessionId, String text, List<String> fileIds,
@@ -324,10 +332,12 @@ class TurnRunner {
         RuntimeSnapshot snapshot = settings.snapshot(sessionId);
         ToolPermissionPolicy policy = settings.permissionPolicy(snapshot, invocation.extraRules());
         ModelRef modelRef = snapshot.modelRef();
+        Workspace workspace = workspaces.open(settings.workspaceId(sessionId));
+        ToolRegistry.ToolSet tools = toolSetFor(workspace);
         ChatClient chatClient = chatClients.create(settings.resolveAgent(snapshot),
             modelRef == null ? null : modelRef.configId(),
             modelRef == null ? null : modelRef.modelName(),
-            snapshot.reasoningEffort(), policy, toolEvents);
+            snapshot.reasoningEffort(), policy, tools.callbacks(), toolEvents);
         ChatClient.ChatClientRequestSpec spec = chatClient.prompt();
         if (invocation.newTurn()) {
             Map<String, Object> metadata = new LinkedHashMap<>();
@@ -355,6 +365,16 @@ class TurnRunner {
             advisors.advisors(new MediaHydrationAdvisor(mediaFiles, inputModalitiesOf(snapshot)));
         });
         return spec;
+    }
+
+    private ToolRegistry.ToolSet toolSetFor(Workspace workspace) {
+        return new ToolRegistry.ToolSet(chatClients.toolCallbacks(toolRegistry.builtIn(workspace)));
+    }
+
+    private boolean hasTool(String name) {
+        if (ToolRegistry.BUILTIN_NAMES.contains(name)) return true;
+        return chatClients.externalCallbacks().stream()
+            .anyMatch(cb -> cb.getToolDefinition() != null && name.equals(cb.getToolDefinition().name()));
     }
 
     private Set<String> inputModalitiesOf(RuntimeSnapshot snapshot) {
@@ -449,7 +469,7 @@ class TurnRunner {
         List<ToolCallDecision> decisions = new ArrayList<>(question.toolCalls().size());
         for (ToolConfirmationQuestion.ToolCall call : question.toolCalls()) {
             if (!call.awaitingDecision()) {
-                decisions.add(chatClients.hasTool(call.name())
+                decisions.add(hasTool(call.name())
                     ? ToolCallDecision.allow(call.key())
                     : ToolCallDecision.deny(call.key(), "工具不存在或未挂载，已自动跳过"));
                 continue;

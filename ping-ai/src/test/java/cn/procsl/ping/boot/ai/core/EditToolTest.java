@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.core;
 import cn.procsl.ping.boot.ai.tool.EditTool;
-import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
+import cn.procsl.ping.boot.ai.workspace.Workspace;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -24,7 +24,7 @@ class EditToolTest {
     @Test
     @DisplayName("唯一匹配替换、空 new_string 删除与正则特殊字符按字面量处理")
     void uniqueReplaceAndDelete() throws IOException {
-        EditTool edit = new EditTool(new ToolWorkspace(tempDir));
+        EditTool edit = new EditTool(Workspace.local(tempDir));
         Path file = tempDir.resolve("demo.txt");
         Files.writeString(file, "alpha\nprice=$5 and \\n\nbeta\n");
 
@@ -39,7 +39,7 @@ class EditToolTest {
     @Test
     @DisplayName("空 old_string、old 与 new 相同、null new_string 均明确拒绝")
     void rejectsInvalidArguments() throws IOException {
-        EditTool edit = new EditTool(new ToolWorkspace(tempDir));
+        EditTool edit = new EditTool(Workspace.local(tempDir));
         Files.writeString(tempDir.resolve("a.txt"), "abc");
 
         assertThrows(IllegalArgumentException.class, () -> edit.edit("a.txt", "", "x", false));
@@ -51,7 +51,7 @@ class EditToolTest {
     @Test
     @DisplayName("0 匹配与多处不唯一匹配分别给出可纠正提示，replace_all 全部替换")
     void matchCountRules() throws IOException {
-        EditTool edit = new EditTool(new ToolWorkspace(tempDir));
+        EditTool edit = new EditTool(Workspace.local(tempDir));
         Path file = tempDir.resolve("m.txt");
         Files.writeString(file, "foo\nbar\nfoo\n");
 
@@ -72,7 +72,7 @@ class EditToolTest {
     @Test
     @DisplayName("CRLF 文件保持 CRLF 换行，敏感 .env 与不存在文件被拒绝")
     void crlfAndBoundaries() throws IOException {
-        EditTool edit = new EditTool(new ToolWorkspace(tempDir));
+        EditTool edit = new EditTool(Workspace.local(tempDir));
         Path crlf = tempDir.resolve("win.txt");
         Files.writeString(crlf, "first\r\nsecond\r\nthird\r\n");
 

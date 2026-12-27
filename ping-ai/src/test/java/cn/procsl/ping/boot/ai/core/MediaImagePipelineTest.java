@@ -7,7 +7,7 @@ import cn.procsl.ping.boot.ai.tool.ReadTool;
 import cn.procsl.ping.boot.ai.stream.StreamEvent;
 import cn.procsl.ping.boot.ai.media.MediaFileService;
 import cn.procsl.ping.boot.ai.media.MediaHydrationAdvisor;
-import cn.procsl.ping.boot.ai.tool.ToolWorkspace;
+import cn.procsl.ping.boot.ai.workspace.Workspace;
 
 import cn.procsl.ping.boot.ai.domain.MediaFile;
 import com.sun.net.httpserver.HttpServer;
@@ -125,7 +125,7 @@ class MediaImagePipelineTest {
         byte[] png = solidPng(80, 60);
         var stored = files.store("photo.png", "image/png", png);
 
-        ReadTool readTool = new ReadTool(new ToolWorkspace(tempDir), files);
+        ReadTool readTool = new ReadTool(Workspace.local(tempDir), files);
         String direct = readTool.read(null, stored.id(), null, null);
         assertTrue(direct.contains("file_id=\"" + stored.id() + "\""));
         String byUrl = readTool.read("/v1/ai/files/" + stored.id(), null, null, null);

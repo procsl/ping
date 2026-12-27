@@ -1,6 +1,5 @@
 package cn.procsl.ping.boot.ai.runtime;
 
-import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
 import cn.procsl.ping.boot.ai.agent.AgentConfigService;
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
 import cn.procsl.ping.boot.ai.domain.AgentConfig;
@@ -41,7 +40,11 @@ public class RuntimeSettingsResolver {
     }
 
     public RuntimeSnapshot resolve(String sessionId) {
-        List<Settings.ScopeRef> scopes = sessionScopes(sessionId);
+        return resolve(sessionId, projectId());
+    }
+
+    public RuntimeSnapshot resolve(String sessionId, String projectKey) {
+        List<Settings.ScopeRef> scopes = sessionScopes(sessionId, projectKey);
         return toSnapshot(settings.resolve(scopes), combinedRules(scopes));
     }
 
@@ -51,9 +54,14 @@ public class RuntimeSettingsResolver {
     }
 
     public List<Settings.ScopeRef> sessionScopes(String sessionId) {
+        return sessionScopes(sessionId, projectId());
+    }
+
+    public List<Settings.ScopeRef> sessionScopes(String sessionId, String projectKey) {
         return List.of(
             new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_GLOBAL, ""),
-            new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_PROJECT, projectId()),
+            new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_PROJECT,
+                projectKey == null || projectKey.isBlank() ? projectId() : projectKey),
             new Settings.ScopeRef(RuntimeSettingsResolver.SCOPE_SESSION, sessionId));
     }
 
