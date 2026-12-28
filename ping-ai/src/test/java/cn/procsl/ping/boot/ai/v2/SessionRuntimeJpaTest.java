@@ -1,11 +1,12 @@
 package cn.procsl.ping.boot.ai.v2;
 
 import cn.procsl.ping.boot.ai.AgentApplication;
-import cn.procsl.ping.boot.ai.v2.input.ApprovalInput;
-import cn.procsl.ping.boot.ai.v2.input.MessageInput;
-import cn.procsl.ping.boot.ai.v2.input.SessionInput;
-import cn.procsl.ping.boot.ai.v2.input.SessionSpec;
-import cn.procsl.ping.boot.ai.v2.input.ToolDecision;
+import cn.procsl.ping.boot.ai.v2.command.Approval;
+import cn.procsl.ping.boot.ai.v2.command.Delivery;
+import cn.procsl.ping.boot.ai.v2.command.Message;
+import cn.procsl.ping.boot.ai.v2.command.Command;
+import cn.procsl.ping.boot.ai.v2.command.SessionSpec;
+import cn.procsl.ping.boot.ai.v2.command.ToolDecision;
 import cn.procsl.ping.boot.ai.v2.output.Cursor;
 import cn.procsl.ping.boot.ai.v2.output.PendingApproval;
 import cn.procsl.ping.boot.ai.v2.output.SessionSnapshot;
@@ -71,7 +72,7 @@ class SessionRuntimeJpaTest {
             .then(text("已执行完成"));
 
         SessionSnapshot created = runtime.create(SessionSpec.of("JPA审批"));
-        SubmissionAck ack = runtime.submit(created.sessionId(), SessionInput.message(MessageInput.of("跑个命令")));
+        SubmissionAck ack = runtime.submit(created.sessionId(), Command.message(Message.of("跑个命令")));
         StreamEvent<?> paused = await(created.sessionId(), ack.turnId(), StreamEvent.APPROVAL_REQUIRED);
         assertEquals(StreamEvent.APPROVAL_REQUIRED, paused.type());
 
@@ -80,8 +81,8 @@ class SessionRuntimeJpaTest {
         PendingApproval pending = parked.state().get(SessionState.PENDING_APPROVAL).orElseThrow();
         assertFalse(pending.calls().isEmpty());
 
-        SubmissionAck resume = runtime.submit(created.sessionId(), SessionInput.approval(
-            new ApprovalInput(pending.questionId(), pending.calls().stream()
+        SubmissionAck resume = runtime.submit(created.sessionId(), Command.approval(
+            new Approval(pending.questionId(), pending.calls().stream()
                 .map(call -> ToolDecision.allow(call.key())).toList())));
         await(created.sessionId(), resume.turnId(), StreamEvent.DONE);
 
@@ -103,13 +104,13 @@ class SessionRuntimeJpaTest {
             .thenMany(Flux.just(text("完成"))))).then(text("队列第二答"));
 
         SessionSnapshot created = runtime.create(SessionSpec.of("JPA队列"));
-        SubmissionAck first = runtime.submit(created.sessionId(), SessionInput.message(MessageInput.of("第一条")));
+        SubmissionAck first = runtime.submit(created.sessionId(), Command.message(Message.of("第一条")));
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         while (!turns.status(created.sessionId()).isRunning() && System.nanoTime() < deadline) {
             Thread.sleep(20);
         }
-        SubmissionAck queued = runtime.submit(created.sessionId(), SessionInput.message(
-            new MessageInput("第二条", List.of(), MessageInput.QUEUE, "jpa-input-2", List.of())));
+        SubmissionAck queued = runtime.submit(created.sessionId(), Command.message(
+            new Message("第二条", List.of(), Delivery.QUEUE, "jpa-input-2", List.of())));
         assertEquals(SubmissionAck.ENQUEUED, queued.type());
 
         assertTrue(sessions.getEvents(created.sessionId(), EventFilter.all()).stream()

@@ -1,15 +1,17 @@
 package cn.procsl.ping.boot.ai.v2;
 
+import cn.procsl.ping.boot.ai.common.SessionMetadata;
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
 import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
 import cn.procsl.ping.boot.ai.runtime.RuntimeSnapshot;
-import cn.procsl.ping.boot.ai.v2.input.ApprovalInput;
-import cn.procsl.ping.boot.ai.v2.input.CancelInput;
-import cn.procsl.ping.boot.ai.v2.input.ConfigureInput;
-import cn.procsl.ping.boot.ai.v2.input.MessageInput;
-import cn.procsl.ping.boot.ai.v2.input.SessionInput;
-import cn.procsl.ping.boot.ai.v2.input.SessionSpec;
-import cn.procsl.ping.boot.ai.v2.input.ToolDecision;
+import cn.procsl.ping.boot.ai.v2.command.Approval;
+import cn.procsl.ping.boot.ai.v2.command.Cancel;
+import cn.procsl.ping.boot.ai.v2.command.Configure;
+import cn.procsl.ping.boot.ai.v2.command.Delivery;
+import cn.procsl.ping.boot.ai.v2.command.Message;
+import cn.procsl.ping.boot.ai.v2.command.Command;
+import cn.procsl.ping.boot.ai.v2.command.SessionSpec;
+import cn.procsl.ping.boot.ai.v2.command.ToolDecision;
 import cn.procsl.ping.boot.ai.v2.output.Cursor;
 import cn.procsl.ping.boot.ai.v2.output.HistoryPage;
 import cn.procsl.ping.boot.ai.v2.output.PendingApproval;
@@ -131,9 +133,9 @@ class SessionRuntimeTest {
         model.thenText("第一答").thenText("第二答");
 
         SessionSnapshot created = runtime.create(SessionSpec.of("源会话"));
-        String turn1 = runtime.submit(created.sessionId(), SessionInput.message(MessageInput.of("问题一"))).turnId();
+        String turn1 = runtime.submit(created.sessionId(), Command.message(Message.of("问题一"))).turnId();
         assertEquals(StreamEvent.DONE, awaitTurn(created.sessionId(), turn1, StreamEvent.DONE).type());
-        String turn2 = runtime.submit(created.sessionId(), SessionInput.message(MessageInput.of("问题二"))).turnId();
+        String turn2 = runtime.submit(created.sessionId(), Command.message(Message.of("问题二"))).turnId();
         awaitTurn(created.sessionId(), turn2, StreamEvent.DONE);
 
         SessionSpec forkSpec = SessionSpec.builder()
@@ -152,6 +154,51 @@ class SessionRuntimeTest {
     }
 
     @Test
+    @DisplayName("源会话运行中也可基于历史消息创建分支，只复制 MESSAGE 消息且不继承回合状态")
+    void forkFromRunningSourceCopiesOnlyMessages() throws Exception {
+        SessionRuntime runtime = runtime(List.of());
+        model.thenText("第一答").thenFlux(Flux.concat(Flux.just(text("进行中的片段")), Flux.never()));
+        SessionSnapshot source = runtime.create(SessionSpec.builder().title("源会话").build());
+        String firstTurn = runtime.submit(source.sessionId(), Command.message(Message.of("第一问"))).turnId();
+        assertEquals(StreamEvent.DONE, awaitTurn(source.sessionId(), firstTurn, StreamEvent.DONE).type());
+
+        String runningTurn = runtime.submit(source.sessionId(), Command.message(Message.of("进行中的第二问"))).turnId();
+        awaitCondition(() -> turns.status(source.sessionId()).isRunning(), TIMEOUT);
+        awaitCondition(() -> sessions.getEvents(source.sessionId(),
+            org.springframework.ai.session.EventFilter.builder()
+                .eventTypes(Set.of(org.springframework.ai.session.EventType.MESSAGE)).build()).size() >= 3, TIMEOUT);
+
+        SessionSnapshot branch = runtime.create(SessionSpec.builder()
+            .origin(SessionSpec.Origin.latest(source.sessionId())).build());
+
+        assertNotEquals(source.sessionId(), branch.sessionId());
+        assertEquals(SessionState.IDLE, branch.state().type());
+        assertFalse(turns.status(branch.sessionId()).isRunning());
+        assertEquals("源会话 · 分支", branch.metadata().title());
+        assertEquals(List.of("第一问", "进行中的第二问"), messageTexts(branch.sessionId(), TimelineEvent.USER_MESSAGE));
+        assertEquals(List.of("第一答"), messageTexts(branch.sessionId(), TimelineEvent.ASSISTANT_MESSAGE));
+        assertTrue(sessions.getEvents(branch.sessionId(), org.springframework.ai.session.EventFilter.all())
+            .stream().allMatch(event -> org.springframework.ai.session.EventType.MESSAGE.equals(event.getType())));
+
+        runtime.submit(source.sessionId(), Command.cancel(new Cancel("清理")));
+        awaitTurn(source.sessionId(), runningTurn, StreamEvent.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("非法分支位置在创建会话前抛错，不留下孤儿会话")
+    void invalidOriginLeavesNoOrphanSession() {
+        SessionRuntime runtime = runtime(List.of());
+        SessionSnapshot source = runtime.create(SessionSpec.of("源会话"));
+        int before = repository.findByMetadata("agent", "true").size();
+
+        SessionRuntimeException error = assertThrows(SessionRuntimeException.class, () ->
+            runtime.create(SessionSpec.builder()
+                .origin(SessionSpec.Origin.prefix(source.sessionId(), 99)).build()));
+        assertEquals("MESSAGE_NOT_FOUND", error.code());
+        assertEquals(before, repository.findByMetadata("agent", "true").size(), "失败时不应产生新的会话记录");
+    }
+
+    @Test
     @DisplayName("正常对话走官方 TurnService/SessionService 落盘并发出流式事件")
     void normalConversationUsesOfficialFramework() {
         runtimeSnapshot.set(new RuntimeSnapshot(null, null, "high", Map.of(), List.of()));
@@ -159,7 +206,7 @@ class SessionRuntimeTest {
         model.thenText("你", "好");
         SessionSnapshot session = runtime.create(SessionSpec.of("聊天"));
 
-        SubmissionAck ack = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("在吗")));
+        SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("在吗")));
         assertEquals(SubmissionAck.STARTED, ack.type());
         StreamEvent<?> terminal = awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.DONE);
         assertEquals("llm.done", terminal.type());
@@ -190,7 +237,7 @@ class SessionRuntimeTest {
             .subscribeOn(Schedulers.boundedElastic())
             .subscribe(event -> { first.compareAndSet(null, event); gotFirst.countDown(); });
 
-        SubmissionAck ack = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("继续")));
+        SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("继续")));
         assertTrue(gotFirst.await(5, TimeUnit.SECONDS));
         assertEquals(StreamEvent.TEXT_DELTA, first.get().type());
         disposable.dispose();
@@ -210,7 +257,7 @@ class SessionRuntimeTest {
 
         model.thenToolCall("call-1", "danger", "{\"value\":\"A\"}").thenText("允许后的回答");
         SessionSnapshot session = runtime.create(SessionSpec.of("审批允许"));
-        String firstTurn = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("执行危险操作"))).turnId();
+        String firstTurn = runtime.submit(session.sessionId(), Command.message(Message.of("执行危险操作"))).turnId();
         StreamEvent<?> paused = awaitTurn(session.sessionId(), firstTurn, StreamEvent.APPROVAL_REQUIRED);
         assertEquals(StreamEvent.APPROVAL_REQUIRED, paused.type());
 
@@ -221,7 +268,7 @@ class SessionRuntimeTest {
         assertEquals(0, tool.calls.get());
 
         String resumeTurn = runtime.submit(session.sessionId(),
-            SessionInput.approval(new ApprovalInput(approval.questionId(),
+            Command.approval(new Approval(approval.questionId(),
                 List.of(ToolDecision.allow(approval.calls().get(0).key()))))).turnId();
         awaitTurn(session.sessionId(), resumeTurn, StreamEvent.DONE);
         assertEquals(1, tool.calls.get());
@@ -231,15 +278,15 @@ class SessionRuntimeTest {
         assertTrue(history.items().stream().anyMatch(item -> TimelineEvent.APPROVAL_DECIDED.equals(item.type())));
 
         model.thenToolCall("call-2", "danger", "{\"value\":\"B\"}").thenText("拒绝后的回答");
-        String secondTurn = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("再次执行"))).turnId();
+        String secondTurn = runtime.submit(session.sessionId(), Command.message(Message.of("再次执行"))).turnId();
         awaitTurn(session.sessionId(), secondTurn, StreamEvent.APPROVAL_REQUIRED);
         String questionId2 = runtime.snapshot(session.sessionId()).state()
             .get(SessionState.PENDING_APPROVAL).orElseThrow().questionId();
 
         String secondCallKey = runtime.snapshot(session.sessionId()).state()
             .get(SessionState.PENDING_APPROVAL).orElseThrow().calls().get(0).key();
-        String rejectTurn = runtime.submit(session.sessionId(), SessionInput.approval(
-            new ApprovalInput(questionId2, List.of(ToolDecision.deny(secondCallKey, "禁止执行"))))).turnId();
+        String rejectTurn = runtime.submit(session.sessionId(), Command.approval(
+            new Approval(questionId2, List.of(ToolDecision.deny(secondCallKey, "禁止执行"))))).turnId();
         awaitTurn(session.sessionId(), rejectTurn, StreamEvent.DONE);
         assertEquals(1, tool.calls.get(), "被拒绝的工具不应执行");
     }
@@ -255,7 +302,7 @@ class SessionRuntimeTest {
         model.thenToolCall("call-d", "danger", "{\"value\":\"X\"}").thenText("被策略拦截后继续回答");
 
         SessionSnapshot session = runtime.create(SessionSpec.of("deny"));
-        String turnId = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("试试"))).turnId();
+        String turnId = runtime.submit(session.sessionId(), Command.message(Message.of("试试"))).turnId();
         assertEquals(StreamEvent.DONE, awaitTurn(session.sessionId(), turnId, StreamEvent.DONE).type());
         assertEquals(0, tool.calls.get());
         assertEquals(SessionState.IDLE, runtime.snapshot(session.sessionId()).state().type());
@@ -268,15 +315,73 @@ class SessionRuntimeTest {
         model.thenFlux(Flux.concat(Flux.just(text("先输出一点")), Flux.never()));
         SessionSnapshot session = runtime.create(SessionSpec.of("取消测试"));
 
-        SubmissionAck ack = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("长任务")));
+        SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("长任务")));
         awaitCondition(() -> turns.status(session.sessionId()).isRunning(), TIMEOUT);
-        SubmissionAck cancelled = runtime.submit(session.sessionId(), SessionInput.cancel(new CancelInput("不跑了")));
+        SubmissionAck cancelled = runtime.submit(session.sessionId(), Command.cancel(new Cancel("不跑了")));
         assertEquals(SubmissionAck.APPLIED, cancelled.type());
 
         awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.CANCELLED);
         SessionSnapshot snap = runtime.snapshot(session.sessionId());
         assertEquals(SessionState.IDLE, snap.state().type());
         assertEquals("STOPPED", snap.state().get(SessionState.STOP_REASON).orElseThrow());
+    }
+
+    @Test
+    @DisplayName("取消的半截回复写入自定义 PARTIAL 事件而非模型消息日志，历史投影标记 interrupted")
+    void cancelPersistsPartialAsCustomEventOutsideModelMessages() throws Exception {
+        SessionRuntime runtime = runtime(List.of());
+        model.thenFlux(Flux.concat(Flux.just(text("前半段"), text("后半段")), Flux.never()));
+        SessionSnapshot session = runtime.create(SessionSpec.of("半截回复测试"));
+
+        AtomicInteger deltas = new AtomicInteger();
+        var disposable = runtime.stream(session.sessionId())
+            .filter(event -> StreamEvent.TEXT_DELTA.equals(event.type()))
+            .subscribe(event -> deltas.incrementAndGet());
+        try {
+            SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("长任务")));
+            awaitCondition(() -> deltas.get() >= 2, TIMEOUT);
+            runtime.submit(session.sessionId(), Command.cancel(new Cancel("停止")));
+            awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.CANCELLED);
+        } finally {
+            disposable.dispose();
+        }
+
+        awaitCondition(() -> sessions.getEvents(session.sessionId(),
+            org.springframework.ai.session.EventFilter.builder()
+                .eventTypes(Set.of(cn.procsl.ping.boot.ai.v2.internal.store.SessionStore.PARTIAL_TYPE)).build()).size() == 1,
+            TIMEOUT);
+
+        List<TimelineEvent.MessageBody> partialViews = runtime.history(session.sessionId(), null, 100).items().stream()
+            .filter(item -> TimelineEvent.ASSISTANT_MESSAGE.equals(item.type()))
+            .map(item -> (TimelineEvent.MessageBody) item.body())
+            .filter(TimelineEvent.MessageBody::interrupted).toList();
+        assertEquals(1, partialViews.size(), "历史中应有一条标记 interrupted 的半截回复");
+        assertEquals("前半段后半段", partialViews.get(0).text());
+
+        List<org.springframework.ai.session.SessionEvent> modelMessages = sessions.getEvents(session.sessionId(),
+            org.springframework.ai.session.EventFilter.builder()
+                .eventTypes(Set.of(org.springframework.ai.session.EventType.MESSAGE)).build());
+        assertTrue(modelMessages.stream().noneMatch(event -> event.getMessage() instanceof AssistantMessage),
+            "半截回复不得写入模型消费的 MESSAGE 事件");
+        assertTrue(modelMessages.stream().allMatch(event ->
+                !Boolean.TRUE.equals(event.getMetadata().get(SessionMetadata.INTERRUPTED))),
+            "不再向消息 metadata 写入私有的 INTERRUPTED 标记");
+    }
+
+    @Test
+    @DisplayName("正常完成的回合不写 PARTIAL 事件，完整回复不重复")
+    void normalCompletionDoesNotWritePartialEvent() {
+        SessionRuntime runtime = runtime(List.of());
+        model.thenText("完整回答");
+        SessionSnapshot session = runtime.create(SessionSpec.of("正常完成测试"));
+
+        SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("你好")));
+        awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.DONE);
+
+        assertTrue(sessions.getEvents(session.sessionId(),
+            org.springframework.ai.session.EventFilter.builder()
+                .eventTypes(Set.of(cn.procsl.ping.boot.ai.v2.internal.store.SessionStore.PARTIAL_TYPE)).build()).isEmpty());
+        assertEquals(List.of("完整回答"), messageTexts(session.sessionId(), TimelineEvent.ASSISTANT_MESSAGE));
     }
 
     @Test
@@ -287,15 +392,15 @@ class SessionRuntimeTest {
             .thenText("第二答");
         SessionSnapshot session = runtime.create(SessionSpec.of("队列测试"));
 
-        SubmissionAck first = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("第一问")));
+        SubmissionAck first = runtime.submit(session.sessionId(), Command.message(Message.of("第一问")));
         awaitCondition(() -> turns.status(session.sessionId()).isRunning(), TIMEOUT);
-        SubmissionAck second = runtime.submit(session.sessionId(), SessionInput.message(
-            MessageInput.of("第二问").withDelivery(MessageInput.QUEUE).withInputId("client-msg-2")));
+        SubmissionAck second = runtime.submit(session.sessionId(), Command.message(
+            Message.of("第二问").withDelivery(Delivery.QUEUE).withCommandId("client-msg-2")));
         assertEquals(SubmissionAck.ENQUEUED, second.type());
 
-        SubmissionAck duplicate = runtime.submit(session.sessionId(), SessionInput.message(
-            MessageInput.of("第二问").withDelivery(MessageInput.QUEUE).withInputId("client-msg-2")));
-        assertEquals(second.queueItemId(), duplicate.queueItemId(), "相同 inputId 重试必须幂等");
+        SubmissionAck duplicate = runtime.submit(session.sessionId(), Command.message(
+            Message.of("第二问").withDelivery(Delivery.QUEUE).withCommandId("client-msg-2")));
+        assertEquals(second.queueItemId(), duplicate.queueItemId(), "相同 commandId 重试必须幂等");
 
         awaitTurn(session.sessionId(), first.turnId(), StreamEvent.DONE);
         awaitCondition(() -> runtime.snapshot(session.sessionId()).state()
@@ -306,18 +411,18 @@ class SessionRuntimeTest {
 
     @Test
     @DisplayName("STEER 输入在运行中进入输入队列并注入后续模型步骤")
-    void steerInputIsConsumedInTurn() throws Exception {
+    void steerCommandIsConsumedInTurn() throws Exception {
         SteerBlockingTool tool = new SteerBlockingTool();
         List<ToolCallback> tools = Arrays.asList(ToolCallbacks.from(tool));
         SessionRuntime runtime = runtime(tools);
         model.thenToolCall("tool-s", "steady", "{}").thenText("已考虑补充条件");
 
         SessionSnapshot session = runtime.create(SessionSpec.of("steer"));
-        String turnId = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("开始任务"))).turnId();
+        String turnId = runtime.submit(session.sessionId(), Command.message(Message.of("开始任务"))).turnId();
         assertTrue(tool.started.await(5, TimeUnit.SECONDS));
 
         SubmissionAck steer = runtime.submit(session.sessionId(),
-            SessionInput.message(MessageInput.of("补充条件：只看本地").withDelivery(MessageInput.STEER)));
+            Command.message(Message.of("补充条件：只看本地").withDelivery(Delivery.STEER)));
         assertEquals(SubmissionAck.ENQUEUED, steer.type());
         tool.release.countDown();
         awaitTurn(session.sessionId(), turnId, StreamEvent.DONE);
@@ -360,12 +465,12 @@ class SessionRuntimeTest {
 
         int before = runtime.history(session.sessionId(), Cursor.forward(null), 100).items().size();
         SessionRuntimeException rejected = assertThrows(SessionRuntimeException.class, () ->
-            runtime.submit(session.sessionId(), SessionInput.approval(new ApprovalInput("不存在的q", List.of()))));
+            runtime.submit(session.sessionId(), Command.approval(new Approval("不存在的q", List.of()))));
         assertEquals("NOT_WAITING_APPROVAL", rejected.code());
         assertEquals(before, runtime.history(session.sessionId(), Cursor.forward(null), 100).items().size());
 
         model.thenFlux(Flux.concat(Flux.just(text("半截")), Flux.error(new IllegalStateException("上游断流"))));
-        SubmissionAck ack = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("会失败")));
+        SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("会失败")));
         StreamEvent<?> failed = awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.ERROR);
         assertEquals("llm.error", failed.type());
         SessionSnapshot snap = runtime.snapshot(session.sessionId());
@@ -380,7 +485,7 @@ class SessionRuntimeTest {
     void configureThroughSubmit() {
         SessionRuntime runtime = runtime(List.of());
         SessionSnapshot session = runtime.create(SessionSpec.of("原题"));
-        SubmissionAck ack = runtime.update(session.sessionId(), new ConfigureInput("新题", true,
+        SubmissionAck ack = runtime.update(session.sessionId(), new Configure("新题", true,
             Map.of(RuntimeSettingsResolver.REASONING_EFFORT, "low"), List.of()));
         assertEquals(SubmissionAck.APPLIED, ack.type());
 
@@ -392,11 +497,11 @@ class SessionRuntimeTest {
             .stream().anyMatch(item -> TimelineEvent.CONFIG_CHANGED.equals(item.type())));
 
         assertThrows(SessionRuntimeException.class, () -> runtime.submit(session.sessionId(),
-            SessionInput.configure(new ConfigureInput(null, null, Map.of("workspace.id", "other"), List.of()))));
+            Command.configure(new Configure(null, null, Map.of("workspace.id", "other"), List.of()))));
     }
 
     @Test
-    @DisplayName("SessionState 新增状态与状态属性无需修改 SessionSnapshot 结构，输入输出无继承树")
+    @DisplayName("SessionState 新增状态与状态属性无需修改 SessionSnapshot 结构，命令与输出无自定义继承树")
     void stateExtensionAndCompositionRules() throws Exception {
         StateProperty<Integer> retryCount = new StateProperty<>("retryCount", Integer.class);
         SessionState custom = new SessionState("RETRYING", Map.of("retryCount", 3));
@@ -406,7 +511,7 @@ class SessionRuntimeTest {
         assertEquals(3, snapshot.state().get(retryCount).orElseThrow());
 
         Path classes = Path.of("target/classes/cn/procsl/ping/boot/ai/v2");
-        for (String sub : List.of("input", "output")) {
+        for (String sub : List.of("command", "output")) {
             try (var paths = Files.list(classes.resolve(sub))) {
                 List<Path> files = paths.filter(p -> p.toString().endsWith(".class") && !p.toString().contains("$")).toList();
                 assertFalse(files.isEmpty());
@@ -414,7 +519,18 @@ class SessionRuntimeTest {
                     String className = "cn.procsl.ping.boot.ai.v2." + sub + "." +
                         file.getFileName().toString().replace(".class", "");
                     Class<?> type = Class.forName(className);
-                    assertEquals(0, type.getInterfaces().length, className + " 不应实现接口形成继承树");
+                    if (type.isInterface()) {
+                        assertEquals(Command.class, type,
+                            className + " 只允许 Command 作为 sealed 命令接口");
+                        continue;
+                    }
+                    if (type.isEnum()) {
+                        assertEquals(Enum.class, type.getSuperclass(), className + " 枚举不应继承自定义父类");
+                        continue;
+                    }
+                    for (Class<?> iface : type.getInterfaces()) {
+                        assertEquals(Command.class, iface, className + " 不应实现额外接口形成继承树");
+                    }
                     assertTrue(type.getSuperclass() == Object.class || type.getSuperclass() == Record.class,
                         className + " 不应继承自定义父类");
                 }
@@ -425,6 +541,11 @@ class SessionRuntimeTest {
         try (var v2Files = Files.walk(v2Sources)) {
             for (Path javaFile : v2Files.filter(p -> p.toString().endsWith(".java")).toList()) {
                 String content = Files.readString(javaFile);
+                assertFalse(content.contains("PartialReplyAdvisor"), "v2 不得挂载 PartialReplyAdvisor: " + javaFile);
+                assertFalse(content.contains("GuardedToolCallingManager") || content.contains("implements ToolCallingManager"),
+                    "v2 不得包装自定义 ToolCallingManager，权限与确认必须走官方策略与 Advisor/ToolCallback: " + javaFile);
+                assertFalse(content.contains("SessionCoordinator") || content.contains("InboxQueue"),
+                    "v2 不得保留独立队列或调度编排器，状态流转由 Advisor 驱动: " + javaFile);
                 assertFalse(content.contains("AgentConfigService") || content.contains("ModelConfigService"),
                     "内核不得依赖外部 Agent/Model 配置服务: " + javaFile);
                 assertFalse(content.contains("cn.procsl.ping.boot.ai.domain.AgentConfig")
@@ -475,10 +596,10 @@ class SessionRuntimeTest {
             .thenText("收到拒绝后继续");
 
         SessionSnapshot session = runtime.create(SessionSpec.of("队列权限规则"));
-        SubmissionAck first = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("先跑")));
+        SubmissionAck first = runtime.submit(session.sessionId(), Command.message(Message.of("先跑")));
         awaitCondition(() -> turns.status(session.sessionId()).isRunning(), TIMEOUT);
-        SubmissionAck queued = runtime.submit(session.sessionId(), SessionInput.message(new MessageInput(
-            "队列带规则", List.of(), MessageInput.QUEUE, "q-rule-1",
+        SubmissionAck queued = runtime.submit(session.sessionId(), Command.message(new Message(
+            "队列带规则", List.of(), Delivery.QUEUE, "q-rule-1",
             List.of(PermissionRule.of("danger", "*", "deny")))));
         assertEquals(SubmissionAck.ENQUEUED, queued.type());
 
@@ -496,25 +617,47 @@ class SessionRuntimeTest {
             .thenText("解除后第三条的回答").thenText("排空第二条");
 
         SessionSnapshot session = runtime.create(SessionSpec.of("暂停可见"));
-        SubmissionAck first = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("第一条")));
+        SubmissionAck first = runtime.submit(session.sessionId(), Command.message(Message.of("第一条")));
         awaitCondition(() -> turns.status(session.sessionId()).isRunning(), TIMEOUT);
-        runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("第二条").withDelivery(MessageInput.QUEUE)));
-        runtime.submit(session.sessionId(), SessionInput.cancel(new CancelInput("暂停"))); 
+        runtime.submit(session.sessionId(), Command.message(Message.of("第二条").withDelivery(Delivery.QUEUE)));
+        runtime.submit(session.sessionId(), Command.cancel(new Cancel("暂停"))); 
         awaitTurn(session.sessionId(), first.turnId(), StreamEvent.CANCELLED);
 
         SessionSnapshot paused = runtime.snapshot(session.sessionId());
         assertEquals(Boolean.TRUE, paused.state().get(SessionState.QUEUE_PAUSED).orElseThrow());
         assertEquals(1, paused.state().get(SessionState.QUEUE).orElseThrow().items().size());
 
-        runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("第三条")));
+        runtime.submit(session.sessionId(), Command.message(Message.of("第三条")));
         awaitCondition(() -> runtime.snapshot(session.sessionId()).state().get(SessionState.QUEUE_PAUSED).orElse(false) == Boolean.FALSE, TIMEOUT);
         awaitCondition(() -> runtime.snapshot(session.sessionId()).state().get(SessionState.QUEUE).orElseThrow().items().isEmpty(), TIMEOUT);
         awaitCondition(() -> messageTexts(session.sessionId(), TimelineEvent.ASSISTANT_MESSAGE).size() >= 2, TIMEOUT);
     }
 
     @Test
-    @DisplayName("同一显式 inputId 并发提交只启动一次执行并返回同一 turnId")
-    void concurrentSameInputIdRunsOnce() throws Exception {
+    @DisplayName("队列暂停状态持久化在会话事件中，新实例读取不依赖内存 SessionSlot")
+    void queuePausePersistsAcrossRuntimeInstances() {
+        SessionRuntime first = runtime(List.of());
+        model.thenFlux(Flux.concat(Flux.just(text("慢回复")), Mono.delay(Duration.ofMillis(300)).thenMany(Flux.just(text("完")))));
+        SessionSnapshot session = first.create(SessionSpec.of("暂停持久化"));
+        SubmissionAck ack = first.submit(session.sessionId(), Command.message(Message.of("第一条")));
+        awaitCondition(() -> turns.status(session.sessionId()).isRunning(), TIMEOUT);
+        first.submit(session.sessionId(), Command.message(Message.of("第二条").withDelivery(Delivery.QUEUE)));
+        first.submit(session.sessionId(), Command.cancel(new Cancel("暂停")));
+        awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.CANCELLED);
+
+        SessionRuntime second = new SessionRuntime(sessions, repository, turns, model, settings, List.of(), null);
+        try {
+            SessionSnapshot snap = second.snapshot(session.sessionId());
+            assertEquals(Boolean.TRUE, snap.state().get(SessionState.QUEUE_PAUSED).orElseThrow());
+            assertEquals(1, snap.state().get(SessionState.QUEUE).orElseThrow().items().size());
+        } finally {
+            second.close();
+        }
+    }
+
+    @Test
+    @DisplayName("同一显式 commandId 并发提交只启动一次执行并返回同一 turnId")
+    void concurrentSameCommandIdRunsOnce() throws Exception {
         SessionRuntime runtime = runtime(List.of());
         model.thenFlux(Flux.concat(Flux.just(text("唯一执行")), Mono.delay(Duration.ofMillis(150)).thenMany(Flux.just(text("尾")))));
         SessionSnapshot session = runtime.create(SessionSpec.of("并发幂等"));
@@ -523,12 +666,12 @@ class SessionRuntimeTest {
         try {
             List<java.util.concurrent.Future<SubmissionAck>> futures = new ArrayList<>();
             for (int i = 0; i < 8; i++) {
-                futures.add(pool.submit(() -> runtime.submit(session.sessionId(), SessionInput.message(
-                    MessageInput.of("只发一次").withInputId("concurrent-fixed-1")))));
+                futures.add(pool.submit(() -> runtime.submit(session.sessionId(), Command.message(
+                    Message.of("只发一次").withCommandId("concurrent-fixed-1")))));
             }
             Set<String> turnIds = new java.util.HashSet<>();
             for (var future : futures) turnIds.add(future.get(5, TimeUnit.SECONDS).turnId());
-            assertEquals(1, turnIds.size(), "并发相同 inputId 必须全部命中同一回执");
+            assertEquals(1, turnIds.size(), "并发相同 commandId 必须全部命中同一回执");
         } finally {
             pool.shutdownNow();
         }
@@ -546,36 +689,36 @@ class SessionRuntimeTest {
         model.thenToolCall("tool-before", "steady", "{}").thenText("直接回答后续消息").thenText("执行遗留steer");
 
         SessionSnapshot session = runtime.create(SessionSpec.of("steer延迟入史"));
-        SubmissionAck first = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("开始")));
+        SubmissionAck first = runtime.submit(session.sessionId(), Command.message(Message.of("开始")));
         assertTrue(tool.started.await(5, TimeUnit.SECONDS));
-        runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("steer-暂不执行").withDelivery(MessageInput.STEER)));
+        runtime.submit(session.sessionId(), Command.message(Message.of("steer-暂不执行").withDelivery(Delivery.STEER)));
         assertFalse(messageTexts(session.sessionId(), TimelineEvent.USER_MESSAGE).contains("steer-暂不执行"));
 
-        runtime.submit(session.sessionId(), SessionInput.cancel(new CancelInput("取消当前")));
+        runtime.submit(session.sessionId(), Command.cancel(new Cancel("取消当前")));
         awaitTurn(session.sessionId(), first.turnId(), StreamEvent.CANCELLED);
         assertFalse(messageTexts(session.sessionId(), TimelineEvent.USER_MESSAGE).contains("steer-暂不执行"),
             "尚未被回合消费的 steer 取消当前执行后仍不应写入模型历史");
 
-        runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("继续")));
+        runtime.submit(session.sessionId(), Command.message(Message.of("继续")));
         awaitCondition(() -> messageTexts(session.sessionId(), TimelineEvent.USER_MESSAGE)
             .stream().filter(t -> t.equals("steer-暂不执行")).count() == 1, TIMEOUT);
         awaitCondition(() -> runtime.snapshot(session.sessionId()).state().get(SessionState.QUEUE).orElseThrow().items().isEmpty(), TIMEOUT);
     }
 
     @Test
-    @DisplayName("CancelInput 指定 targetItemId 只移除对应队列项，不停当前回合也不暂停队列")
+    @DisplayName("Cancel 指定 targetItemId 只移除对应队列项，不停当前回合也不暂停队列")
     void cancelSpecificQueueItemOnly() {
         SessionRuntime runtime = runtime(List.of());
         model.thenFlux(Flux.concat(Flux.just(text("当前")), Mono.delay(Duration.ofMillis(300)).thenMany(Flux.just(text("完成")))))
             .thenText("B已完成");
         SessionSnapshot session = runtime.create(SessionSpec.of("定向取消队列项"));
 
-        SubmissionAck running = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("运行中")));
+        SubmissionAck running = runtime.submit(session.sessionId(), Command.message(Message.of("运行中")));
         awaitCondition(() -> turns.status(session.sessionId()).isRunning(), TIMEOUT);
-        SubmissionAck itemA = runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("排队A").withDelivery(MessageInput.QUEUE)));
-        runtime.submit(session.sessionId(), SessionInput.message(MessageInput.of("排队B").withDelivery(MessageInput.QUEUE)));
+        SubmissionAck itemA = runtime.submit(session.sessionId(), Command.message(Message.of("排队A").withDelivery(Delivery.QUEUE)));
+        runtime.submit(session.sessionId(), Command.message(Message.of("排队B").withDelivery(Delivery.QUEUE)));
 
-        runtime.submit(session.sessionId(), SessionInput.cancel(new CancelInput("只移除A", itemA.queueItemId(), "cancel-target-A")));
+        runtime.submit(session.sessionId(), Command.cancel(new Cancel("只移除A", itemA.queueItemId(), "cancel-target-A")));
         SessionSnapshot snap = runtime.snapshot(session.sessionId());
         assertEquals(SessionState.RUNNING, snap.state().type(), "定向移除队列项不能停掉正在运行的回合");
         assertEquals(Boolean.FALSE, snap.state().get(SessionState.QUEUE_PAUSED).orElseThrow());

@@ -1,9 +1,8 @@
 package cn.procsl.ping.boot.ai.v2.internal.query;
 
 import cn.procsl.ping.boot.ai.common.SessionMetadata;
-import cn.procsl.ping.boot.ai.v2.internal.context.SessionContexts;
-import cn.procsl.ping.boot.ai.v2.internal.inbox.InboxQueue;
-import cn.procsl.ping.boot.ai.v2.internal.runtime.SessionCoordinator;
+import cn.procsl.ping.boot.ai.v2.internal.context.SessionSettings;
+import cn.procsl.ping.boot.ai.v2.internal.inbox.InboxAdvisor;
 import cn.procsl.ping.boot.ai.v2.internal.store.SessionStore;
 import cn.procsl.ping.boot.ai.v2.output.Cursor;
 import cn.procsl.ping.boot.ai.v2.output.HistoryPage;
@@ -27,30 +26,28 @@ import java.util.Map;
 public final class SessionQueries {
 
     private final SessionStore store;
-    private final InboxQueue inbox;
-    private final SessionContexts contexts;
+    private final InboxAdvisor inbox;
+    private final SessionSettings settings;
     private final TurnService turns;
-    private final SessionCoordinator coordinator;
 
-    public SessionQueries(SessionStore store, InboxQueue inbox, SessionContexts contexts,
-                          TurnService turns, SessionCoordinator coordinator) {
+    public SessionQueries(SessionStore store, InboxAdvisor inbox, SessionSettings settings,
+                          TurnService turns) {
         this.store = store;
         this.inbox = inbox;
-        this.contexts = contexts;
+        this.settings = settings;
         this.turns = turns;
-        this.coordinator = coordinator;
     }
 
     public SessionSnapshot snapshot(String sessionId) {
         Session session = store.require(sessionId);
         TurnStatus status = turns.status(sessionId);
-        SessionContexts.ConfigInfo configInfo = contexts.configSummary(sessionId);
+        SessionSettings.ConfigInfo configInfo = settings.configSummary(sessionId);
 
         PendingApproval pending = null;
         if (status.isParked()) {
             SessionEvent questionEvent = turns.pendingQuestion(sessionId);
             if (questionEvent != null) {
-                pending = contexts.toPending(questionEvent.getId(), ToolConfirmationQuestion.from(questionEvent));
+                pending = PendingApproval.from(questionEvent.getId(), ToolConfirmationQuestion.from(questionEvent));
             }
         }
 
@@ -63,7 +60,7 @@ public final class SessionQueries {
             .put(SessionState.TURN_EVENT_ID, status.eventId())
             .put(SessionState.PENDING_APPROVAL, pending)
             .put(SessionState.QUEUE, new SessionState.QueueSnapshot(inbox.snapshot(sessionId)))
-            .put(SessionState.QUEUE_PAUSED, coordinator.isQueuePaused(sessionId))
+            .put(SessionState.QUEUE_PAUSED, inbox.isPaused(sessionId))
             .put(SessionState.LAST_ERROR, stopReason == StopReason.ERROR ? lastError(sessionId) : null)
             .build();
 
@@ -89,7 +86,7 @@ public final class SessionQueries {
         if (pageCursor.forward()) {
             for (int i = 0; i < raw.size() && selected.size() <= limit; i++) {
                 if (position != null && i <= position) continue;
-                TimelineEvent<?> view = TimelineProjector.toView(raw.get(i), String.valueOf(i), contexts);
+                TimelineEvent<?> view = TimelineProjector.toView(raw.get(i), String.valueOf(i));
                 if (view != null) selected.add(view);
             }
             boolean hasMore = selected.size() > limit;
@@ -99,7 +96,7 @@ public final class SessionQueries {
 
         for (int i = raw.size() - 1; i >= 0 && selected.size() <= limit; i--) {
             if (position != null && i >= position) continue;
-            TimelineEvent<?> view = TimelineProjector.toView(raw.get(i), String.valueOf(i), contexts);
+            TimelineEvent<?> view = TimelineProjector.toView(raw.get(i), String.valueOf(i));
             if (view != null) selected.add(view);
         }
         boolean hasMore = selected.size() > limit;

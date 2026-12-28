@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.v2.output;
 
-import cn.procsl.ping.boot.ai.v2.input.ToolDecision;
+import cn.procsl.ping.boot.ai.v2.command.ToolDecision;
 
 import java.time.Instant;
 import java.util.List;

@@ -1,14 +1,14 @@
-package cn.procsl.ping.boot.ai.v2.input;
+package cn.procsl.ping.boot.ai.v2.command;
 
 import java.util.List;
 
-public record ApprovalInput(String questionId, List<ToolDecision> decisions, String inputId) {
+public record Approval(String questionId, List<ToolDecision> decisions, String commandId) implements Command {
 
-    public ApprovalInput(String questionId, List<ToolDecision> decisions) {
+    public Approval(String questionId, List<ToolDecision> decisions) {
         this(questionId, decisions, null);
     }
 
-    public ApprovalInput {
+    public Approval {
         if (questionId == null || questionId.isBlank()) {
             throw new IllegalArgumentException("questionId 不能为空");
         }

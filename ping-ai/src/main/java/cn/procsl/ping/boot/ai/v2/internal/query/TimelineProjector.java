@@ -3,7 +3,7 @@ package cn.procsl.ping.boot.ai.v2.internal.query;
 import cn.procsl.ping.boot.ai.common.SessionMetadata;
 import cn.procsl.ping.boot.ai.common.ToolErrors;
 import cn.procsl.ping.boot.ai.media.MediaFileService;
-import cn.procsl.ping.boot.ai.v2.internal.context.SessionContexts;
+import cn.procsl.ping.boot.ai.v2.command.ToolDecision;
 import cn.procsl.ping.boot.ai.v2.internal.store.SessionStore;
 import cn.procsl.ping.boot.ai.v2.output.PendingApproval;
 import cn.procsl.ping.boot.ai.v2.output.SessionState;
@@ -15,6 +15,7 @@ import org.springaicommunity.session.turn.TurnEventTypes;
 import org.springaicommunity.session.turn.TurnStatus;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.SessionEvent;
@@ -28,7 +29,7 @@ final class TimelineProjector {
     private TimelineProjector() {
     }
 
-    static TimelineEvent<?> toView(SessionEvent event, String cursor, SessionContexts contexts) {
+    static TimelineEvent<?> toView(SessionEvent event, String cursor) {
         EventType type = event.getType();
         if (EventType.MESSAGE.equals(type)) return messageView(event, cursor);
         if (TurnEventTypes.STATUS.equals(type)) {
@@ -42,7 +43,7 @@ final class TimelineProjector {
         if (TurnEventTypes.QUESTION.equals(type)) {
             try {
                 ToolConfirmationQuestion question = ToolConfirmationQuestion.from(event);
-                PendingApproval pending = contexts.toPending(event.getId(), question);
+                PendingApproval pending = PendingApproval.from(event.getId(), question);
                 return new TimelineEvent<>(TimelineEvent.APPROVAL_REQUESTED, event.getId(), cursor,
                     event.getTimestamp(), pending);
             } catch (RuntimeException ignored) {
@@ -51,11 +52,11 @@ final class TimelineProjector {
         }
         if (TurnEventTypes.ANSWER.equals(type)) {
             Answer answer = Answer.from(event);
-            List<cn.procsl.ping.boot.ai.v2.input.ToolDecision> decisions = new ArrayList<>();
+            List<ToolDecision> decisions = new ArrayList<>();
             if (answer.value() instanceof List<?> list) {
                 for (Object entry : list) {
                     if (entry instanceof Map<?, ?> map) {
-                        decisions.add(new cn.procsl.ping.boot.ai.v2.input.ToolDecision(String.valueOf(map.get("key")),
+                        decisions.add(new ToolDecision(String.valueOf(map.get("key")),
                             Boolean.TRUE.equals(map.get("allowed")),
                             map.get("message") == null ? null : String.valueOf(map.get("message"))));
                     }
@@ -63,6 +64,17 @@ final class TimelineProjector {
             }
             return new TimelineEvent<>(TimelineEvent.APPROVAL_DECIDED, event.getId(), cursor, event.getTimestamp(),
                 new TimelineEvent.DecisionBody(answer.questionEventId(), decisions));
+        }
+        if (SessionStore.PARTIAL_TYPE.equals(type)) {
+            Map<String, Object> payload = event.getPayload();
+            Object rawText = payload.get("text");
+            Object rawReasoning = payload.get("reasoning");
+            String reasoning = rawReasoning == null || rawReasoning.toString().isEmpty()
+                ? null : rawReasoning.toString();
+            return new TimelineEvent<>(TimelineEvent.ASSISTANT_MESSAGE, event.getId(), cursor, event.getTimestamp(),
+                new TimelineEvent.MessageBody(event.getId(), MessageType.ASSISTANT.getValue(),
+                    rawText == null ? "" : rawText.toString(), reasoning,
+                    List.of(), List.of(), List.of(), true));
         }
         if (SessionStore.ERROR_TYPE.equals(type)) {
             Object code = event.getPayload().get("code");

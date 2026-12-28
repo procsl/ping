@@ -1,7 +1,8 @@
-package cn.procsl.ping.boot.ai.v2.input;
+package cn.procsl.ping.boot.ai.v2.command;
 
 import cn.procsl.ping.boot.ai.permission.PermissionRule;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +13,8 @@ public record SessionSpec(String title, Boolean archived, Long agentId, Long mod
                           List<PermissionRule> permissionRules, String workspaceId, Origin origin) {
 
     public SessionSpec {
-        toolConfirmations = toolConfirmations == null ? null : Map.copyOf(toolConfirmations);
+        toolConfirmations = toolConfirmations == null ? null
+            : Collections.unmodifiableMap(new LinkedHashMap<>(toolConfirmations));
         permissionRules = permissionRules == null ? null : List.copyOf(permissionRules);
     }
 
@@ -55,21 +57,59 @@ public record SessionSpec(String title, Boolean archived, Long agentId, Long mod
         private String workspaceId;
         private Origin origin;
 
-        public Builder title(String value) { this.title = value; return this; }
-        public Builder archived(Boolean value) { this.archived = value; return this; }
-        public Builder agentId(Long value) { this.agentId = value; return this; }
-        public Builder modelId(Long value) { this.modelId = value; return this; }
-        public Builder modelName(String value) { this.modelName = value; return this; }
-        public Builder reasoningEffort(String value) { this.reasoningEffort = value; return this; }
-        public Builder toolConfirmations(Map<String, Boolean> value) { this.toolConfirmations = value == null ? null : Map.copyOf(value); return this; }
-        public Builder permissionRules(List<PermissionRule> value) { this.permissionRules = value == null ? null : List.copyOf(value); return this; }
-        public Builder workspaceId(String value) { this.workspaceId = value; return this; }
-        public Builder origin(Origin value) { this.origin = value; return this; }
+        public Builder title(String value) {
+            this.title = value;
+            return this;
+        }
+
+        public Builder archived(Boolean value) {
+            this.archived = value;
+            return this;
+        }
+
+        public Builder agentId(Long value) {
+            this.agentId = value;
+            return this;
+        }
+
+        public Builder modelId(Long value) {
+            this.modelId = value;
+            return this;
+        }
+
+        public Builder modelName(String value) {
+            this.modelName = value;
+            return this;
+        }
+
+        public Builder reasoningEffort(String value) {
+            this.reasoningEffort = value;
+            return this;
+        }
+
+        public Builder toolConfirmations(Map<String, Boolean> value) {
+            this.toolConfirmations = value;
+            return this;
+        }
+
+        public Builder permissionRules(List<PermissionRule> value) {
+            this.permissionRules = value;
+            return this;
+        }
+
+        public Builder workspaceId(String value) {
+            this.workspaceId = value;
+            return this;
+        }
+
+        public Builder origin(Origin value) {
+            this.origin = value;
+            return this;
+        }
 
         public SessionSpec build() {
             return new SessionSpec(title, archived, agentId, modelId, modelName, reasoningEffort,
-                toolConfirmations == null ? null : new LinkedHashMap<>(toolConfirmations),
-                permissionRules, workspaceId, origin);
+                toolConfirmations, permissionRules, workspaceId, origin);
         }
     }
 }

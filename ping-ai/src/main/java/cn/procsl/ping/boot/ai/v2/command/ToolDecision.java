@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.ai.v2.input;
+package cn.procsl.ping.boot.ai.v2.command;
 
 public record ToolDecision(String toolCallId, boolean approved, String message) {
 
