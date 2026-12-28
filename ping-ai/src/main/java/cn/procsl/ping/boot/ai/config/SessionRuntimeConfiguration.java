@@ -61,17 +61,16 @@ public class SessionRuntimeConfiguration {
                                                AgentConfigService agents, RuntimeSettingsResolver settings,
                                                ToolRegistry registry, Workspaces workspaces) {
         RuntimeSnapshot snapshot = settings.resolve(sessionId);
+        AgentConfig agent = snapshot.agentId() != null ? agents.findOrNull(snapshot.agentId()) : null;
         ModelRef modelRef = snapshot.modelRef();
-        ModelConfig modelConfig = modelRef != null && modelRef.configId() != null
-            ? models.findOrNull(modelRef.configId()) : null;
-        ChatModel model = modelConfig == null ? defaultModel : buildModel(modelConfig, modelRef.modelName(),
+        Long configId = modelRef != null && modelRef.configId() != null ? modelRef.configId()
+            : agent != null ? agent.getModelId() : null;
+        ModelConfig modelConfig = configId != null ? models.findOrNull(configId) : null;
+        String modelName = modelRef != null ? modelRef.modelName() : null;
+        ChatModel model = modelConfig == null ? defaultModel : buildModel(modelConfig, modelName,
             snapshot.reasoningEffort());
 
-        String systemPrompt = null;
-        if (snapshot.agentId() != null) {
-            AgentConfig agent = agents.findOrNull(snapshot.agentId());
-            if (agent != null) systemPrompt = agent.getSystemPrompt();
-        }
+        String systemPrompt = agent != null ? agent.getSystemPrompt() : null;
 
         Object workspaceRaw = settings.sessionOverrides(sessionId).get(Workspaces.SESSION_WORKSPACE_KEY);
         String workspaceId = workspaceRaw == null ? null : workspaceRaw.toString();
@@ -86,7 +85,7 @@ public class SessionRuntimeConfiguration {
     private static ChatModel buildModel(ModelConfig config, String modelNameOverride, String reasoningEffort) {
         String modelName = StringUtils.hasText(modelNameOverride) ? modelNameOverride : config.getModel();
         OpenAiChatOptions.Builder options = OpenAiChatOptions.builder()
-            .baseUrl(config.getBaseUrl()).apiKey(config.getApiKey() == null ? "" : config.getApiKey()).model(modelName);
+            .baseUrl(config.getBaseUrl()).apiKey(StringUtils.hasText(config.getApiKey()) ? config.getApiKey() : "magpie").model(modelName);
         if (config.getTemperature() != null) options.temperature(config.getTemperature());
         if (StringUtils.hasText(reasoningEffort)) options.reasoningEffort(reasoningEffort);
         return OpenAiChatModel.builder().options(options.build())
