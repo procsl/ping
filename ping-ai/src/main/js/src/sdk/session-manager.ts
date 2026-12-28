@@ -56,6 +56,9 @@ export class SessionManager {
     private closed = false;
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
     private activeIterator: AsyncIterator<unknown> | null = null;
+    private streamingSessionId: string | null = null;
+    private inflightSessionId: string | null = null;
+    private inflightLoad: Promise<void> | null = null;
     private unsubscribeConnection: (() => void) | null = null;
 
     private snapshot: SessionSnapshot;
@@ -97,6 +100,24 @@ export class SessionManager {
     }
 
     async loadSession(sessionId: string): Promise<void> {
+        if (this.currentSessionId === sessionId && this.streamingSessionId === sessionId) {
+            return;
+        }
+        if (this.inflightLoad && this.inflightSessionId === sessionId) {
+            return this.inflightLoad;
+        }
+        const promise = this.doLoadSession(sessionId).finally(() => {
+            if (this.inflightLoad === promise) {
+                this.inflightLoad = null;
+                this.inflightSessionId = null;
+            }
+        });
+        this.inflightSessionId = sessionId;
+        this.inflightLoad = promise;
+        return promise;
+    }
+
+    private async doLoadSession(sessionId: string): Promise<void> {
         const generation = this.reset(sessionId);
         this.loading = true;
         this.emit();
@@ -117,6 +138,17 @@ export class SessionManager {
         }
     }
 
+    private async ensureSessionStreaming(sessionId: string): Promise<void> {
+        this.closed = false;
+        if (this.currentSessionId === sessionId && this.streamingSessionId === sessionId) {
+            return;
+        }
+        await this.loadSession(sessionId);
+        if (this.currentSessionId !== sessionId || this.streamingSessionId !== sessionId) {
+            await this.doLoadSession(sessionId);
+        }
+    }
+
     clearSession(): void {
         this.reset(null);
         this.emit();
@@ -128,8 +160,7 @@ export class SessionManager {
         if (!clean.trim() && fileIds.length === 0) {
             throw new Error("消息内容和附件不能同时为空");
         }
-        this.currentSessionId = sessionId;
-        this.closed = false;
+        await this.ensureSessionStreaming(sessionId);
         await this.submitCommand({
             type: "message",
             text: clean,
@@ -141,8 +172,7 @@ export class SessionManager {
     async queueOrSteer(sessionId: string, text: string, fileIds: string[] = [],
                        _modelFileIds?: string[], mode: "queue" | "steer" = "queue",
                        _first = false): Promise<void> {
-        this.currentSessionId = sessionId;
-        this.closed = false;
+        await this.ensureSessionStreaming(sessionId);
         await this.submitCommand({
             type: "message",
             text,
@@ -299,6 +329,7 @@ export class SessionManager {
 
     private async runEventStream(sessionId: string, generation: number): Promise<void> {
         if (!this.isCurrent(sessionId, generation)) return;
+        this.streamingSessionId = sessionId;
         try {
             const suffix = this.lastCursor ? `?cursor=${encodeURIComponent(this.lastCursor)}` : "";
             const iterable = this.channel.stream("GET", `${sessionPath(sessionId, "stream")}${suffix}`);
@@ -315,10 +346,12 @@ export class SessionManager {
                 const event = parseTimelineEvent(frame?.body);
                 if (event) this.acceptLiveEvent(event);
             }
+            if (this.streamingSessionId === sessionId) this.streamingSessionId = null;
             if (this.isCurrent(sessionId, generation)) {
                 this.scheduleReconnect(sessionId, generation);
             }
         } catch (error) {
+            if (this.streamingSessionId === sessionId) this.streamingSessionId = null;
             if (this.isCurrent(sessionId, generation) && !this.closed) {
                 this.error = errorMessage(error);
                 this.scheduleReconnect(sessionId, generation);
@@ -444,6 +477,7 @@ export class SessionManager {
     }
 
     private stopEventStream(): void {
+        this.streamingSessionId = null;
         const iterator = this.activeIterator;
         this.activeIterator = null;
         if (iterator && typeof iterator.return === "function") {

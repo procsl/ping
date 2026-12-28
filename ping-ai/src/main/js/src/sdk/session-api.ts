@@ -89,9 +89,8 @@ export function createSessionApi(options: SessionApiOptions = {}): SessionApi {
         },
 
         async createSession(input: SessionCreateInput = {}) {
-            const body: Record<string, unknown> = {
-                title: input.title ?? "新会话",
-            };
+            const body: Record<string, unknown> = {};
+            if (input.title != null) body.title = input.title;
             if (input.agentId != null) body.agent_id = input.agentId;
             if (input.modelId != null || input.modelName != null) {
                 // SessionSpec carries model fields directly on create

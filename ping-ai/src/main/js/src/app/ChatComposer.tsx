@@ -192,36 +192,31 @@ export default function ChatComposer({
                         <div className="flex shrink-0 items-center">
                             {running ? (
                                 draftHasContent ? (
-                                    <>
+                                    <div className="flex items-center gap-2">
                                         <button
                                             type="button"
                                             aria-label="加入队列"
-                                            title="加入队列（Ctrl+Enter 排队，Alt+Enter 插到队首）"
+                                            title="加入队列（等当前回合结束后按顺序发送，Ctrl+Enter 排队）"
                                             disabled={submittingFollowUp || attachmentUploading}
+                                            onMouseDown={event => event.preventDefault()}
                                             onClick={() => void submitFollowUp("queue", false)}
-                                            className="mr-2.5 flex h-6 shrink-0 items-center gap-1.5 rounded-[4px] px-1.5 text-[13px] font-medium leading-5 text-[var(--fg-muted)] transition-colors hover:bg-[var(--fill-soft)] hover:text-[var(--fg)] disabled:cursor-not-allowed disabled:opacity-50"
+                                            className="inline-flex h-9 shrink-0 items-center justify-center rounded-[10px] border border-[var(--border)] bg-[var(--bg-surface)] px-3 text-[13px] font-medium leading-5 text-[var(--fg)] transition-colors hover:bg-[var(--fill-soft)] disabled:cursor-not-allowed disabled:opacity-50"
                                         >
-                                            <span>加入队列</span>
-                                            <span className="hidden items-center gap-1 sm:flex">
-                                                <kbd className="inline-flex h-[18px] min-w-[20px] items-center justify-center rounded-[4px] bg-[var(--fill)] px-1 text-[10px] font-medium leading-none text-[var(--fg-muted)]">
-                                                    CTRL
-                                                </kbd>
-                                                <kbd className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[4px] bg-[var(--fill)] px-1 text-[11px] font-medium leading-none text-[var(--fg-muted)]">
-                                                    ↵
-                                                </kbd>
-                                            </span>
+                                            加入队列
                                         </button>
                                         <button
                                             type="button"
-                                            aria-label="发送"
-                                            title="引导到当前会话（Enter 发送但不中断，Ctrl+Enter 加入队列）"
+                                            aria-label="引导"
+                                            title="引导到当前回合（输入补充后插入正在进行的工具循环，Enter 发送）"
                                             disabled={submittingFollowUp || attachmentUploading}
+                                            onMouseDown={event => event.preventDefault()}
                                             onClick={() => void submitFollowUp("steer", false)}
-                                            className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95 disabled:opacity-40"
+                                            className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-[10px] bg-[var(--contrast-bg)] px-3.5 text-[13px] font-medium leading-5 text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
                                         >
-                                            <ArrowUpIcon className="h-4 w-4"/>
+                                            <span>引导</span>
+                                            <ArrowUpIcon className="h-3.5 w-3.5"/>
                                         </button>
-                                    </>
+                                    </div>
                                 ) : (
                                     <ComposerPrimitive.Cancel
                                         className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--contrast-bg)] text-[var(--contrast-fg)] transition-opacity hover:opacity-85 active:scale-95"

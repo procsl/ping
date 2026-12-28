@@ -148,8 +148,8 @@ class SessionRuntimeTest {
 
         List<String> branchUsers = messageTexts(branch.sessionId(), TimelineEvent.USER_MESSAGE);
         assertEquals(List.of("问题一"), branchUsers);
-        assertEquals(List.of(), messageTexts(branch.sessionId(), TimelineEvent.ASSISTANT_MESSAGE).stream()
-            .filter(text -> text.equals("第二答")).toList());
+        assertEquals(List.of("第一答"), messageTexts(branch.sessionId(), TimelineEvent.ASSISTANT_MESSAGE));
+        assertEquals("第一答", lastMessageText(branch.sessionId(), TimelineEvent.ASSISTANT_MESSAGE));
     }
 
     @Test
@@ -809,6 +809,40 @@ class SessionRuntimeTest {
         }
     }
 
+
+    @Test
+    @DisplayName("按指定用户消息位置 fork 时包含该回合回复且最后一条不是用户消息")
+    void forkPrefixNeverEndsWithUserMessage() {
+        SessionRuntime runtime = runtime(List.of());
+        model.thenText("第一答").thenText("第二答");
+        SessionSnapshot source = runtime.create(SessionSpec.of("fork边界"));
+        String t1 = runtime.submit(source.sessionId(), Command.message(Message.of("问题一"))).turnId();
+        awaitTurn(source.sessionId(), t1, "END_TURN");
+        String t2 = runtime.submit(source.sessionId(), Command.message(Message.of("问题二"))).turnId();
+        awaitTurn(source.sessionId(), t2, "END_TURN");
+
+        SessionSnapshot fork0 = runtime.create(SessionSpec.builder()
+            .origin(SessionSpec.Origin.prefix(source.sessionId(), 0)).build());
+        assertEquals(List.of("问题一"), messageTexts(fork0.sessionId(), TimelineEvent.USER_MESSAGE));
+        assertEquals(List.of("第一答"), messageTexts(fork0.sessionId(), TimelineEvent.ASSISTANT_MESSAGE));
+
+        SessionSnapshot fork1 = runtime.create(SessionSpec.builder()
+            .origin(SessionSpec.Origin.prefix(source.sessionId(), 1)).build());
+        assertEquals(List.of("问题一", "问题二"), messageTexts(fork1.sessionId(), TimelineEvent.USER_MESSAGE));
+        assertEquals(List.of("第一答", "第二答"), messageTexts(fork1.sessionId(), TimelineEvent.ASSISTANT_MESSAGE));
+
+        List<TimelineEvent<?>> allEvents = runtime.history(fork1.sessionId(), null, 100).items();
+        List<TimelineEvent<?>> msgs = allEvents.stream()
+            .filter(e -> TimelineEvent.USER_MESSAGE.equals(e.type())
+                || TimelineEvent.ASSISTANT_MESSAGE.equals(e.type())).toList();
+        assertEquals(TimelineEvent.ASSISTANT_MESSAGE, msgs.get(msgs.size() - 1).type(),
+            "fork 出来的历史最后一条消息不能是用户消息");
+    }
+
+    private String lastMessageText(String sessionId, String timelineType) {
+        List<String> texts = messageTexts(sessionId, timelineType);
+        return texts.get(texts.size() - 1);
+    }
     private List<String> messageTexts(String sessionId, String timelineType) {
         return currentRuntime.history(sessionId, Cursor.forward(null), 500).items().stream()
             .filter(item -> timelineType.equals(item.type()))

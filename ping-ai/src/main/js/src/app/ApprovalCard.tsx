@@ -80,6 +80,7 @@ export default function ApprovalCard({sdk, approval}: Props) {
                 </div>
                 <button
                     type="button"
+                    onMouseDown={event => event.preventDefault()}
                     onClick={() => void sdk.decide(choices, denialMessage)}
                     className="inline-flex h-10 w-full shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-[var(--contrast-bg)] px-4 text-[12px] font-medium text-[var(--contrast-fg)] transition-opacity duration-150 hover:opacity-85 active:scale-[0.98] sm:h-8 sm:w-auto"
                 >
@@ -148,6 +149,7 @@ function ToolApprovalRow({
                     <div className="ml-auto flex shrink-0 items-center gap-1 rounded-[6px] border border-[var(--border)] bg-[var(--bg-surface)] p-0.5">
                         <button
                             type="button"
+                            onMouseDown={event => event.preventDefault()}
                             onClick={onAllow}
                             className={`inline-flex h-10 items-center gap-1 rounded-[5px] px-3 text-[12px] font-medium transition-colors duration-150 active:scale-95 sm:h-7 sm:px-2 sm:text-[11px] ${
                                 allowed
@@ -160,6 +162,7 @@ function ToolApprovalRow({
                         </button>
                         <button
                             type="button"
+                            onMouseDown={event => event.preventDefault()}
                             onClick={onDeny}
                             className={`inline-flex h-10 items-center gap-1 rounded-[5px] px-3 text-[12px] font-medium transition-colors duration-150 active:scale-95 sm:h-7 sm:px-2 sm:text-[11px] ${
                                 !allowed

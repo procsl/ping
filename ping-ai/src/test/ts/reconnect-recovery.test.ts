@@ -298,6 +298,57 @@ test("channel 连接状态回调与 branchFromMessage 的用户消息序号映�
     assert.equal(channel.controllers[0].returned, true);
 });
 
+
+test("回归：未 loadSession 的新会话直接 chat 首轮消息也会先建立流再发命令", async () => {
+    const channel = new FakeChannel();
+    const {api, submitted} = fakeApi({historyPages: [{items: [], has_more: false, last_cursor: null, first_cursor: null}]});
+    const sdk = new SessionManager({api, channel, reconnectIntervalMs: 50});
+
+    await sdk.chat("brand-new-sid", "第一条消息");
+    assert.equal(submitted.length, 1, "首轮 chat 必须提交命令");
+    assert.equal(channel.streamPaths.length, 1, "chat 后必须已经启动事件流订阅");
+    assert.ok(channel.streamPaths[0].includes("/v1/ai/sessions/brand-new-sid/stream"));
+    assert.equal(channel.controllers.length, 1);
+    assert.equal(channel.controllers[0].path.includes("brand-new-sid"), true);
+
+    // 模拟服务端推流事件，UI 应实时响应无需刷新
+    channel.controllers[0].push(event("message.user", "1", {message_id: "u1", text: "第一条消息"}, "e1"));
+    channel.controllers[0].push(event("session.status", "2", {status: "RUNNING", run_id: "r1", stop_reason: null}, "s1"));
+    channel.controllers[0].push(event("llm.text.delta", null, {text: "实时"}, "r1"));
+    await waitFor(() => sdk.getSnapshot().messages.some(m => m.text.includes("实时")));
+    channel.controllers[0].push(event("message.assistant", "3", {message_id: "a1", text: "实时回复"}, "m-a1"));
+    channel.controllers[0].push(event("session.status", "4", {status: "IDLE", run_id: "r1", stop_reason: "END_TURN"}, "s2"));
+    await waitFor(() => sdk.getSnapshot().messages.some(m => m.text === "实时回复" && m.status === "complete"));
+    assert.equal(sdk.getSnapshot().messages.filter(m => m.role === "assistant").length, 1);
+    sdk.close();
+});
+
+test("回归：bindRemote 触发的 loadSession 与首轮 chat 并发时只加载一次且不丢订阅", async () => {
+    const channel = new FakeChannel();
+    let historyCalls = 0;
+    const {api, submitted} = fakeApi({historyPages: [{items: [], has_more: false, last_cursor: null, first_cursor: null}]});
+    const origHistory = api.history;
+    api.history = async (...args) => { historyCalls++; await new Promise(r => setTimeout(r, 30)); return origHistory(...args); };
+    const sdk = new SessionManager({api, channel, reconnectIntervalMs: 50});
+
+    await Promise.all([
+        sdk.loadSession("race-sid"),
+        sdk.chat("race-sid", "并发首条"),
+    ]);
+    // bindRemote 随后再次触发 loadSession，不应重置已建立的订阅
+    await sdk.loadSession("race-sid");
+
+    assert.equal(historyCalls, 1, "并发 loadSession 与 chat 不应重复拉取历史或互相取消");
+    assert.equal(submitted.length, 1);
+    assert.equal(channel.controllers.length, 1, "只应有一条活跃事件流");
+    assert.equal(channel.controllers[0].path.includes("race-sid"), true);
+
+    channel.controllers[0].push(event("message.assistant", "1", {message_id: "ma", text: "并发回复"}, "ma"));
+    await waitFor(() => sdk.getSnapshot().messages.some(m => m.text === "并发回复"));
+    assert.equal(channel.controllers[0].returned, false, "后到的重复 loadSession 不能关掉已有流");
+    sdk.close();
+});
+
 test("ChannelResponseError 可用于表达流状态错误码", () => {
     const err = new ChannelResponseError(404, "不存在", "SESSION_NOT_FOUND");
     assert.equal(err.statusCode, 404);

@@ -102,18 +102,32 @@ public final class SessionStore {
         if (userMessageIndex < 0) {
             throw new SessionRuntimeException("INVALID_INPUT", "userMessageIndex 不能小于 0");
         }
-        List<SessionEvent> prefix = new ArrayList<>();
         int userCount = 0;
-        for (SessionEvent event : messages) {
-            prefix.add(event);
-            if (event.getMessage() instanceof UserMessage) {
+        int end = -1;
+        for (int i = 0; i < messages.size(); i++) {
+            if (messages.get(i).getMessage() instanceof UserMessage) {
                 if (userCount == userMessageIndex) {
-                    return List.copyOf(prefix);
+                    end = findNextUserMessage(messages, i + 1);
+                    break;
                 }
                 userCount++;
             }
         }
-        throw new SessionRuntimeException("MESSAGE_NOT_FOUND", "分支位置的消息不存在: " + userMessageIndex);
+        if (end < 0) {
+            throw new SessionRuntimeException("MESSAGE_NOT_FOUND", "分支位置的消息不存在: " + userMessageIndex);
+        }
+        List<SessionEvent> prefix = new ArrayList<>(messages.subList(0, end));
+        while (!prefix.isEmpty() && prefix.get(prefix.size() - 1).getMessage() instanceof UserMessage) {
+            prefix.remove(prefix.size() - 1);
+        }
+        return List.copyOf(prefix);
+    }
+
+    private static int findNextUserMessage(List<SessionEvent> messages, int from) {
+        for (int i = from; i < messages.size(); i++) {
+            if (messages.get(i).getMessage() instanceof UserMessage) return i;
+        }
+        return messages.size();
     }
 
     public void updateMetadata(String sessionId, String title, Boolean archived) {
