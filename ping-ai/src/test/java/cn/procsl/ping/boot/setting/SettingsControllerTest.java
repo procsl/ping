@@ -47,8 +47,8 @@ class SettingsControllerTest {
             .build();
     }
 
-    private Settings prepare(String system) {
-        Settings settings = factory.open(system);
+    private Settings prepare(String namespace) {
+        Settings settings = factory.open(namespace);
         settings.registerScopes(List.of(
             new Settings.ScopeSeed("global", 0, "全局"),
             new Settings.ScopeSeed("project", 1, "项目"),
@@ -130,7 +130,7 @@ class SettingsControllerTest {
     }
 
     @Test
-    @DisplayName("系统标识与设置值校验错误")
+    @DisplayName("命名空间与设置值校验错误")
     void validationErrors() {
         prepare("rest_validation");
         RestClientResponseException invalidSystem = assertThrows(
@@ -138,7 +138,7 @@ class SettingsControllerTest {
             () -> rest.get().uri("/v1/ai/settings/{sys}/definitions", "AI")
                 .retrieve().body(List.class));
         assertEquals(400, invalidSystem.getStatusCode().value());
-        assertTrue(invalidSystem.getResponseBodyAsString().contains("SETTING_INVALID_SYSTEM"));
+        assertTrue(invalidSystem.getResponseBodyAsString().contains("SETTING_INVALID_NAMESPACE"));
 
         RestClientResponseException invalidKey = assertThrows(
             RestClientResponseException.class,

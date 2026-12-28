@@ -1,20 +1,23 @@
 package cn.procsl.ping.boot.setting;
 
+import java.util.Collections;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 public final class Settings {
 
-    private final String system;
+    private final String namespace;
     private final SettingRegistrar registrar;
     private final SettingResolver resolver;
     private final SettingWriter writer;
     private final SettingChangeNotifier notifier;
 
-    Settings(String system, SettingRegistrar registrar, SettingResolver resolver,
+    Settings(String namespace, SettingRegistrar registrar, SettingResolver resolver,
              SettingWriter writer, SettingChangeNotifier notifier) {
-        this.system = system;
+        this.namespace = namespace;
         this.registrar = registrar;
         this.resolver = resolver;
         this.writer = writer;
@@ -51,7 +54,7 @@ public final class Settings {
     }
 
     public Runnable subscribe(ChangeListener listener) {
-        return notifier.subscribe(system, listener);
+        return notifier.subscribe(namespace, listener);
     }
 
     static SettingException invalid(String code, String message) {
@@ -62,6 +65,12 @@ public final class Settings {
     }
 
     public record Write(ScopeRef scope, Map<String, Object> values, List<String> clear) {
+        public Write {
+            values = values == null ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(values));
+            clear = clear == null ? List.of()
+                : Collections.unmodifiableList(new ArrayList<>(clear));
+        }
     }
 
     public record ResolvedView(Map<String, Object> values, Map<String, String> sources) {

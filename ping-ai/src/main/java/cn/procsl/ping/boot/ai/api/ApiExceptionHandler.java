@@ -18,7 +18,7 @@ import java.util.Map;
 /** 统一处理 ping-ai REST 接口的业务与参数异常（兼容 NDJSON / SSE 请求的 Accept 头）。 */
 @RestControllerAdvice(basePackages = {
     "cn.procsl.ping.boot.ai.api",
-    "cn.procsl.ping.boot.setting"
+    "cn.procsl.ping.boot.setting.api"
 })
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class ApiExceptionHandler {

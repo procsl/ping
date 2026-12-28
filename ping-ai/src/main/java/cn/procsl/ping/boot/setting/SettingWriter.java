@@ -1,5 +1,10 @@
 package cn.procsl.ping.boot.setting;
 
+import cn.procsl.ping.boot.setting.domain.SettingDefinition;
+import cn.procsl.ping.boot.setting.domain.SettingValue;
+import cn.procsl.ping.boot.setting.repository.SettingSpecifications;
+import cn.procsl.ping.boot.setting.repository.SettingValueRepository;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
@@ -11,18 +16,20 @@ import java.util.Set;
 
 final class SettingWriter {
 
-    private final String system;
-    private final SettingStore store;
+    private static final Sort KEY_SORT = Sort.by(Sort.Order.asc("settingKey"));
+
+    private final String namespace;
+    private final SettingValueRepository values;
     private final SettingValueCodec codec;
     private final SettingResolver resolver;
     private final TransactionTemplate transactions;
     private final SettingChangeNotifier notifier;
 
-    SettingWriter(String system, SettingStore store, SettingValueCodec codec,
+    SettingWriter(String namespace, SettingValueRepository values, SettingValueCodec codec,
                   SettingResolver resolver, TransactionTemplate transactions,
                   SettingChangeNotifier notifier) {
-        this.system = system;
-        this.store = store;
+        this.namespace = namespace;
+        this.values = values;
         this.codec = codec;
         this.resolver = resolver;
         this.transactions = transactions;
@@ -53,45 +60,47 @@ final class SettingWriter {
             }
             clearKeys.add(key);
         }
-        Set<String> setKeys = new LinkedHashSet<>();
-        Set<String> clearedKeys = new LinkedHashSet<>();
-        transactions.executeWithoutResult(status -> {
+        SettingTransactions.execute(transactions, () -> {
             Map<String, SettingValue> existing = new LinkedHashMap<>();
-            for (SettingValue value : store.findValues(system, scope.name(), scope.id())) {
+            for (SettingValue value : values.findAll(
+                SettingSpecifications.values(namespace, scope.name(), scope.id()), KEY_SORT)) {
                 existing.put(value.getSettingKey(), value);
             }
+            Set<String> setKeys = new LinkedHashSet<>();
+            Set<String> clearedKeys = new LinkedHashSet<>();
             Instant now = Instant.now();
             for (Map.Entry<String, SettingValueCodec.NormalizedValue> entry : normalizedValues.entrySet()) {
                 String key = entry.getKey();
                 SettingValueCodec.NormalizedValue normalized = entry.getValue();
+                SettingDefinition definition = definitions.get(key);
                 SettingValue value = existing.get(key);
                 if (value == null) {
                     value = new SettingValue();
-                    value.setSystem(system);
+                    value.setNamespace(namespace);
                     value.setScopeName(scope.name());
                     value.setScopeId(scope.id());
                     value.setSettingKey(key);
                     value.setValueJson(normalized.json());
                     value.setUpdatedAt(now);
-                    store.saveValue(value);
+                    values.save(value);
                     existing.put(key, value);
                     setKeys.add(key);
-                } else if (!normalized.json().equals(value.getValueJson())) {
+                } else if (!codec.sameValue(definition, value.getValueJson(), normalized)) {
                     value.setValueJson(normalized.json());
                     value.setUpdatedAt(now);
-                    store.saveValue(value);
+                    values.save(value);
                     setKeys.add(key);
                 }
             }
             for (String key : clearKeys) {
                 SettingValue value = existing.remove(key);
                 if (value != null) {
-                    store.deleteValue(value);
+                    values.delete(value);
                     clearedKeys.add(key);
                 }
             }
             if (!setKeys.isEmpty() || !clearedKeys.isEmpty()) {
-                notifier.notifyAfterCommit(system,
+                notifier.notifyAfterCommit(namespace,
                     new Settings.Change(scope, Set.copyOf(setKeys), Set.copyOf(clearedKeys)));
             }
         });

@@ -16,7 +16,7 @@ import java.util.Map;
 @Component
 public class RuntimeSettingsResolver {
 
-    public static final String SYSTEM = "ai";
+    public static final String NAMESPACE = "ai";
     public static final String SCOPE_GLOBAL = "global";
     public static final String SCOPE_PROJECT = "project";
     public static final String SCOPE_SESSION = "session";
@@ -34,7 +34,7 @@ public class RuntimeSettingsResolver {
     public RuntimeSettingsResolver(SettingsFactory factory,
                                    AgentConfigService agents,
                                    @Value("${ping.ai.workspace-root:..}") String workspaceRoot) {
-        this.settings = factory.open(RuntimeSettingsResolver.SYSTEM);
+        this.settings = factory.open(RuntimeSettingsResolver.NAMESPACE);
         this.agents = agents;
         this.workspaceRoot = workspaceRoot;
     }

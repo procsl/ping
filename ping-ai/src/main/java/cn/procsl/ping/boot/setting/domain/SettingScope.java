@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.setting;
+package cn.procsl.ping.boot.setting.domain;
 
 import cn.procsl.ping.boot.jpa.support.RepositoryCreator;
 import jakarta.persistence.Column;
@@ -8,6 +8,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -16,10 +17,10 @@ import lombok.Setter;
 @Setter
 @Entity
 @Table(name = "setting_scope",
-    uniqueConstraints = @UniqueConstraint(name = "uk_setting_scope_system_name",
-        columnNames = {"system_key", "name"}))
+    uniqueConstraints = @UniqueConstraint(name = "uk_setting_scope_namespace_name",
+        columnNames = {"namespace_key", "name"}))
 @NoArgsConstructor
-@RepositoryCreator
+@RepositoryCreator(packageName = "cn.procsl.ping.boot.setting.repository")
 public class SettingScope {
 
     @Id
@@ -27,8 +28,8 @@ public class SettingScope {
     @Column(name = "id", nullable = false)
     private Long id;
 
-    @Column(name = "system_key", length = 64, nullable = false)
-    private String system;
+    @Column(name = "namespace_key", length = 64, nullable = false)
+    private String namespace;
 
     @Column(name = "name", length = 64, nullable = false)
     private String name;
@@ -38,4 +39,8 @@ public class SettingScope {
 
     @Column(name = "description", length = 500)
     private String description;
+
+    @Version
+    @Column(name = "version", nullable = false, columnDefinition = "bigint default 0")
+    private Long version;
 }

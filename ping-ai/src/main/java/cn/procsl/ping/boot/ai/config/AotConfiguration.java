@@ -15,7 +15,7 @@ import cn.procsl.ping.boot.ai.tool.ReadTool;
 import cn.procsl.ping.boot.ai.tool.ShellTool;
 import cn.procsl.ping.boot.ai.tool.WriteTool;
 import cn.procsl.ping.boot.setting.Settings;
-import cn.procsl.ping.boot.setting.SettingsController;
+import cn.procsl.ping.boot.setting.api.SettingsController;
 import org.springframework.aot.hint.MemberCategory;
 import org.springframework.aot.hint.RuntimeHints;
 import org.springframework.aot.hint.RuntimeHintsRegistrar;

@@ -18,36 +18,37 @@ class SettingChangeNotifier {
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<Settings.ChangeListener>> listeners =
         new ConcurrentHashMap<>();
 
-    Runnable subscribe(String system, Settings.ChangeListener listener) {
+    Runnable subscribe(String namespace, Settings.ChangeListener listener) {
         if (listener == null) {
             throw Settings.invalid("SETTING_INVALID_ARGUMENT", "变更监听器不能为空");
         }
-        CopyOnWriteArrayList<Settings.ChangeListener> list =
-            listeners.computeIfAbsent(system, key -> new CopyOnWriteArrayList<>());
-        list.add(listener);
-        return () -> {
-            list.remove(listener);
-            if (list.isEmpty()) {
-                listeners.remove(system, list);
-            }
-        };
+        listeners.compute(namespace, (key, current) -> {
+            CopyOnWriteArrayList<Settings.ChangeListener> target =
+                current == null ? new CopyOnWriteArrayList<>() : current;
+            target.add(listener);
+            return target;
+        });
+        return () -> listeners.computeIfPresent(namespace, (key, current) -> {
+            current.remove(listener);
+            return current.isEmpty() ? null : current;
+        });
     }
 
-    void notifyAfterCommit(String system, Settings.Change change) {
+    void notifyAfterCommit(String namespace, Settings.Change change) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    dispatch(system, change);
+                    dispatch(namespace, change);
                 }
             });
         } else {
-            dispatch(system, change);
+            dispatch(namespace, change);
         }
     }
 
-    private void dispatch(String system, Settings.Change change) {
-        List<Settings.ChangeListener> current = listeners.get(system);
+    private void dispatch(String namespace, Settings.Change change) {
+        List<Settings.ChangeListener> current = listeners.get(namespace);
         if (current == null) {
             return;
         }
@@ -55,8 +56,8 @@ class SettingChangeNotifier {
             try {
                 listener.changed(change);
             } catch (RuntimeException error) {
-                log.warn("设置变更监听器执行失败 system={} scope={}: {}",
-                    system, change.scope(), error.getMessage());
+                log.warn("设置变更监听器执行失败 namespace={} scope={}: {}",
+                    namespace, change.scope(), error.getMessage());
             }
         }
     }

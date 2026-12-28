@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.setting;
+package cn.procsl.ping.boot.setting.domain;
 
 import cn.procsl.ping.boot.jpa.support.RepositoryCreator;
 import jakarta.persistence.Column;
@@ -8,6 +8,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -18,10 +19,10 @@ import java.time.Instant;
 @Setter
 @Entity
 @Table(name = "setting_definition",
-    uniqueConstraints = @UniqueConstraint(name = "uk_setting_definition_system_key",
-        columnNames = {"system_key", "setting_key"}))
+    uniqueConstraints = @UniqueConstraint(name = "uk_setting_definition_namespace_key",
+        columnNames = {"namespace_key", "setting_key"}))
 @NoArgsConstructor
-@RepositoryCreator
+@RepositoryCreator(packageName = "cn.procsl.ping.boot.setting.repository")
 public class SettingDefinition {
 
     @Id
@@ -29,8 +30,8 @@ public class SettingDefinition {
     @Column(name = "id", nullable = false)
     private Long id;
 
-    @Column(name = "system_key", length = 64, nullable = false)
-    private String system;
+    @Column(name = "namespace_key", length = 64, nullable = false)
+    private String namespace;
 
     @Column(name = "setting_key", length = 200, nullable = false)
     private String settingKey;
@@ -49,4 +50,8 @@ public class SettingDefinition {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @Version
+    @Column(name = "version", nullable = false, columnDefinition = "bigint default 0")
+    private Long version;
 }

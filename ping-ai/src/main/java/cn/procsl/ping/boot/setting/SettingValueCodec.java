@@ -1,10 +1,13 @@
 package cn.procsl.ping.boot.setting;
 
+import cn.procsl.ping.boot.setting.domain.SettingDefinition;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 final class SettingValueCodec {
 
@@ -16,6 +19,24 @@ final class SettingValueCodec {
 
     NormalizedValue normalize(SettingDefinition definition, Object value) {
         return normalize(Settings.ValueType.parse(definition.getValueType()), value);
+    }
+
+    boolean sameValue(SettingDefinition definition, String existingJson, NormalizedValue normalized) {
+        return sameValue(Settings.ValueType.parse(definition.getValueType()), existingJson, normalized);
+    }
+
+    boolean sameValue(Settings.ValueType type, String existingJson, NormalizedValue normalized) {
+        if (existingJson == null) {
+            return normalized == null;
+        }
+        if (normalized == null) {
+            return false;
+        }
+        try {
+            return valuesEqual(decodeValue(type, existingJson), normalized.value());
+        } catch (RuntimeException error) {
+            return false;
+        }
     }
 
     NormalizedValue normalize(Settings.ValueType type, Object raw) {
@@ -104,6 +125,42 @@ final class SettingValueCodec {
 
     String encodeType(Settings.ValueType type) {
         return type.name().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean valuesEqual(Object left, Object right) {
+        if (left == right) {
+            return true;
+        }
+        if (left == null || right == null) {
+            return false;
+        }
+        if (left instanceof Number leftNumber && right instanceof Number rightNumber) {
+            return toBigDecimal(leftNumber, "数字").compareTo(toBigDecimal(rightNumber, "数字")) == 0;
+        }
+        if (left instanceof Map<?, ?> leftMap && right instanceof Map<?, ?> rightMap) {
+            if (leftMap.size() != rightMap.size()) {
+                return false;
+            }
+            for (Map.Entry<?, ?> entry : leftMap.entrySet()) {
+                if (!rightMap.containsKey(entry.getKey())
+                        || !valuesEqual(entry.getValue(), rightMap.get(entry.getKey()))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (left instanceof List<?> leftList && right instanceof List<?> rightList) {
+            if (leftList.size() != rightList.size()) {
+                return false;
+            }
+            for (int index = 0; index < leftList.size(); index++) {
+                if (!valuesEqual(leftList.get(index), rightList.get(index))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return left.equals(right);
     }
 
     private static Object normalizeInteger(Object raw) {

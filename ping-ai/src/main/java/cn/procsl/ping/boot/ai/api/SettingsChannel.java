@@ -18,56 +18,56 @@ public class SettingsChannel {
         this.settings = settings;
     }
 
-    @Mapping("/v1/ai/settings/{system}/definitions")
-    public List<Settings.DefinitionView> definitions(@PathVariable("system") String system) {
-        return settings.definitions(system);
+    @Mapping("/v1/ai/settings/{namespace}/definitions")
+    public List<Settings.DefinitionView> definitions(@PathVariable("namespace") String namespace) {
+        return settings.definitions(namespace);
     }
 
-    @Mapping("/v1/ai/settings/{system}/scopes")
-    public List<Settings.ScopeView> scopes(@PathVariable("system") String system) {
-        return settings.scopes(system);
+    @Mapping("/v1/ai/settings/{namespace}/scopes")
+    public List<Settings.ScopeView> scopes(@PathVariable("namespace") String namespace) {
+        return settings.scopes(namespace);
     }
 
-    @Mapping(value = "/v1/ai/settings/{system}/resolved-values", method = "POST")
-    public Settings.ResolvedView resolvedValues(@PathVariable("system") String system,
+    @Mapping(value = "/v1/ai/settings/{namespace}/resolved-values", method = "POST")
+    public Settings.ResolvedView resolvedValues(@PathVariable("namespace") String namespace,
                                                 ResolveRequest request) {
-        return settings.resolve(system, request == null || request.scopes() == null
+        return settings.resolve(namespace, request == null || request.scopes() == null
             ? List.of() : request.scopes());
     }
 
-    @Mapping("/v1/ai/settings/{system}/scopes/{scope}/values")
-    public Settings.ValuesView values(@PathVariable("system") String system,
+    @Mapping("/v1/ai/settings/{namespace}/scopes/{scope}/values")
+    public Settings.ValuesView values(@PathVariable("namespace") String namespace,
                                       @PathVariable("scope") String scope,
                                       ScopeIdRequest request) {
-        return settings.values(system, scope, request == null ? null : request.scopeId());
+        return settings.values(namespace, scope, request == null ? null : request.scopeId());
     }
 
-    @Mapping(value = "/v1/ai/settings/{system}/scopes/{scope}/values", method = "PATCH")
-    public Settings.ValuesView patchValues(@PathVariable("system") String system,
+    @Mapping(value = "/v1/ai/settings/{namespace}/scopes/{scope}/values", method = "PATCH")
+    public Settings.ValuesView patchValues(@PathVariable("namespace") String namespace,
                                            @PathVariable("scope") String scope,
                                            WriteRequest request) {
-        return settings.patchValues(system, scope,
+        return settings.patchValues(namespace, scope,
             request == null ? null : request.scopeId(),
             request == null ? Map.of() : request.values(),
             request == null ? List.of() : request.clear());
     }
 
-    @Mapping(value = "/v1/ai/settings/{system}/scopes/{scope}/values/{key}", method = "PUT")
-    public Settings.ValuesView putValue(@PathVariable("system") String system,
+    @Mapping(value = "/v1/ai/settings/{namespace}/scopes/{scope}/values/{key}", method = "PUT")
+    public Settings.ValuesView putValue(@PathVariable("namespace") String namespace,
                                         @PathVariable("scope") String scope,
                                         @PathVariable("key") String key,
                                         ValueRequest request) {
-        return settings.putValue(system, scope,
+        return settings.putValue(namespace, scope,
             request == null ? null : request.scopeId(),
             key, request == null ? null : request.value());
     }
 
-    @Mapping(value = "/v1/ai/settings/{system}/scopes/{scope}/values/{key}", method = "DELETE")
-    public void deleteValue(@PathVariable("system") String system,
+    @Mapping(value = "/v1/ai/settings/{namespace}/scopes/{scope}/values/{key}", method = "DELETE")
+    public void deleteValue(@PathVariable("namespace") String namespace,
                             @PathVariable("scope") String scope,
                             @PathVariable("key") String key,
                             ScopeIdRequest request) {
-        settings.deleteValue(system, scope,
+        settings.deleteValue(namespace, scope,
             request == null ? null : request.scopeId(), key);
     }
 

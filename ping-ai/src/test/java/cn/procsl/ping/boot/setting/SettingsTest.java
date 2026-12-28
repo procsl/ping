@@ -133,8 +133,8 @@ class SettingsTest {
     }
 
     @Test
-    @DisplayName("不同系统完全隔离，系统标识严格校验")
-    void systemIsolationAndIdentifierValidation() {
+    @DisplayName("不同系统完全隔离，命名空间严格校验")
+    void namespaceIsolationAndIdentifierValidation() {
         Settings alpha = factory.open("sys_a");
         Settings beta = factory.open("sys_b");
         alpha.registerScopes(scopes());
@@ -214,6 +214,29 @@ class SettingsTest {
         settings.write(new Settings.Write(scope, Map.of("demo.limit", 7), List.of()));
         assertEquals(before + 1, received.get());
         assertEquals(0, otherReceived.get());
+    }
+
+    @Test
+    @DisplayName("JSON 语义相同但键顺序不同时不触发更新与回调")
+    void jsonIdempotencyIgnoresKeyOrder() {
+        Settings settings = factory.open("test_json_idempotent");
+        settings.registerScopes(scopes());
+        settings.registerDefinitions(definitions());
+        Settings.ScopeRef scope = new Settings.ScopeRef("global", "");
+        List<Settings.Change> changes = new ArrayList<>();
+        settings.subscribe(changes::add);
+
+        Map<String, Object> first = new java.util.LinkedHashMap<>();
+        first.put("a", 1);
+        first.put("b", 2);
+        settings.write(new Settings.Write(scope, Map.of("demo.data", first), List.of()));
+        assertEquals(1, changes.size());
+
+        Map<String, Object> reordered = new java.util.LinkedHashMap<>();
+        reordered.put("b", 2);
+        reordered.put("a", 1);
+        settings.write(new Settings.Write(scope, Map.of("demo.data", reordered), List.of()));
+        assertEquals(1, changes.size());
     }
 
     @Test

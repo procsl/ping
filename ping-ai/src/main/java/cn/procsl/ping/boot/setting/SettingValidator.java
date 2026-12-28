@@ -8,10 +8,10 @@ import java.util.regex.Pattern;
 
 final class SettingValidator {
 
-    private static final Pattern SYSTEM_PATTERN = Pattern.compile("^[a-z][a-z0-9_-]*$");
+    private static final Pattern NAMESPACE_PATTERN = Pattern.compile("^[a-z][a-z0-9_-]*$");
     private static final Pattern SCOPE_PATTERN = Pattern.compile("^[a-z][a-z0-9_-]*$");
     private static final Pattern KEY_PATTERN = Pattern.compile("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$");
-    private static final int MAX_SYSTEM_LENGTH = 64;
+    private static final int MAX_NAMESPACE_LENGTH = 64;
     private static final int MAX_SCOPE_LENGTH = 64;
     private static final int MAX_SCOPE_ID_LENGTH = 255;
     private static final int MAX_KEY_LENGTH = 200;
@@ -21,15 +21,15 @@ final class SettingValidator {
     private SettingValidator() {
     }
 
-    static String requireSystem(String system) {
-        if (system == null || system.isBlank()) {
-            throw Settings.invalid("SETTING_INVALID_SYSTEM", "系统标识不能为空");
+    static String requireNamespace(String namespace) {
+        if (namespace == null || namespace.isBlank()) {
+            throw Settings.invalid("SETTING_INVALID_NAMESPACE", "命名空间不能为空");
         }
-        if (system.length() > MAX_SYSTEM_LENGTH || !SYSTEM_PATTERN.matcher(system).matches()) {
-            throw Settings.invalid("SETTING_INVALID_SYSTEM",
-                "系统标识只支持小写字母、数字、下划线、中划线，且以小写字母开头: " + system);
+        if (namespace.length() > MAX_NAMESPACE_LENGTH || !NAMESPACE_PATTERN.matcher(namespace).matches()) {
+            throw Settings.invalid("SETTING_INVALID_NAMESPACE",
+                "命名空间只支持小写字母、数字、下划线、中划线，且以小写字母开头: " + namespace);
         }
-        return system;
+        return namespace;
     }
 
     static String requireScopeName(String name) {
@@ -86,7 +86,7 @@ final class SettingValidator {
     }
 
     static List<Settings.ScopeRef> normalizeScopeRefs(List<Settings.ScopeRef> scopes,
-                                                      SettingResolver resolver) {
+                                                      Set<String> registeredScopes) {
         if (scopes == null || scopes.isEmpty()) {
             return new ArrayList<>();
         }
@@ -94,7 +94,9 @@ final class SettingValidator {
         Set<String> names = new HashSet<>();
         for (Settings.ScopeRef scope : scopes) {
             Settings.ScopeRef normalized = requireScope(scope);
-            resolver.requireRegisteredScope(normalized.name());
+            if (!registeredScopes.contains(normalized.name())) {
+                throw Settings.invalid("SETTING_SCOPE_UNKNOWN", "作用域未注册: " + normalized.name());
+            }
             if (!names.add(normalized.name())) {
                 throw Settings.invalid("SETTING_SCOPE_DUPLICATE", "作用域重复: " + normalized.name());
             }

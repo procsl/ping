@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
 
 final class WorkspaceCatalog {
 
-    static final String SYSTEM = "ai";
+    static final String NAMESPACE = "ai";
     static final String GLOBAL_SCOPE = "global";
     static final String SSH_PROXIES = "ssh.proxies";
     static final String SSH_CONFIGS = "ssh.configs";

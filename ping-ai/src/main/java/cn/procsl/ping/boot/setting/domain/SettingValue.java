@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.setting;
+package cn.procsl.ping.boot.setting.domain;
 
 import cn.procsl.ping.boot.jpa.support.RepositoryCreator;
 import jakarta.persistence.Column;
@@ -6,8 +6,10 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -18,10 +20,12 @@ import java.time.Instant;
 @Setter
 @Entity
 @Table(name = "setting_value",
-    uniqueConstraints = @UniqueConstraint(name = "uk_setting_value_system_scope_key",
-        columnNames = {"system_key", "scope_name", "scope_id", "setting_key"}))
+    uniqueConstraints = @UniqueConstraint(name = "uk_setting_value_namespace_scope_key",
+        columnNames = {"namespace_key", "scope_name", "scope_id", "setting_key"}),
+    indexes = @Index(name = "idx_setting_value_namespace_key",
+        columnList = "namespace_key,setting_key"))
 @NoArgsConstructor
-@RepositoryCreator
+@RepositoryCreator(packageName = "cn.procsl.ping.boot.setting.repository")
 public class SettingValue {
 
     @Id
@@ -29,8 +33,8 @@ public class SettingValue {
     @Column(name = "id", nullable = false)
     private Long id;
 
-    @Column(name = "system_key", length = 64, nullable = false)
-    private String system;
+    @Column(name = "namespace_key", length = 64, nullable = false)
+    private String namespace;
 
     @Column(name = "scope_name", length = 64, nullable = false)
     private String scopeName;
@@ -46,4 +50,8 @@ public class SettingValue {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @Version
+    @Column(name = "version", nullable = false, columnDefinition = "bigint default 0")
+    private Long version;
 }

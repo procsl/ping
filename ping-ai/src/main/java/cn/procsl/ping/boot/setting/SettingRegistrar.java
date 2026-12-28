@@ -1,5 +1,13 @@
 package cn.procsl.ping.boot.setting;
 
+import cn.procsl.ping.boot.setting.domain.SettingDefinition;
+import cn.procsl.ping.boot.setting.domain.SettingScope;
+import cn.procsl.ping.boot.setting.domain.SettingValue;
+import cn.procsl.ping.boot.setting.repository.SettingDefinitionRepository;
+import cn.procsl.ping.boot.setting.repository.SettingScopeRepository;
+import cn.procsl.ping.boot.setting.repository.SettingSpecifications;
+import cn.procsl.ping.boot.setting.repository.SettingValueRepository;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
@@ -13,15 +21,24 @@ import java.util.Set;
 
 final class SettingRegistrar {
 
-    private final String system;
-    private final SettingStore store;
+    private static final Sort SCOPE_SORT = Sort.by(
+        Sort.Order.asc("sortOrder"), Sort.Order.asc("name"));
+    private static final Sort KEY_SORT = Sort.by(Sort.Order.asc("settingKey"));
+
+    private final String namespace;
+    private final SettingScopeRepository scopes;
+    private final SettingDefinitionRepository definitions;
+    private final SettingValueRepository values;
     private final SettingValueCodec codec;
     private final TransactionTemplate transactions;
 
-    SettingRegistrar(String system, SettingStore store, SettingValueCodec codec,
-                     TransactionTemplate transactions) {
-        this.system = system;
-        this.store = store;
+    SettingRegistrar(String namespace, SettingScopeRepository scopes,
+                     SettingDefinitionRepository definitions, SettingValueRepository values,
+                     SettingValueCodec codec, TransactionTemplate transactions) {
+        this.namespace = namespace;
+        this.scopes = scopes;
+        this.definitions = definitions;
+        this.values = values;
         this.codec = codec;
         this.transactions = transactions;
     }
@@ -44,25 +61,26 @@ final class SettingRegistrar {
                 seed.description(), SettingValidator.maxScopeDescriptionLength());
             normalized.add(new Settings.ScopeSeed(name, seed.sortOrder(), description));
         }
-        transactions.executeWithoutResult(status -> {
+        SettingTransactions.execute(transactions, () -> {
             Map<String, SettingScope> existing = new LinkedHashMap<>();
-            for (SettingScope scope : store.findScopes(system)) {
+            for (SettingScope scope : scopes.findAll(
+                SettingSpecifications.scopes(namespace), SCOPE_SORT)) {
                 existing.put(scope.getName(), scope);
             }
             for (Settings.ScopeSeed seed : normalized) {
                 SettingScope scope = existing.get(seed.name());
                 if (scope == null) {
                     scope = new SettingScope();
-                    scope.setSystem(system);
+                    scope.setNamespace(namespace);
                     scope.setName(seed.name());
                     scope.setSortOrder(seed.sortOrder());
                     scope.setDescription(seed.description());
-                    store.saveScope(scope);
+                    scopes.save(scope);
                 } else if (scope.getSortOrder() != seed.sortOrder()
                     || !Objects.equals(scope.getDescription(), seed.description())) {
                     scope.setSortOrder(seed.sortOrder());
                     scope.setDescription(seed.description());
-                    store.saveScope(scope);
+                    scopes.save(scope);
                 }
             }
         });
@@ -85,13 +103,14 @@ final class SettingRegistrar {
             Settings.ValueType type = Settings.ValueType.parse(seed.valueType());
             String description = SettingValidator.normalizeDescription(
                 seed.description(), SettingValidator.maxDescriptionLength());
-            String defaultJson = seed.defaultValue() == null ? null
-                : codec.normalize(type, seed.defaultValue()).json();
-            normalized.add(new NormalizedDefinition(key, type, description, defaultJson));
+            SettingValueCodec.NormalizedValue defaultValue = seed.defaultValue() == null ? null
+                : codec.normalize(type, seed.defaultValue());
+            normalized.add(new NormalizedDefinition(key, type, description, defaultValue));
         }
-        transactions.executeWithoutResult(status -> {
+        SettingTransactions.execute(transactions, () -> {
             Map<String, SettingDefinition> existing = new LinkedHashMap<>();
-            for (SettingDefinition definition : store.findDefinitions(system)) {
+            for (SettingDefinition definition : definitions.findAll(
+                SettingSpecifications.definitions(namespace), KEY_SORT)) {
                 existing.put(definition.getSettingKey(), definition);
             }
             Instant now = Instant.now();
@@ -99,21 +118,22 @@ final class SettingRegistrar {
                 SettingDefinition definition = existing.get(seed.key());
                 if (definition == null) {
                     definition = new SettingDefinition();
-                    definition.setSystem(system);
+                    definition.setNamespace(namespace);
                     definition.setSettingKey(seed.key());
                     definition.setValueType(codec.encodeType(seed.valueType()));
                     definition.setDescription(seed.description());
-                    definition.setDefaultValue(seed.defaultValue());
+                    definition.setDefaultValue(seed.defaultValue() == null ? null : seed.defaultValue().json());
                     definition.setCreatedAt(now);
                     definition.setUpdatedAt(now);
-                    store.saveDefinition(definition);
+                    definitions.save(definition);
                     continue;
                 }
-                if (!seed.valueType().name().equalsIgnoreCase(definition.getValueType())) {
+                boolean typeChanged = !seed.valueType().name().equalsIgnoreCase(definition.getValueType());
+                if (typeChanged) {
                     validateExistingValues(seed.key(), seed.valueType());
                 }
                 boolean changed = false;
-                if (!seed.valueType().name().equalsIgnoreCase(definition.getValueType())) {
+                if (typeChanged) {
                     definition.setValueType(codec.encodeType(seed.valueType()));
                     changed = true;
                 }
@@ -121,20 +141,20 @@ final class SettingRegistrar {
                     definition.setDescription(seed.description());
                     changed = true;
                 }
-                if (!Objects.equals(definition.getDefaultValue(), seed.defaultValue())) {
-                    definition.setDefaultValue(seed.defaultValue());
+                if (!codec.sameValue(seed.valueType(), definition.getDefaultValue(), seed.defaultValue())) {
+                    definition.setDefaultValue(seed.defaultValue() == null ? null : seed.defaultValue().json());
                     changed = true;
                 }
                 if (changed) {
                     definition.setUpdatedAt(now);
-                    store.saveDefinition(definition);
+                    definitions.save(definition);
                 }
             }
         });
     }
 
     private void validateExistingValues(String key, Settings.ValueType newType) {
-        for (SettingValue value : store.findValuesByKey(system, key)) {
+        for (SettingValue value : values.findAll(SettingSpecifications.valuesByKey(namespace, key))) {
             try {
                 codec.decodeValue(newType, value.getValueJson());
             } catch (RuntimeException error) {
@@ -145,6 +165,7 @@ final class SettingRegistrar {
     }
 
     private record NormalizedDefinition(String key, Settings.ValueType valueType,
-                                        String description, String defaultValue) {
+                                        String description,
+                                        SettingValueCodec.NormalizedValue defaultValue) {
     }
 }

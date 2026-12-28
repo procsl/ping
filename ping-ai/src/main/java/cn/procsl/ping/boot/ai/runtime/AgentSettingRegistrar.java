@@ -19,7 +19,7 @@ public class AgentSettingRegistrar {
 
     @PostConstruct
     public void initialize() {
-        Settings settings = factory.open(RuntimeSettingsResolver.SYSTEM);
+        Settings settings = factory.open(RuntimeSettingsResolver.NAMESPACE);
         settings.registerScopes(List.of(
             new Settings.ScopeSeed(RuntimeSettingsResolver.SCOPE_GLOBAL, 0, "全局默认设置"),
             new Settings.ScopeSeed(RuntimeSettingsResolver.SCOPE_PROJECT, 1, "项目级覆盖"),
