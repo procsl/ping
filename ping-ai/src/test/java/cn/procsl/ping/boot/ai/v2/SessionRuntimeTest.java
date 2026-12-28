@@ -18,7 +18,6 @@ import cn.procsl.ping.boot.ai.v2.output.PendingApproval;
 import cn.procsl.ping.boot.ai.v2.output.SessionSnapshot;
 import cn.procsl.ping.boot.ai.v2.output.SessionState;
 import cn.procsl.ping.boot.ai.v2.output.StateProperty;
-import cn.procsl.ping.boot.ai.v2.output.StreamEvent;
 import cn.procsl.ping.boot.ai.v2.output.SubmissionAck;
 import cn.procsl.ping.boot.ai.v2.output.TimelineEvent;
 import org.junit.jupiter.api.BeforeEach;
@@ -134,9 +133,9 @@ class SessionRuntimeTest {
 
         SessionSnapshot created = runtime.create(SessionSpec.of("源会话"));
         String turn1 = runtime.submit(created.sessionId(), Command.message(Message.of("问题一"))).turnId();
-        assertEquals(StreamEvent.DONE, awaitTurn(created.sessionId(), turn1, StreamEvent.DONE).type());
+        awaitTurn(created.sessionId(), turn1, "END_TURN");
         String turn2 = runtime.submit(created.sessionId(), Command.message(Message.of("问题二"))).turnId();
-        awaitTurn(created.sessionId(), turn2, StreamEvent.DONE);
+        awaitTurn(created.sessionId(), turn2, "END_TURN");
 
         SessionSpec forkSpec = SessionSpec.builder()
             .origin(SessionSpec.Origin.prefix(created.sessionId(), 0))
@@ -160,7 +159,7 @@ class SessionRuntimeTest {
         model.thenText("第一答").thenFlux(Flux.concat(Flux.just(text("进行中的片段")), Flux.never()));
         SessionSnapshot source = runtime.create(SessionSpec.builder().title("源会话").build());
         String firstTurn = runtime.submit(source.sessionId(), Command.message(Message.of("第一问"))).turnId();
-        assertEquals(StreamEvent.DONE, awaitTurn(source.sessionId(), firstTurn, StreamEvent.DONE).type());
+        awaitTurn(source.sessionId(), firstTurn, "END_TURN");
 
         String runningTurn = runtime.submit(source.sessionId(), Command.message(Message.of("进行中的第二问"))).turnId();
         awaitCondition(() -> turns.status(source.sessionId()).isRunning(), TIMEOUT);
@@ -181,7 +180,7 @@ class SessionRuntimeTest {
             .stream().allMatch(event -> org.springframework.ai.session.EventType.MESSAGE.equals(event.getType())));
 
         runtime.submit(source.sessionId(), Command.cancel(new Cancel("清理")));
-        awaitTurn(source.sessionId(), runningTurn, StreamEvent.CANCELLED);
+        awaitTurn(source.sessionId(), runningTurn, "STOPPED");
     }
 
     @Test
@@ -208,11 +207,9 @@ class SessionRuntimeTest {
 
         SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("在吗")));
         assertEquals(SubmissionAck.STARTED, ack.type());
-        StreamEvent<?> terminal = awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.DONE);
-        assertEquals("llm.done", terminal.type());
+        TimelineEvent.StatusBody terminal = awaitTurn(session.sessionId(), ack.turnId(), "END_TURN");
+        assertEquals("END_TURN", terminal.stopReason());
 
-        assertEquals(StreamEvent.TEXT_DELTA, runtime.stream(session.sessionId())
-            .filter(event -> StreamEvent.TEXT_DELTA.equals(event.type())).blockFirst(TIMEOUT).type());
         assertEquals(StopReason.END_TURN, turns.status(session.sessionId()).stopReason());
         assertEquals(List.of("在吗", "你好"), sessions.getActiveMessages(session.sessionId())
             .stream().map(m -> m.getText()).toList());
@@ -231,17 +228,17 @@ class SessionRuntimeTest {
         SessionSnapshot session = runtime.create(SessionSpec.of("断线测试"));
 
         CountDownLatch gotFirst = new CountDownLatch(1);
-        AtomicReference<StreamEvent<?>> first = new AtomicReference<>();
+        AtomicReference<TimelineEvent<?>> first = new AtomicReference<>();
         var disposable = runtime.stream(session.sessionId())
-            .filter(event -> StreamEvent.TEXT_DELTA.equals(event.type()))
+            .filter(event -> TimelineEvent.TEXT_DELTA.equals(event.type()))
             .subscribeOn(Schedulers.boundedElastic())
             .subscribe(event -> { first.compareAndSet(null, event); gotFirst.countDown(); });
 
         SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("继续")));
         assertTrue(gotFirst.await(5, TimeUnit.SECONDS));
-        assertEquals(StreamEvent.TEXT_DELTA, first.get().type());
+        assertEquals(TimelineEvent.TEXT_DELTA, first.get().type());
         disposable.dispose();
-        awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.DONE);
+        awaitTurn(session.sessionId(), ack.turnId(), "END_TURN");
 
         assertEquals(SessionState.IDLE, runtime.snapshot(session.sessionId()).state().type());
         assertEquals("前半后半", sessions.getActiveMessages(session.sessionId()).stream()
@@ -258,8 +255,7 @@ class SessionRuntimeTest {
         model.thenToolCall("call-1", "danger", "{\"value\":\"A\"}").thenText("允许后的回答");
         SessionSnapshot session = runtime.create(SessionSpec.of("审批允许"));
         String firstTurn = runtime.submit(session.sessionId(), Command.message(Message.of("执行危险操作"))).turnId();
-        StreamEvent<?> paused = awaitTurn(session.sessionId(), firstTurn, StreamEvent.APPROVAL_REQUIRED);
-        assertEquals(StreamEvent.APPROVAL_REQUIRED, paused.type());
+        awaitTurn(session.sessionId(), firstTurn, "PARKED");
 
         SessionSnapshot parked = runtime.snapshot(session.sessionId());
         assertEquals(SessionState.PARKED, parked.state().type());
@@ -270,7 +266,7 @@ class SessionRuntimeTest {
         String resumeTurn = runtime.submit(session.sessionId(),
             Command.approval(new Approval(approval.questionId(),
                 List.of(ToolDecision.allow(approval.calls().get(0).key()))))).turnId();
-        awaitTurn(session.sessionId(), resumeTurn, StreamEvent.DONE);
+        awaitTurn(session.sessionId(), resumeTurn, "END_TURN");
         assertEquals(1, tool.calls.get());
         assertEquals(SessionState.IDLE, runtime.snapshot(session.sessionId()).state().type());
         HistoryPage history = runtime.history(session.sessionId(), Cursor.forward(null), 100);
@@ -279,7 +275,7 @@ class SessionRuntimeTest {
 
         model.thenToolCall("call-2", "danger", "{\"value\":\"B\"}").thenText("拒绝后的回答");
         String secondTurn = runtime.submit(session.sessionId(), Command.message(Message.of("再次执行"))).turnId();
-        awaitTurn(session.sessionId(), secondTurn, StreamEvent.APPROVAL_REQUIRED);
+        awaitTurn(session.sessionId(), secondTurn, "PARKED");
         String questionId2 = runtime.snapshot(session.sessionId()).state()
             .get(SessionState.PENDING_APPROVAL).orElseThrow().questionId();
 
@@ -287,7 +283,7 @@ class SessionRuntimeTest {
             .get(SessionState.PENDING_APPROVAL).orElseThrow().calls().get(0).key();
         String rejectTurn = runtime.submit(session.sessionId(), Command.approval(
             new Approval(questionId2, List.of(ToolDecision.deny(secondCallKey, "禁止执行"))))).turnId();
-        awaitTurn(session.sessionId(), rejectTurn, StreamEvent.DONE);
+        awaitTurn(session.sessionId(), rejectTurn, "END_TURN");
         assertEquals(1, tool.calls.get(), "被拒绝的工具不应执行");
     }
 
@@ -303,7 +299,7 @@ class SessionRuntimeTest {
 
         SessionSnapshot session = runtime.create(SessionSpec.of("deny"));
         String turnId = runtime.submit(session.sessionId(), Command.message(Message.of("试试"))).turnId();
-        assertEquals(StreamEvent.DONE, awaitTurn(session.sessionId(), turnId, StreamEvent.DONE).type());
+        assertEquals("END_TURN", awaitTurn(session.sessionId(), turnId, "END_TURN").stopReason());
         assertEquals(0, tool.calls.get());
         assertEquals(SessionState.IDLE, runtime.snapshot(session.sessionId()).state().type());
     }
@@ -320,7 +316,7 @@ class SessionRuntimeTest {
         SubmissionAck cancelled = runtime.submit(session.sessionId(), Command.cancel(new Cancel("不跑了")));
         assertEquals(SubmissionAck.APPLIED, cancelled.type());
 
-        awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.CANCELLED);
+        awaitTurn(session.sessionId(), ack.turnId(), "STOPPED");
         SessionSnapshot snap = runtime.snapshot(session.sessionId());
         assertEquals(SessionState.IDLE, snap.state().type());
         assertEquals("STOPPED", snap.state().get(SessionState.STOP_REASON).orElseThrow());
@@ -335,13 +331,13 @@ class SessionRuntimeTest {
 
         AtomicInteger deltas = new AtomicInteger();
         var disposable = runtime.stream(session.sessionId())
-            .filter(event -> StreamEvent.TEXT_DELTA.equals(event.type()))
+            .filter(event -> TimelineEvent.TEXT_DELTA.equals(event.type()))
             .subscribe(event -> deltas.incrementAndGet());
         try {
             SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("长任务")));
             awaitCondition(() -> deltas.get() >= 2, TIMEOUT);
             runtime.submit(session.sessionId(), Command.cancel(new Cancel("停止")));
-            awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.CANCELLED);
+            awaitTurn(session.sessionId(), ack.turnId(), "STOPPED");
         } finally {
             disposable.dispose();
         }
@@ -376,7 +372,7 @@ class SessionRuntimeTest {
         SessionSnapshot session = runtime.create(SessionSpec.of("正常完成测试"));
 
         SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("你好")));
-        awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.DONE);
+        awaitTurn(session.sessionId(), ack.turnId(), "END_TURN");
 
         assertTrue(sessions.getEvents(session.sessionId(),
             org.springframework.ai.session.EventFilter.builder()
@@ -402,7 +398,7 @@ class SessionRuntimeTest {
             Message.of("第二问").withDelivery(Delivery.QUEUE).withCommandId("client-msg-2")));
         assertEquals(second.queueItemId(), duplicate.queueItemId(), "相同 commandId 重试必须幂等");
 
-        awaitTurn(session.sessionId(), first.turnId(), StreamEvent.DONE);
+        awaitTurn(session.sessionId(), first.turnId(), "END_TURN");
         awaitCondition(() -> runtime.snapshot(session.sessionId()).state()
             .get(SessionState.QUEUE).orElseThrow().items().isEmpty(), TIMEOUT);
         awaitCondition(() -> messageTexts(session.sessionId(), TimelineEvent.ASSISTANT_MESSAGE).contains("第二答"), TIMEOUT);
@@ -425,7 +421,7 @@ class SessionRuntimeTest {
             Command.message(Message.of("补充条件：只看本地").withDelivery(Delivery.STEER)));
         assertEquals(SubmissionAck.ENQUEUED, steer.type());
         tool.release.countDown();
-        awaitTurn(session.sessionId(), turnId, StreamEvent.DONE);
+        awaitTurn(session.sessionId(), turnId, "END_TURN");
 
         awaitCondition(() -> messageTexts(session.sessionId(), TimelineEvent.USER_MESSAGE).contains("补充条件：只看本地"), TIMEOUT);
         assertEquals(1, tool.calls.get());
@@ -458,7 +454,7 @@ class SessionRuntimeTest {
     }
 
     @Test
-    @DisplayName("受理错误同步抛出且不写时间线；执行中失败进入 StreamEvent.ERROR 与官方错误事件")
+    @DisplayName("受理错误同步抛出且不写时间线；执行中失败进入 STATUS ERROR 与官方错误事件")
     void admissionErrorVersusExecutionFailure() {
         SessionRuntime runtime = runtime(List.of());
         SessionSnapshot session = runtime.create(SessionSpec.of("错误分层"));
@@ -471,8 +467,8 @@ class SessionRuntimeTest {
 
         model.thenFlux(Flux.concat(Flux.just(text("半截")), Flux.error(new IllegalStateException("上游断流"))));
         SubmissionAck ack = runtime.submit(session.sessionId(), Command.message(Message.of("会失败")));
-        StreamEvent<?> failed = awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.ERROR);
-        assertEquals("llm.error", failed.type());
+        TimelineEvent.StatusBody failed = awaitTurn(session.sessionId(), ack.turnId(), "ERROR");
+        assertEquals("ERROR", failed.stopReason());
         SessionSnapshot snap = runtime.snapshot(session.sessionId());
         assertEquals(SessionState.IDLE, snap.state().type());
         assertEquals(StopReason.ERROR, turns.status(session.sessionId()).stopReason());
@@ -603,7 +599,7 @@ class SessionRuntimeTest {
             List.of(PermissionRule.of("danger", "*", "deny")))));
         assertEquals(SubmissionAck.ENQUEUED, queued.type());
 
-        awaitTurn(session.sessionId(), first.turnId(), StreamEvent.DONE);
+        awaitTurn(session.sessionId(), first.turnId(), "END_TURN");
         awaitCondition(() -> messageTexts(session.sessionId(), TimelineEvent.ASSISTANT_MESSAGE).contains("收到拒绝后继续"), TIMEOUT);
         assertEquals(0, tool.calls.get(), "排队输入附带的 DENY 规则必须随队列一起生效");
         assertEquals(List.of("先跑", "队列带规则"), messageTexts(session.sessionId(), TimelineEvent.USER_MESSAGE));
@@ -621,7 +617,7 @@ class SessionRuntimeTest {
         awaitCondition(() -> turns.status(session.sessionId()).isRunning(), TIMEOUT);
         runtime.submit(session.sessionId(), Command.message(Message.of("第二条").withDelivery(Delivery.QUEUE)));
         runtime.submit(session.sessionId(), Command.cancel(new Cancel("暂停"))); 
-        awaitTurn(session.sessionId(), first.turnId(), StreamEvent.CANCELLED);
+        awaitTurn(session.sessionId(), first.turnId(), "STOPPED");
 
         SessionSnapshot paused = runtime.snapshot(session.sessionId());
         assertEquals(Boolean.TRUE, paused.state().get(SessionState.QUEUE_PAUSED).orElseThrow());
@@ -643,7 +639,7 @@ class SessionRuntimeTest {
         awaitCondition(() -> turns.status(session.sessionId()).isRunning(), TIMEOUT);
         first.submit(session.sessionId(), Command.message(Message.of("第二条").withDelivery(Delivery.QUEUE)));
         first.submit(session.sessionId(), Command.cancel(new Cancel("暂停")));
-        awaitTurn(session.sessionId(), ack.turnId(), StreamEvent.CANCELLED);
+        awaitTurn(session.sessionId(), ack.turnId(), "STOPPED");
 
         SessionRuntime second = new SessionRuntime(sessions, repository, turns, model, settings, List.of(), null);
         try {
@@ -695,7 +691,7 @@ class SessionRuntimeTest {
         assertFalse(messageTexts(session.sessionId(), TimelineEvent.USER_MESSAGE).contains("steer-暂不执行"));
 
         runtime.submit(session.sessionId(), Command.cancel(new Cancel("取消当前")));
-        awaitTurn(session.sessionId(), first.turnId(), StreamEvent.CANCELLED);
+        awaitTurn(session.sessionId(), first.turnId(), "STOPPED");
         assertFalse(messageTexts(session.sessionId(), TimelineEvent.USER_MESSAGE).contains("steer-暂不执行"),
             "尚未被回合消费的 steer 取消当前执行后仍不应写入模型历史");
 
@@ -725,9 +721,92 @@ class SessionRuntimeTest {
         assertEquals(List.of("排队B"), snap.state().get(SessionState.QUEUE).orElseThrow().items().stream()
             .map(SessionState.QueueItem::text).toList());
 
-        awaitTurn(session.sessionId(), running.turnId(), StreamEvent.DONE);
+        awaitTurn(session.sessionId(), running.turnId(), "END_TURN");
         awaitCondition(() -> messageTexts(session.sessionId(), TimelineEvent.USER_MESSAGE).contains("排队B"), TIMEOUT);
         assertFalse(messageTexts(session.sessionId(), TimelineEvent.USER_MESSAGE).contains("排队A"));
+    }
+
+
+    @Test
+    @DisplayName("被拒工具调用与结果在实时流与历史中同源且带真实 toolCallId")
+    void deniedToolStreamMatchesHistory() {
+        DangerTool tool = new DangerTool();
+        SessionRuntime runtime = runtime(Arrays.asList(ToolCallbacks.from(tool)));
+        model.thenToolCall("call-deny-1", "danger", "{\"value\":\"N\"}").thenText("被拒绝后继续");
+
+        SessionSnapshot session = runtime.create(SessionSpec.of("被拒工具同源"));
+        String turnId = runtime.submit(session.sessionId(), Command.message(Message.of("危险调用"))).turnId();
+        awaitTurn(session.sessionId(), turnId, "PARKED");
+        PendingApproval approval = runtime.snapshot(session.sessionId()).state()
+            .get(SessionState.PENDING_APPROVAL).orElseThrow();
+        String cursorBeforeResume = runtime.history(session.sessionId(), null, 100).lastCursor();
+
+        String rejectTurn = runtime.submit(session.sessionId(), Command.approval(new Approval(
+            approval.questionId(), List.of(ToolDecision.deny(approval.calls().get(0).key(), "禁止"))))).turnId();
+        awaitTurn(session.sessionId(), rejectTurn, "END_TURN");
+
+        TimelineEvent<?> streamedToolResult = runtime.stream(session.sessionId(), cursorBeforeResume)
+            .filter(e -> TimelineEvent.TOOL_MESSAGE.equals(e.type()))
+            .next().block(TIMEOUT);
+        assertNotNull(streamedToolResult, "被拒工具结果落库后应能从流游标补拉投影出来");
+
+        TimelineEvent.MessageBody toolBody = (TimelineEvent.MessageBody) streamedToolResult.body();
+        assertFalse(toolBody.toolResults().isEmpty());
+        assertEquals(0, tool.calls.get());
+
+        List<TimelineEvent<?>> historyEvents = runtime.history(session.sessionId(), null, 100).items();
+        String callId = historyEvents.stream()
+            .filter(e -> TimelineEvent.ASSISTANT_MESSAGE.equals(e.type()))
+            .map(e -> (TimelineEvent.MessageBody) e.body())
+            .flatMap(b -> b.toolCalls().stream())
+            .findFirst().orElseThrow().id();
+        assertEquals(callId, toolBody.toolResults().get(0).id(), "实时流投影与历史中的工具调用 ID 必须一致");
+    }
+
+    @Test
+    @DisplayName("断线重连携带游标可从事件日志补齐错过的回合终态事件")
+    void streamWithCursorResumesMissedEvents() {
+        SessionRuntime runtime = runtime(List.of());
+        model.thenText("第一轮").thenText("第二轮");
+        SessionSnapshot session = runtime.create(SessionSpec.of("游标补拉"));
+
+        String firstTurn = runtime.submit(session.sessionId(), Command.message(Message.of("一"))).turnId();
+        awaitTurn(session.sessionId(), firstTurn, "END_TURN");
+        String lastCursor = runtime.history(session.sessionId(), null, 100).lastCursor();
+        assertNotNull(lastCursor);
+
+        String secondTurn = runtime.submit(session.sessionId(), Command.message(Message.of("二"))).turnId();
+        TimelineEvent.StatusBody missed = runtime.stream(session.sessionId(), lastCursor)
+            .filter(e -> TimelineEvent.STATUS.equals(e.type()))
+            .map(e -> (TimelineEvent.StatusBody) e.body())
+            .filter(body -> secondTurn.equals(body.runId()) && "END_TURN".equals(body.stopReason()))
+            .next().block(TIMEOUT);
+        assertNotNull(missed, "带游标重订阅应直接补发断线期间的回合结束事件");
+    }
+
+    @Test
+    @DisplayName("队列 commandId 跨 SessionRuntime 实例持久去重")
+    void queueCommandIdDeduplicatesAcrossInstances() {
+        SessionRuntime first = runtime(List.of());
+        model.thenFlux(Flux.concat(Flux.just(text("慢")), Mono.delay(Duration.ofMillis(400)).thenMany(Flux.just(text("完")))))
+            .thenText("队列完成");
+        SessionSnapshot session = first.create(SessionSpec.of("跨实例队列幂等"));
+        first.submit(session.sessionId(), Command.message(Message.of("占住")));
+        awaitCondition(() -> turns.status(session.sessionId()).isRunning(), TIMEOUT);
+
+        SubmissionAck a = first.submit(session.sessionId(), Command.message(
+            Message.of("排队消息").withDelivery(Delivery.QUEUE).withCommandId("cross-instance-cmd")));
+        SessionRuntime second = new SessionRuntime(sessions, repository, turns, model, settings, List.of(), null);
+        try {
+            SubmissionAck b = second.submit(session.sessionId(), Command.message(
+                Message.of("排队消息").withDelivery(Delivery.QUEUE).withCommandId("cross-instance-cmd")));
+            assertEquals(SubmissionAck.ENQUEUED, a.type());
+            assertEquals(SubmissionAck.ENQUEUED, b.type());
+            assertEquals(a.queueItemId(), b.queueItemId(), "跨实例重试相同 commandId 必须返回同一队列项");
+            assertEquals(1, second.snapshot(session.sessionId()).state().get(SessionState.QUEUE).orElseThrow().items().size());
+        } finally {
+            second.close();
+        }
     }
 
     private List<String> messageTexts(String sessionId, String timelineType) {
@@ -741,22 +820,17 @@ class SessionRuntimeTest {
         return items.stream().map(item -> ((TimelineEvent.MessageBody) item.body()).text()).toList();
     }
 
-    private StreamEvent<?> awaitTurn(String sessionId, String turnId, String expectedType) {
-        StreamEvent<?> event = awaitTurnOfTypes(sessionId, turnId, List.of(expectedType));
-        assertEquals(expectedType, event.type(), "回合终态类型不符");
-        return event;
-    }
-
-    private StreamEvent<?> awaitTurnOfTypes(String sessionId, String turnId, List<String> types) {
-        StreamEvent<?> event = runtimeEventFlux(sessionId).filter(item -> turnId.equals(item.turnId()))
-            .filter(item -> types.contains(item.type()))
+    private TimelineEvent.StatusBody awaitTurn(String sessionId, String turnId, String expectedOutcome) {
+        TimelineEvent.StatusBody body = currentRuntime.stream(sessionId)
+            .filter(item -> TimelineEvent.STATUS.equals(item.type()))
+            .map(item -> (TimelineEvent.StatusBody) item.body())
+            .filter(item -> turnId.equals(item.runId()))
+            .filter(item -> !SessionState.RUNNING.equals(item.status()))
+            .filter(item -> "PARKED".equals(expectedOutcome)
+                ? SessionState.PARKED.equals(item.status()) : expectedOutcome.equals(item.stopReason()))
             .next().block(TIMEOUT);
-        assertNotNull(event, "等待回合终态超时: turnId=" + turnId);
-        return event;
-    }
-
-    private Flux<StreamEvent<?>> runtimeEventFlux(String sessionId) {
-        return currentRuntime.stream(sessionId);
+        assertNotNull(body, "等待回合终态超时: turnId=" + turnId + ", outcome=" + expectedOutcome);
+        return body;
     }
 
     private static void awaitCondition(BooleanSupplier condition, Duration timeout) {

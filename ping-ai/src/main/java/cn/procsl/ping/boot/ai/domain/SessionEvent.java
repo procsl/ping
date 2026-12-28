@@ -14,7 +14,8 @@ import lombok.Setter;
 @Setter
 @Entity
 @Table(name = "ai_session_event", indexes = {
-    @Index(name = "idx_ai_session_event_session", columnList = "session_id,seq")
+    @Index(name = "idx_ai_session_event_session", columnList = "session_id,seq"),
+    @Index(name = "idx_ai_session_event_session_type", columnList = "session_id,event_type,seq")
 })
 @NoArgsConstructor
 public class SessionEvent {
@@ -29,6 +30,9 @@ public class SessionEvent {
     /** 会话内顺序号，保证事件顺序稳定。 */
     @Column(name = "seq", nullable = false)
     private long seq;
+
+    @Column(name = "event_type", length = 64)
+    private String eventType;
 
     /** SessionEvent 的 JSON 序列化（完整保真）。 */
     @Column(name = "event_json", columnDefinition = "TEXT", nullable = false)

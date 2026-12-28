@@ -22,8 +22,8 @@ public final class SessionState {
         new StateProperty<>("queue", QueueSnapshot.class);
     public static final StateProperty<Boolean> QUEUE_PAUSED =
         new StateProperty<>("queuePaused", Boolean.class);
-    public static final StateProperty<StreamEvent.ErrorData> LAST_ERROR =
-        new StateProperty<>("lastError", StreamEvent.ErrorData.class);
+    public static final StateProperty<TimelineEvent.ErrorBody> LAST_ERROR =
+        new StateProperty<>("lastError", TimelineEvent.ErrorBody.class);
 
     private final String type;
     private final Map<String, Object> values;

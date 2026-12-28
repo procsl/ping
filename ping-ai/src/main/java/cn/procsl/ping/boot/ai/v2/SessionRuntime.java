@@ -14,13 +14,14 @@ import cn.procsl.ping.boot.ai.v2.command.SessionSpec.Origin;
 import cn.procsl.ping.boot.ai.v2.command.ToolDecision;
 import cn.procsl.ping.boot.ai.v2.internal.context.SessionSettings;
 import cn.procsl.ping.boot.ai.v2.internal.inbox.InboxAdvisor;
+import cn.procsl.ping.boot.ai.v2.internal.query.SessionEventStreamer;
 import cn.procsl.ping.boot.ai.v2.internal.query.SessionQueries;
 import cn.procsl.ping.boot.ai.v2.internal.runtime.SessionTurnRunner;
 import cn.procsl.ping.boot.ai.v2.internal.store.SessionStore;
 import cn.procsl.ping.boot.ai.v2.output.Cursor;
 import cn.procsl.ping.boot.ai.v2.output.HistoryPage;
 import cn.procsl.ping.boot.ai.v2.output.SessionSnapshot;
-import cn.procsl.ping.boot.ai.v2.output.StreamEvent;
+import cn.procsl.ping.boot.ai.v2.output.TimelineEvent;
 import cn.procsl.ping.boot.ai.v2.output.SubmissionAck;
 import jakarta.annotation.PreDestroy;
 import org.springaicommunity.session.turn.ToolConfirmationQuestion;
@@ -56,6 +57,7 @@ public class SessionRuntime {
     private final SessionTurnRunner turnRunner;
     private final InboxAdvisor inbox;
     private final SessionQueries queries;
+    private final SessionEventStreamer streamer;
     private final Function<List<String>, List<String>> fileValidator;
     private final Map<String, SubmissionAck> commandResults = new LinkedHashMap<>(64, 0.75f, true);
 
@@ -70,6 +72,8 @@ public class SessionRuntime {
         this.turnRunner = new SessionTurnRunner(sessions, turns, this.store, environmentLoader);
         this.inbox = turnRunner.inbox();
         this.queries = new SessionQueries(this.store, inbox, this.settings, turns);
+        this.streamer = new SessionEventStreamer(this.store, turnRunner::liveDeltas);
+        this.turnRunner.setWakeupListener(streamer::wakeup);
         this.fileValidator = fileValidator;
     }
 
@@ -140,9 +144,18 @@ public class SessionRuntime {
         }
     }
 
-    public Flux<StreamEvent<?>> stream(String sessionId) {
+    public Flux<TimelineEvent<?>> stream(String sessionId) {
+        return stream(sessionId, null);
+    }
+
+    public Flux<TimelineEvent<?>> stream(String sessionId, String cursor) {
         store.require(sessionId);
-        return turnRunner.stream(sessionId);
+        return streamer.stream(sessionId, cursor);
+    }
+
+    public String latestCursor(String sessionId) {
+        store.require(sessionId);
+        return String.valueOf(store.latestCursor(sessionId));
     }
 
     public HistoryPage history(String sessionId, Cursor cursor, int limit) {
@@ -172,17 +185,12 @@ public class SessionRuntime {
     }
 
     private SubmissionAck submitMessage(String sessionId, Message raw, String commandId) {
-        Message command = validateMessage(raw);
-        boolean busy = isBusy(sessionId);
-        InboxAdvisor.Admission admission = inbox.admit(sessionId, command, busy);
+        Message command = validateMessage(raw.withCommandId(commandId));
+        InboxAdvisor.Admission admission = inbox.admit(sessionId, command, isBusy(sessionId));
         if (admission.enqueued()) {
-            turnRunner.notifyQueueChanged(sessionId, StreamEvent.QUEUE_ENQUEUED, admission.entry().itemId());
             return SubmissionAck.enqueued(commandId, admission.entry().itemId());
         }
-        if (inbox.isPaused(sessionId)) {
-            inbox.setPaused(sessionId, false);
-            turnRunner.notifyQueueChanged(sessionId, StreamEvent.QUEUE_PAUSED, null);
-        }
+        if (inbox.isPaused(sessionId)) inbox.setPaused(sessionId, false);
         String turnId = turnRunner.startMessage(sessionId, command);
         return SubmissionAck.started(commandId, turnId);
     }
@@ -198,7 +206,7 @@ public class SessionRuntime {
         }
         ToolConfirmationQuestion question = ToolConfirmationQuestion.from(pending);
         ToolCallDecisions decisions = toDecisions(question, command.decisions());
-        inbox.setPaused(sessionId, false);
+        if (inbox.isPaused(sessionId)) inbox.setPaused(sessionId, false);
         String turnId = turnRunner.startApproval(sessionId, decisions);
         return SubmissionAck.started(commandId, turnId);
     }
@@ -207,21 +215,21 @@ public class SessionRuntime {
         String reason = command.reason() == null || command.reason().isBlank() ? "用户取消" : command.reason();
         if (command.targetItemId() != null && !command.targetItemId().isBlank()) {
             inbox.remove(sessionId, command.targetItemId());
-            turnRunner.notifyQueueChanged(sessionId, StreamEvent.QUEUE_REMOVED, command.targetItemId());
             return SubmissionAck.applied(commandId);
         }
 
-        inbox.setPaused(sessionId, true);
-        turnRunner.notifyQueueChanged(sessionId, StreamEvent.QUEUE_PAUSED, null);
         TurnStatus status = turns.status(sessionId);
+        String activeRunId = status == null ? null : status.runId();
         if (status != null && status.isParked()) {
             SessionEvent pending = turns.pendingQuestion(sessionId);
             if (pending != null) turns.resume(sessionId, null, pending.getId(), null);
             turns.stop(sessionId, reason);
-            turnRunner.emitStreamEvent(sessionId, null, StreamEvent.CANCELLED, new StreamEvent.ReasonData(reason));
         } else if (status != null && status.isRunning()) {
             turns.stop(sessionId, reason);
-            turnRunner.cancelLocal(sessionId);
+        }
+        inbox.setPaused(sessionId, true);
+        if (status != null && status.isRunning()) {
+            turnRunner.cancelLocal(sessionId, activeRunId);
         }
         return SubmissionAck.applied(commandId);
     }
@@ -235,6 +243,7 @@ public class SessionRuntime {
         if (!command.values().isEmpty() || !command.clear().isEmpty()) {
             store.appendConfig(sessionId, command.values(), command.clear());
         }
+        streamer.wakeup(sessionId);
         return SubmissionAck.applied(commandId);
     }
 

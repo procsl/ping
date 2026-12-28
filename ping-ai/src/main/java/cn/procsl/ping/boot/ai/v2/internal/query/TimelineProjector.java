@@ -4,6 +4,7 @@ import cn.procsl.ping.boot.ai.common.SessionMetadata;
 import cn.procsl.ping.boot.ai.common.ToolErrors;
 import cn.procsl.ping.boot.ai.media.MediaFileService;
 import cn.procsl.ping.boot.ai.v2.command.ToolDecision;
+import cn.procsl.ping.boot.ai.v2.internal.inbox.InboxAdvisor;
 import cn.procsl.ping.boot.ai.v2.internal.store.SessionStore;
 import cn.procsl.ping.boot.ai.v2.output.PendingApproval;
 import cn.procsl.ping.boot.ai.v2.output.SessionState;
@@ -89,6 +90,16 @@ final class TimelineProjector {
                 new TimelineEvent.UsageBody(number(payload.get("prompt_tokens")),
                     number(payload.get("completion_tokens")), number(payload.get("total_tokens"))));
         }
+        if (InboxAdvisor.EVENT_TYPE.equals(type)) {
+            Map<String, Object> payload = event.getPayload();
+            Object reason = payload.get("reason");
+            Object itemId = payload.get("itemId");
+            return new TimelineEvent<>(TimelineEvent.QUEUE_CHANGED, event.getId(), cursor, event.getTimestamp(),
+                new TimelineEvent.QueueBody(queueItems(payload.get("items")),
+                    Boolean.TRUE.equals(payload.get("paused")),
+                    reason == null ? null : reason.toString(),
+                    itemId == null ? null : itemId.toString()));
+        }
         if (SessionStore.CONFIG_TYPE.equals(type)) {
             Object clear = event.getPayload().get("clear");
             List<String> cleared = clear instanceof List<?> list
@@ -132,6 +143,21 @@ final class TimelineProjector {
         return new TimelineEvent<>(viewType, event.getId(), cursor, event.getTimestamp(),
             new TimelineEvent.MessageBody(event.getId(), message.getMessageType().getValue(), message.getText(),
                 reasoning, calls, results, fileIds, interrupted));
+    }
+
+    private static List<SessionState.QueueItem> queueItems(Object raw) {
+        if (!(raw instanceof List<?> list)) return List.of();
+        List<SessionState.QueueItem> items = new ArrayList<>();
+        for (Object entry : list) {
+            if (!(entry instanceof Map<?, ?> map)) continue;
+            Object delivery = map.get("delivery");
+            List<String> files = map.get("fileIds") instanceof List<?> ids
+                ? ids.stream().map(String::valueOf).toList() : List.of();
+            items.add(new SessionState.QueueItem(String.valueOf(map.get("itemId")),
+                map.get("text") == null ? "" : String.valueOf(map.get("text")),
+                delivery == null ? "QUEUE" : delivery.toString(), "QUEUED", files));
+        }
+        return items;
     }
 
     private static Integer number(Object value) {

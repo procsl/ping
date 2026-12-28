@@ -8,6 +8,7 @@ import org.springframework.ai.session.EventFilter;
 import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionEvent;
+import cn.procsl.ping.boot.ai.domain.JpaSessionRepository;
 import org.springframework.ai.session.SessionRepository;
 import org.springframework.ai.session.SessionService;
 import org.springframework.util.StringUtils;
@@ -24,6 +25,7 @@ public final class SessionStore {
     public static final EventType USAGE_TYPE = EventType.of("PING.AI.USAGE");
     public static final EventType CONFIG_TYPE = EventType.of("AI.V2.CONFIG");
     public static final EventType PARTIAL_TYPE = EventType.of("AI.V2.PARTIAL_REPLY");
+    public static final String COMMAND_ID_METADATA = "ping.commandId";
 
     private final SessionService sessions;
     private final SessionRepository repository;
@@ -162,4 +164,41 @@ public final class SessionStore {
             .eventTypes(Set.of(type)).lastN(lastN).build());
     }
 
+
+    public record CursorEvent(long cursor, SessionEvent event) {
+    }
+
+    public List<CursorEvent> eventsAfter(String sessionId, long afterCursor, int limit) {
+        if (repository instanceof JpaSessionRepository jpa) {
+            return jpa.findAfter(sessionId, afterCursor, limit).stream()
+                .map(item -> new CursorEvent(item.seq(), item.event())).toList();
+        }
+        List<SessionEvent> all = sessions.getEvents(sessionId, EventFilter.all());
+        List<CursorEvent> result = new ArrayList<>();
+        for (int i = 0; i < all.size() && result.size() < limit; i++) {
+            if (i + 1L > afterCursor) result.add(new CursorEvent(i + 1L, all.get(i)));
+        }
+        return result;
+    }
+
+    public List<CursorEvent> eventsBefore(String sessionId, Long beforeCursor, int limit) {
+        if (repository instanceof JpaSessionRepository jpa) {
+            return jpa.findBefore(sessionId, beforeCursor, limit).stream()
+                .map(item -> new CursorEvent(item.seq(), item.event())).toList();
+        }
+        List<SessionEvent> all = sessions.getEvents(sessionId, EventFilter.all());
+        List<CursorEvent> result = new ArrayList<>();
+        for (int i = all.size() - 1; i >= 0 && result.size() < limit; i--) {
+            if (beforeCursor == null || i + 1L < beforeCursor) result.add(new CursorEvent(i + 1L, all.get(i)));
+        }
+        java.util.Collections.reverse(result);
+        return result;
+    }
+
+    public long latestCursor(String sessionId) {
+        if (repository instanceof JpaSessionRepository jpa) {
+            return jpa.maxSeq(sessionId);
+        }
+        return sessions.getEvents(sessionId, EventFilter.all()).size();
+    }
 }

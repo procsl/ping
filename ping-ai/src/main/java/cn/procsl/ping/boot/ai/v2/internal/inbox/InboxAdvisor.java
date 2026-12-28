@@ -40,11 +40,16 @@ public final class InboxAdvisor implements StreamAdvisor {
     private final SessionService sessions;
     private final TurnService turns;
     private final Consumer<Queued> onDispatch;
+    private volatile Consumer<String> stateChangedListener = id -> { };
 
     public InboxAdvisor(SessionService sessions, TurnService turns, Consumer<Queued> onDispatch) {
         this.sessions = sessions;
         this.turns = turns;
         this.onDispatch = onDispatch;
+    }
+
+    public void setStateChangedListener(Consumer<String> listener) {
+        this.stateChangedListener = listener == null ? id -> { } : listener;
     }
 
     @Override
@@ -60,9 +65,7 @@ public final class InboxAdvisor implements StreamAdvisor {
     @Override
     public Flux<ChatClientResponse> adviseStream(ChatClientRequest request, StreamAdvisorChain chain) {
         String sessionId = SessionContexts.sessionId(request.context());
-        return chain.nextStream(request)
-            .doOnComplete(() -> dispatchNext(sessionId))
-            .doOnError(error -> dispatchNext(sessionId));
+        return chain.nextStream(request).doOnComplete(() -> dispatchNext(sessionId));
     }
 
     private void dispatchNext(String sessionId) {
@@ -79,9 +82,7 @@ public final class InboxAdvisor implements StreamAdvisor {
     }
 
     public Admission admit(String sessionId, Message command, boolean busy) {
-        if (!busy) {
-            return Admission.pass();
-        }
+        if (!busy) return Admission.pass();
         if (command.delivery() == Delivery.IMMEDIATE) {
             throw new SessionRuntimeException("SESSION_BUSY", "会话正在运行或等待审批: " + sessionId);
         }
@@ -95,7 +96,12 @@ public final class InboxAdvisor implements StreamAdvisor {
     }
 
     public List<SessionState.QueueItem> snapshot(String sessionId) {
-        return list(sessionId).stream().map(Entry::toView).toList();
+        return queueView(sessionId).items();
+    }
+
+    public QueueView queueView(String sessionId) {
+        QueueState state = state(sessions.getEvents(sessionId, LATEST_STATE));
+        return new QueueView(state.items().stream().map(Entry::toView).toList(), state.paused());
     }
 
     public boolean isPaused(String sessionId) {
@@ -103,59 +109,70 @@ public final class InboxAdvisor implements StreamAdvisor {
     }
 
     public void setPaused(String sessionId, boolean paused) {
-        mutate(sessionId, current -> current.paused() == paused
-            ? current : new QueueState(current.items(), paused));
-    }
-
-    public boolean hasQueued(String sessionId) {
-        return !list(sessionId).isEmpty();
+        mutate(sessionId, "PAUSED", null, current -> current.paused() == paused
+            ? new Change(current, null) : new Change(new QueueState(current.items(), paused), null));
     }
 
     public Entry enqueue(String sessionId, String commandId, Message command) {
-        Entry entry = new Entry(UUID.randomUUID().toString(), commandId, command.text(), command.fileIds(),
+        Entry candidate = new Entry(UUID.randomUUID().toString(), commandId, command.text(), command.fileIds(),
             command.delivery(), command.permissionRules());
-        mutate(sessionId, current -> {
+        Entry[] resolved = new Entry[1];
+        mutate(sessionId, "ENQUEUED", null, current -> {
+            if (commandId != null) {
+                for (Entry existing : current.items()) {
+                    if (commandId.equals(existing.commandId())) {
+                        resolved[0] = existing;
+                        return new Change(current, null);
+                    }
+                }
+            }
             List<Entry> items = new ArrayList<>(current.items());
-            items.add(entry);
-            return new QueueState(items, current.paused());
+            items.add(candidate);
+            resolved[0] = candidate;
+            return new Change(new QueueState(items, current.paused()), candidate.itemId());
         });
-        return entry;
+        return resolved[0];
     }
 
-    public Entry takeNext(String sessionId) {
+    private Entry takeNext(String sessionId) {
         List<Entry> head = new ArrayList<>();
-        mutate(sessionId, current -> {
+        mutate(sessionId, "DISPATCHED", null, current -> {
             head.clear();
-            if (current.items().isEmpty()) return current;
+            if (current.items().isEmpty()) return new Change(current, null);
             Entry next = current.items().get(0);
             head.add(next);
-            return new QueueState(current.items().subList(1, current.items().size()), current.paused());
+            return new Change(new QueueState(current.items().subList(1, current.items().size()), current.paused()),
+                next.itemId());
         });
         return head.isEmpty() ? null : head.get(0);
     }
 
     public void remove(String sessionId, String itemId) {
-        removeAll(sessionId, List.of(itemId));
+        removeAll(sessionId, List.of(itemId), "REMOVED");
     }
 
     public void removeAll(String sessionId, List<String> itemIds) {
+        removeAll(sessionId, itemIds, "REMOVED");
+    }
+
+    public void removeAll(String sessionId, List<String> itemIds, String reason) {
         if (itemIds == null || itemIds.isEmpty()) return;
         Set<String> ids = Set.copyOf(itemIds);
-        mutate(sessionId, current -> {
+        mutate(sessionId, reason, null, current -> {
             List<Entry> remaining = current.items().stream()
                 .filter(entry -> !ids.contains(entry.itemId())).toList();
             return remaining.size() == current.items().size()
-                ? current : new QueueState(remaining, current.paused());
+                ? new Change(current, null) : new Change(new QueueState(remaining, current.paused()), null);
         });
     }
 
     public void prepend(String sessionId, List<Entry> entries) {
         if (entries == null || entries.isEmpty()) return;
         Set<String> ids = entries.stream().map(Entry::itemId).collect(Collectors.toSet());
-        mutate(sessionId, current -> {
+        mutate(sessionId, "QUEUED", null, current -> {
             List<Entry> merged = new ArrayList<>(entries);
             current.items().stream().filter(entry -> !ids.contains(entry.itemId())).forEach(merged::add);
-            return new QueueState(merged, current.paused());
+            return new Change(new QueueState(merged, current.paused()), null);
         });
     }
 
@@ -163,17 +180,21 @@ public final class InboxAdvisor implements StreamAdvisor {
         return list(sessionId).stream().filter(entry -> entry.delivery() == Delivery.STEER).toList();
     }
 
-    private QueueState mutate(String sessionId, Function<QueueState, QueueState> change) {
+    private QueueState mutate(String sessionId, String reason, String itemId, Function<QueueState, Change> change) {
         for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             long version = sessions.getEventVersion(sessionId);
             QueueState current = state(sessions.getEvents(sessionId, LATEST_STATE));
-            QueueState next = change.apply(current);
+            Change result = change.apply(current);
+            QueueState next = result.state();
             if (next.equals(current)) return current;
-            SessionEvent event = SessionEvent.builder().sessionId(sessionId).type(EVENT_TYPE)
+            SessionEvent.Builder builder = SessionEvent.builder().sessionId(sessionId).type(EVENT_TYPE)
                 .payload("items", next.items().stream().map(Entry::toMap).toList())
                 .payload("paused", next.paused())
-                .build();
-            if (sessions.appendEvents(sessionId, List.of(event), version)) {
+                .payload("reason", reason == null ? "UPDATED" : reason);
+            String changedItemId = result.itemId() != null ? result.itemId() : itemId;
+            if (changedItemId != null) builder.payload("itemId", changedItemId);
+            if (sessions.appendEvents(sessionId, List.of(builder.build()), version)) {
+                stateChangedListener.accept(sessionId);
                 return next;
             }
         }
@@ -199,7 +220,9 @@ public final class InboxAdvisor implements StreamAdvisor {
                     }
                 }
                 Object delivery = map.get("delivery");
-                items.add(new Entry(String.valueOf(map.get("itemId")), String.valueOf(map.get("commandId")),
+                Object commandId = map.get("commandId");
+                items.add(new Entry(String.valueOf(map.get("itemId")),
+                    commandId == null ? null : String.valueOf(commandId),
                     map.get("text") == null ? "" : String.valueOf(map.get("text")), files,
                     Delivery.parse(delivery == null ? null : String.valueOf(delivery)), rules));
             }
@@ -210,6 +233,15 @@ public final class InboxAdvisor implements StreamAdvisor {
     private record QueueState(List<Entry> items, boolean paused) {
         QueueState {
             items = List.copyOf(items);
+        }
+    }
+
+    private record Change(QueueState state, String itemId) {
+    }
+
+    public record QueueView(List<SessionState.QueueItem> items, boolean paused) {
+        public QueueView {
+            items = items == null ? List.of() : List.copyOf(items);
         }
     }
 

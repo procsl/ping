@@ -1,6 +1,7 @@
 package cn.procsl.ping.boot.ai.config;
 
 import cn.procsl.ping.boot.ai.agent.AgentConfigService;
+import cn.procsl.ping.boot.ai.domain.JpaSessionRepository;
 import cn.procsl.ping.boot.ai.domain.AgentConfig;
 import cn.procsl.ping.boot.ai.domain.ModelConfig;
 import cn.procsl.ping.boot.ai.media.MediaFileService;
@@ -23,6 +24,7 @@ import org.springframework.ai.session.SessionRepository;
 import org.springframework.ai.session.SessionService;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.Bean;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.util.StringUtils;
 
@@ -32,6 +34,13 @@ import java.util.function.BiFunction;
 
 @Configuration(proxyBeanMethods = false)
 public class SessionRuntimeConfiguration {
+
+    @Bean
+    public ApplicationRunner sessionEventTypeBackfillRunner(SessionRepository repository) {
+        return args -> {
+            if (repository instanceof JpaSessionRepository jpa) jpa.backfillEventTypes();
+        };
+    }
 
     @Bean(name = "sessionRuntimeV2")
     public SessionRuntime sessionRuntimeV2(

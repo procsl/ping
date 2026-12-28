@@ -11,7 +11,6 @@ import cn.procsl.ping.boot.ai.v2.output.Cursor;
 import cn.procsl.ping.boot.ai.v2.output.PendingApproval;
 import cn.procsl.ping.boot.ai.v2.output.SessionSnapshot;
 import cn.procsl.ping.boot.ai.v2.output.SessionState;
-import cn.procsl.ping.boot.ai.v2.output.StreamEvent;
 import cn.procsl.ping.boot.ai.v2.output.SubmissionAck;
 import cn.procsl.ping.boot.ai.v2.output.TimelineEvent;
 import org.junit.jupiter.api.DisplayName;
@@ -73,8 +72,7 @@ class SessionRuntimeJpaTest {
 
         SessionSnapshot created = runtime.create(SessionSpec.of("JPA审批"));
         SubmissionAck ack = runtime.submit(created.sessionId(), Command.message(Message.of("跑个命令")));
-        StreamEvent<?> paused = await(created.sessionId(), ack.turnId(), StreamEvent.APPROVAL_REQUIRED);
-        assertEquals(StreamEvent.APPROVAL_REQUIRED, paused.type());
+        await(created.sessionId(), ack.turnId(), "PARKED");
 
         SessionSnapshot parked = runtime.snapshot(created.sessionId());
         assertEquals(SessionState.PARKED, parked.state().type());
@@ -84,7 +82,7 @@ class SessionRuntimeJpaTest {
         SubmissionAck resume = runtime.submit(created.sessionId(), Command.approval(
             new Approval(pending.questionId(), pending.calls().stream()
                 .map(call -> ToolDecision.allow(call.key())).toList())));
-        await(created.sessionId(), resume.turnId(), StreamEvent.DONE);
+        await(created.sessionId(), resume.turnId(), "END_TURN");
 
         List<org.springframework.ai.session.SessionEvent> events = sessions.getEvents(created.sessionId(), EventFilter.all());
         assertTrue(events.stream().anyMatch(e -> TurnEventTypes.QUESTION.equals(e.getType())));
@@ -116,7 +114,7 @@ class SessionRuntimeJpaTest {
         assertTrue(sessions.getEvents(created.sessionId(), EventFilter.all()).stream()
             .anyMatch(e -> e.getType().equals(EventType.of("AI.V2.INBOX"))));
 
-        await(created.sessionId(), first.turnId(), StreamEvent.DONE);
+        await(created.sessionId(), first.turnId(), "END_TURN");
         long drainDeadline = System.nanoTime() + TIMEOUT.toNanos();
         while (System.nanoTime() < drainDeadline) {
             boolean drained = runtime.snapshot(created.sessionId()).state().get(SessionState.QUEUE)
@@ -132,12 +130,16 @@ class SessionRuntimeJpaTest {
             .filter(item -> item.type().equals("AI.V2.INBOX")).count());
     }
 
-    private StreamEvent<?> await(String sessionId, String turnId, String type) {
-        StreamEvent<?> event = runtime.stream(sessionId)
-            .filter(e -> turnId.equals(e.turnId()) && type.equals(e.type()))
+    private TimelineEvent.StatusBody await(String sessionId, String turnId, String expected) {
+        TimelineEvent.StatusBody body = runtime.stream(sessionId)
+            .filter(e -> TimelineEvent.STATUS.equals(e.type()))
+            .map(e -> (TimelineEvent.StatusBody) e.body())
+            .filter(item -> turnId.equals(item.runId()) && !SessionState.RUNNING.equals(item.status()))
+            .filter(item -> "PARKED".equals(expected) ? SessionState.PARKED.equals(item.status())
+                : expected.equals(item.stopReason()))
             .next().block(TIMEOUT);
-        assertNotNull(event, "等待事件超时: " + type);
-        return event;
+        assertNotNull(body, "等待事件超时: " + expected);
+        return body;
     }
 
     private static ChatResponse text(String value) {

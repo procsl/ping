@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.ai.v2.internal.runtime;
 
-import cn.procsl.ping.boot.ai.v2.output.StreamEvent;
+import cn.procsl.ping.boot.ai.v2.output.TimelineEvent;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
@@ -9,39 +9,54 @@ import java.util.concurrent.ConcurrentHashMap;
 
 final class SessionStreams {
 
-    private final Map<String, Sinks.Many<StreamEvent<?>>> hubs = new ConcurrentHashMap<>();
+    private final Map<String, Sinks.Many<TimelineEvent<?>>> deltaHubs = new ConcurrentHashMap<>();
     private final Map<String, Sinks.Empty<Void>> cancellations = new ConcurrentHashMap<>();
 
-    void publish(String sessionId, StreamEvent<?> event) {
-        Sinks.Many<StreamEvent<?>> hub = hubs.computeIfAbsent(sessionId, id -> Sinks.many().replay().limit(256));
+    void publishDelta(String sessionId, TimelineEvent<?> event) {
+        Sinks.Many<TimelineEvent<?>> hub = deltaHub(sessionId);
         synchronized (hub) {
             hub.tryEmitNext(event);
         }
     }
 
-    Flux<StreamEvent<?>> flux(String sessionId) {
-        return hubs.computeIfAbsent(sessionId, id -> Sinks.many().replay().limit(256)).asFlux();
+    Flux<TimelineEvent<?>> deltas(String sessionId) {
+        return deltaHub(sessionId).asFlux();
     }
 
-    Sinks.Empty<Void> newCancellation(String sessionId) {
+    Sinks.Empty<Void> newCancellation(String sessionId, String turnId) {
         Sinks.Empty<Void> sink = Sinks.empty();
-        cancellations.put(sessionId, sink);
+        cancellations.put(key(sessionId, turnId), sink);
         return sink;
     }
 
-    void clearCancellation(String sessionId, Sinks.Empty<Void> sink) {
-        cancellations.remove(sessionId, sink);
+    void clearCancellation(String sessionId, String turnId, Sinks.Empty<Void> sink) {
+        cancellations.remove(key(sessionId, turnId), sink);
     }
 
-    void cancel(String sessionId) {
-        Sinks.Empty<Void> sink = cancellations.get(sessionId);
-        if (sink != null) sink.tryEmitEmpty();
+    void cancel(String sessionId, String turnId) {
+        if (turnId != null) {
+            Sinks.Empty<Void> sink = cancellations.get(key(sessionId, turnId));
+            if (sink != null) sink.tryEmitEmpty();
+            return;
+        }
+        String prefix = sessionId + ":";
+        for (Map.Entry<String, Sinks.Empty<Void>> entry : cancellations.entrySet()) {
+            if (entry.getKey().startsWith(prefix)) entry.getValue().tryEmitEmpty();
+        }
     }
 
     void close() {
         for (Sinks.Empty<Void> sink : cancellations.values()) sink.tryEmitEmpty();
         cancellations.clear();
-        for (Sinks.Many<StreamEvent<?>> hub : hubs.values()) hub.tryEmitComplete();
-        hubs.clear();
+        for (Sinks.Many<TimelineEvent<?>> hub : deltaHubs.values()) hub.tryEmitComplete();
+        deltaHubs.clear();
+    }
+
+    private Sinks.Many<TimelineEvent<?>> deltaHub(String sessionId) {
+        return deltaHubs.computeIfAbsent(sessionId, id -> Sinks.many().multicast().onBackpressureBuffer(256, false));
+    }
+
+    private static String key(String sessionId, String turnId) {
+        return sessionId + ":" + turnId;
     }
 }

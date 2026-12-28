@@ -17,6 +17,9 @@ public record TimelineEvent<T>(String type, String id, String cursor, Instant ti
     public static final String CONFIG_CHANGED = "session.config_changed";
     public static final String USAGE = "llm.usage";
     public static final String ERROR = "llm.error";
+    public static final String QUEUE_CHANGED = "queue.changed";
+    public static final String TEXT_DELTA = "llm.text.delta";
+    public static final String REASONING_DELTA = "llm.reasoning.delta";
 
     public record MessageBody(String messageId, String role, String text, String reasoning,
                               List<ToolCallItem> toolCalls, List<ToolResultItem> toolResults,
@@ -48,6 +51,15 @@ public record TimelineEvent<T>(String type, String id, String cursor, Instant ti
             values = values == null ? Map.of() : Map.copyOf(values);
             clear = clear == null ? List.of() : List.copyOf(clear);
         }
+    }
+
+    public record QueueBody(List<SessionState.QueueItem> items, boolean paused, String reason, String itemId) {
+        public QueueBody {
+            items = items == null ? List.of() : List.copyOf(items);
+        }
+    }
+
+    public record DeltaBody(String text) {
     }
 
     public record ErrorBody(String code, String message) {

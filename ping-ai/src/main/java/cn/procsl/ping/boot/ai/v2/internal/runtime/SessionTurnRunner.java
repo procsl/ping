@@ -10,13 +10,13 @@ import cn.procsl.ping.boot.ai.v2.internal.inbox.InboxAdvisor;
 import cn.procsl.ping.boot.ai.v2.internal.store.SessionStore;
 import cn.procsl.ping.boot.ai.v2.internal.turn.PermissionToolCallback;
 import cn.procsl.ping.boot.ai.v2.internal.turn.SteerAdvisor;
-import cn.procsl.ping.boot.ai.v2.output.SessionState;
-import cn.procsl.ping.boot.ai.v2.output.StreamEvent;
+import cn.procsl.ping.boot.ai.v2.output.TimelineEvent;
 import org.springaicommunity.session.turn.TurnService;
 import org.springaicommunity.session.turn.TurnStatus;
 import org.springaicommunity.session.turn.advisor.TurnAdvisors;
 import org.springaicommunity.session.turn.advisor.TurnStatusAdvisor;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.ChatClientResponse;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.model.tool.ToolCallDecisions;
@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 
 public final class SessionTurnRunner {
 
@@ -48,6 +49,7 @@ public final class SessionTurnRunner {
     private final InboxAdvisor inbox;
     private final BiFunction<String, List<PermissionRule>, RuntimeEnvironment> environmentLoader;
     private final SessionStreams streams = new SessionStreams();
+    private volatile Consumer<String> wakeupListener = id -> { };
 
     public SessionTurnRunner(SessionService sessions, TurnService turns, SessionStore store,
                              BiFunction<String, List<PermissionRule>, RuntimeEnvironment> environmentLoader) {
@@ -58,28 +60,34 @@ public final class SessionTurnRunner {
         this.inbox = new InboxAdvisor(sessions, turns, this::dispatchQueued);
     }
 
+    public void setWakeupListener(Consumer<String> listener) {
+        Consumer<String> target = listener == null ? id -> { } : listener;
+        this.wakeupListener = target;
+        this.inbox.setStateChangedListener(target);
+    }
+
     public InboxAdvisor inbox() {
         return inbox;
     }
 
-    public Flux<StreamEvent<?>> stream(String sessionId) {
-        return streams.flux(sessionId);
+    public Flux<TimelineEvent<?>> liveDeltas(String sessionId) {
+        return streams.deltas(sessionId);
     }
 
     public String startMessage(String sessionId, Message message) {
         String turnId = UUID.randomUUID().toString();
-        launch(sessionId, message.text(), message.fileIds(), message.permissionRules(), null, turnId);
+        launch(sessionId, message.text(), message.fileIds(), message.commandId(), message.permissionRules(), null, turnId);
         return turnId;
     }
 
     public String startApproval(String sessionId, ToolCallDecisions decisions) {
         String turnId = UUID.randomUUID().toString();
-        launch(sessionId, null, List.of(), List.of(), decisions, turnId);
+        launch(sessionId, null, List.of(), null, List.of(), decisions, turnId);
         return turnId;
     }
 
-    public void cancelLocal(String sessionId) {
-        streams.cancel(sessionId);
+    public void cancelLocal(String sessionId, String turnId) {
+        streams.cancel(sessionId, turnId);
     }
 
     public void close() {
@@ -97,47 +105,33 @@ public final class SessionTurnRunner {
             inbox.prepend(sessionId, List.of(queued.entry()));
             return;
         }
-        Message message = queued.message();
-        String turnId = UUID.randomUUID().toString();
-        emitQueueChanged(sessionId, StreamEvent.QUEUE_DISPATCHED, queued.itemId());
-        launch(sessionId, message.text(), message.fileIds(), message.permissionRules(), null, turnId);
+        startMessage(sessionId, queued.message());
     }
 
-    private void launch(String sessionId, String text, List<String> fileIds, List<PermissionRule> extraRules,
-                        ToolCallDecisions decisions, String turnId) {
-        Sinks.Empty<Void> cancellation = streams.newCancellation(sessionId);
+    private void launch(String sessionId, String text, List<String> fileIds, String commandId,
+                        List<PermissionRule> extraRules, ToolCallDecisions decisions, String turnId) {
+        Sinks.Empty<Void> cancellation = streams.newCancellation(sessionId, turnId);
         Thread.startVirtualThread(() -> {
             try {
-                buildStream(sessionId, text, fileIds, extraRules, decisions, turnId, cancellation)
+                buildStream(sessionId, text, fileIds, commandId, extraRules, decisions, turnId, cancellation)
                     .blockLast(TURN_TIMEOUT);
-            } catch (RuntimeException error) {
-                String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
-                streams.publish(sessionId, new StreamEvent<>(StreamEvent.ERROR, sessionId, turnId,
-                    new StreamEvent.ErrorData("TURN_ERROR", message)));
+            } catch (RuntimeException ignored) {
             } finally {
-                streams.clearCancellation(sessionId, cancellation);
+                streams.clearCancellation(sessionId, turnId, cancellation);
+                wakeupListener.accept(sessionId);
             }
         });
     }
 
-    private Flux<org.springframework.ai.chat.client.ChatClientResponse> buildStream(
-            String sessionId, String text, List<String> fileIds, List<PermissionRule> extraRules,
-            ToolCallDecisions decisions, String turnId, Sinks.Empty<Void> cancellation) {
+    private Flux<ChatClientResponse> buildStream(String sessionId, String text, List<String> fileIds,
+                                                 String commandId, List<PermissionRule> extraRules,
+                                                 ToolCallDecisions decisions, String turnId,
+                                                 Sinks.Empty<Void> cancellation) {
         RuntimeEnvironment env = environmentLoader.apply(sessionId, extraRules);
-        TurnStreamAdvisor streamAdvisor = new TurnStreamAdvisor(sessionId, turnId, store, turns, streams);
+        TurnStreamAdvisor streamAdvisor = new TurnStreamAdvisor(sessionId, turnId, store, turns, streams,
+            () -> wakeupListener.accept(sessionId));
         List<ToolCallback> tools = env.tools().stream()
-            .map(tool -> (ToolCallback) new PermissionToolCallback(tool, env.policy(),
-                new PermissionToolCallback.Listener() {
-                    @Override
-                    public void onCall(String name, String arguments) {
-                        streamAdvisor.onToolCall(name, arguments);
-                    }
-
-                    @Override
-                    public void onResult(String name, String output) {
-                        streamAdvisor.onToolResult(name, output);
-                    }
-                }))
+            .map(tool -> (ToolCallback) new PermissionToolCallback(tool, env.policy()))
             .toList();
 
         ToolCallingManager manager = ToolCallingManager.builder()
@@ -151,10 +145,7 @@ public final class SessionTurnRunner {
             id -> inbox.peekSteers(id).stream()
                 .map(entry -> new SteerAdvisor.Steer(entry.itemId(), entry.text(), entry.fileIds()))
                 .toList(),
-            (id, itemIds) -> {
-                inbox.removeAll(id, itemIds);
-                emitQueueChanged(id, StreamEvent.QUEUE_STEERED, null);
-            });
+            (id, itemIds) -> inbox.removeAll(id, itemIds, "STEERED"));
 
         ChatClient chatClient = ChatClient.builder(env.model())
             .defaultSystem(StringUtils.hasText(env.systemPrompt()) ? env.systemPrompt() : DEFAULT_SYSTEM_PROMPT)
@@ -173,25 +164,12 @@ public final class SessionTurnRunner {
         } else {
             Map<String, Object> metadata = new LinkedHashMap<>();
             if (!fileIds.isEmpty()) metadata.put(MediaFileService.FILE_IDS_METADATA, fileIds);
+            if (commandId != null) metadata.put(SessionStore.COMMAND_ID_METADATA, commandId);
             spec.messages(List.of(UserMessage.builder().text(text == null ? "" : text).metadata(metadata).build()));
             spec.advisors(SessionAdvisors.session(sessionId));
         }
         spec.advisors(TurnStatusAdvisor.runId(turnId));
 
         return spec.stream().chatClientResponse().takeUntilOther(cancellation.asMono());
-    }
-
-    private void emitQueueChanged(String sessionId, String reason, String itemId) {
-        List<SessionState.QueueItem> items = inbox.snapshot(sessionId);
-        streams.publish(sessionId, new StreamEvent<>(StreamEvent.QUEUE_CHANGED, sessionId, null,
-            new StreamEvent.QueueData(reason, itemId, items)));
-    }
-
-    public void notifyQueueChanged(String sessionId, String reason, String itemId) {
-        emitQueueChanged(sessionId, reason, itemId);
-    }
-
-    public void emitStreamEvent(String sessionId, String turnId, String type, Object payload) {
-        streams.publish(sessionId, new StreamEvent<>(type, sessionId, turnId, payload));
     }
 }

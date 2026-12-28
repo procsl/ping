@@ -247,8 +247,103 @@ public class JpaSessionRepository implements SessionRepository {
     public List<org.springframework.ai.session.SessionEvent> findEvents(String sessionId, EventFilter filter) {
         Assert.hasText(sessionId, "sessionId must not be null or empty");
         Assert.notNull(filter, "filter must not be null");
+        if (!filter.activeView() && filter.eventTypes() != null && !filter.eventTypes().isEmpty()) {
+            return findByEventTypes(sessionId, filter);
+        }
         List<org.springframework.ai.session.SessionEvent> events = loadEvents(sessionId);
         return filter.apply(events);
+    }
+
+    private List<org.springframework.ai.session.SessionEvent> findByEventTypes(String sessionId, EventFilter filter) {
+        Set<EventType> types = filter.eventTypes();
+        Set<String> names = new HashSet<>();
+        for (EventType type : types) names.add(type.name());
+        boolean pushLimit = filter.messageTypes() == null && !filter.excludeSynthetic()
+            && filter.window() instanceof EventFilter.Window.Last
+            && types.stream().noneMatch(type -> EventType.MESSAGE.equals(type));
+        String jpql = "select e from SessionEvent e where e.sessionId = :sessionId "
+            + "and (e.eventType in :types or e.eventType is null) order by e.seq "
+            + (pushLimit ? "desc" : "asc");
+        jakarta.persistence.TypedQuery<SessionEvent> query = entityManager.createQuery(jpql, SessionEvent.class)
+            .setParameter("sessionId", sessionId)
+            .setParameter("types", names);
+        if (pushLimit) {
+            query.setMaxResults(((EventFilter.Window.Last) filter.window()).n());
+        }
+        List<SessionEvent> entities = query.getResultList();
+        List<org.springframework.ai.session.SessionEvent> events = new ArrayList<>(entities.size());
+        for (SessionEvent entity : entities) {
+            events.add(readEvent(entity.getEventJson()));
+        }
+        if (pushLimit) java.util.Collections.reverse(events);
+        return filter.apply(events);
+    }
+
+    public record SeqEvent(long seq, org.springframework.ai.session.SessionEvent event) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<SeqEvent> findAfter(String sessionId, long afterSeq, int limit) {
+        Assert.hasText(sessionId, "sessionId must not be null or empty");
+        List<SessionEvent> rows = entityManager.createQuery(
+                "select e from SessionEvent e where e.sessionId = :sessionId and e.seq > :afterSeq order by e.seq asc",
+                SessionEvent.class)
+            .setParameter("sessionId", sessionId)
+            .setParameter("afterSeq", afterSeq)
+            .setMaxResults(limit)
+            .getResultList();
+        List<SeqEvent> result = new ArrayList<>(rows.size());
+        for (SessionEvent row : rows) {
+            result.add(new SeqEvent(row.getSeq(), readEvent(row.getEventJson())));
+        }
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public List<SeqEvent> findBefore(String sessionId, Long beforeSeq, int limit) {
+        Assert.hasText(sessionId, "sessionId must not be null or empty");
+        String jpql = "select e from SessionEvent e where e.sessionId = :sessionId"
+            + (beforeSeq != null ? " and e.seq < :beforeSeq" : "") + " order by e.seq desc";
+        jakarta.persistence.TypedQuery<SessionEvent> query = entityManager.createQuery(jpql, SessionEvent.class)
+            .setParameter("sessionId", sessionId)
+            .setMaxResults(limit);
+        if (beforeSeq != null) query.setParameter("beforeSeq", beforeSeq);
+        List<SessionEvent> rows = query.getResultList();
+        List<SeqEvent> result = new ArrayList<>(rows.size());
+        for (SessionEvent row : rows) {
+            result.add(new SeqEvent(row.getSeq(), readEvent(row.getEventJson())));
+        }
+        java.util.Collections.reverse(result);
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public long maxSeq(String sessionId) {
+        Assert.hasText(sessionId, "sessionId must not be null or empty");
+        Long max = entityManager.createQuery(
+                "select max(e.seq) from SessionEvent e where e.sessionId = :sessionId", Long.class)
+            .setParameter("sessionId", sessionId)
+            .getSingleResult();
+        return max == null ? 0L : max;
+    }
+
+    public int backfillEventTypes() {
+        int total = 0;
+        while (true) {
+            List<SessionEvent> batch = entityManager.createQuery(
+                    "select e from SessionEvent e where e.eventType is null order by e.id asc", SessionEvent.class)
+                .setMaxResults(200)
+                .getResultList();
+            if (batch.isEmpty()) break;
+            for (SessionEvent row : batch) {
+                Object type = readMetadata(row.getEventJson()).get("type");
+                if (type != null) row.setEventType(type.toString());
+            }
+            entityManager.flush();
+            total += batch.size();
+            if (batch.size() < 200) break;
+        }
+        return total;
     }
 
     @Override
@@ -308,6 +403,7 @@ public class JpaSessionRepository implements SessionRepository {
         entity.setId(event.getId());
         entity.setSessionId(event.getSessionId());
         entity.setSeq(seq);
+        entity.setEventType(event.getType().name());
         SessionEventCodec.EncodedEvent encoded = eventCodec.encode(event);
         entity.setEventJson(writeJson(new StoredEvent(
             event.getId(), event.getSessionId(), event.getTimestamp(),

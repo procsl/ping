@@ -13,12 +13,10 @@ public final class PermissionToolCallback implements ToolCallback {
 
     private final ToolCallback delegate;
     private final ToolPermissionPolicy policy;
-    private final Listener listener;
 
-    public PermissionToolCallback(ToolCallback delegate, ToolPermissionPolicy policy, Listener listener) {
+    public PermissionToolCallback(ToolCallback delegate, ToolPermissionPolicy policy) {
         this.delegate = delegate;
         this.policy = policy;
-        this.listener = listener;
     }
 
     @Override
@@ -39,19 +37,9 @@ public final class PermissionToolCallback implements ToolCallback {
     @Override
     public String call(String toolInput, ToolContext toolContext) {
         String name = getToolDefinition().name();
-        if (listener != null) listener.onCall(name, toolInput);
         if (policy.effectOf(name, toolInput, getToolMetadata()) == PermissionEffect.DENY) {
-            if (listener != null) listener.onResult(name, DENIED_MESSAGE);
             return DENIED_MESSAGE;
         }
-        String output = toolContext == null ? delegate.call(toolInput) : delegate.call(toolInput, toolContext);
-        if (listener != null) listener.onResult(name, output == null ? "" : output);
-        return output;
-    }
-
-    public interface Listener {
-        void onCall(String name, String arguments);
-
-        void onResult(String name, String output);
+        return toolContext == null ? delegate.call(toolInput) : delegate.call(toolInput, toolContext);
     }
 }
