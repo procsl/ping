@@ -1,0 +1,159 @@
+package cn.procsl.ping.boot.ai.v2.internal.store;
+
+import cn.procsl.ping.boot.ai.common.SessionMetadata;
+import cn.procsl.ping.boot.ai.media.MediaFileService;
+import cn.procsl.ping.boot.ai.v2.SessionRuntimeException;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.session.CreateSessionRequest;
+import org.springframework.ai.session.EventFilter;
+import org.springframework.ai.session.EventType;
+import org.springframework.ai.session.Session;
+import org.springframework.ai.session.SessionEvent;
+import org.springframework.ai.session.SessionRepository;
+import org.springframework.ai.session.SessionService;
+import org.springframework.util.StringUtils;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+public final class SessionStore {
+
+    public static final EventType ERROR_TYPE = EventType.of("PING.AI.ERROR");
+    public static final EventType USAGE_TYPE = EventType.of("PING.AI.USAGE");
+    public static final EventType CONFIG_TYPE = EventType.of("AI.V2.CONFIG");
+
+    private static final Set<EventType> BRANCH_TYPES =
+        Set.of(EventType.MESSAGE, ERROR_TYPE, USAGE_TYPE);
+
+    private final SessionService sessions;
+    private final SessionRepository repository;
+
+    public SessionStore(SessionService sessions, SessionRepository repository) {
+        this.sessions = sessions;
+        this.repository = repository;
+    }
+
+    public Session require(String sessionId) {
+        if (!StringUtils.hasText(sessionId)) {
+            throw new SessionRuntimeException("INVALID_INPUT", "sessionId 不能为空");
+        }
+        Session session = sessions.findById(sessionId);
+        if (session == null) {
+            throw new SessionRuntimeException("SESSION_NOT_FOUND", "会话不存在: " + sessionId);
+        }
+        return session;
+    }
+
+    public String create(String title, Boolean archived, List<SessionEvent> branchEvents) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put(SessionMetadata.AGENT, SessionMetadata.AGENT_VALUE);
+        metadata.put(SessionMetadata.TITLE, StringUtils.hasText(title) ? title.trim() : SessionMetadata.DEFAULT_TITLE);
+        if (Boolean.TRUE.equals(archived)) {
+            metadata.put(SessionMetadata.ARCHIVED, true);
+        }
+        Session created = sessions.create(CreateSessionRequest.builder().metadata(metadata).build());
+        for (SessionEvent event : branchEvents == null ? List.<SessionEvent>of() : branchEvents) {
+            SessionEvent.Builder copy = SessionEvent.builder()
+                .sessionId(created.id()).type(event.getType()).timestamp(event.getTimestamp())
+                .metadata(event.getMetadata());
+            if (event.hasMessage()) {
+                copy.message(event.getMessage());
+            } else {
+                copy.payload(event.getPayload());
+            }
+            sessions.appendEvent(copy.build());
+        }
+        return created.id();
+    }
+
+    public String sourceDefaultTitle(String sourceId) {
+        Session source = require(sourceId);
+        Object title = source.metadata() == null ? null : source.metadata().get(SessionMetadata.TITLE);
+        return (title == null ? SessionMetadata.DEFAULT_TITLE : title.toString()) + " · 分支";
+    }
+
+    public List<SessionEvent> branchPrefix(String sourceId, Integer userMessageIndex) {
+        List<SessionEvent> events = sessions.getEvents(sourceId, EventFilter.builder()
+            .eventTypes(BRANCH_TYPES).build());
+        if (userMessageIndex == null) {
+            return events;
+        }
+        if (userMessageIndex < 0) {
+            throw new SessionRuntimeException("INVALID_INPUT", "userMessageIndex 不能小于 0");
+        }
+        List<SessionEvent> prefix = new ArrayList<>();
+        int index = 0;
+        for (SessionEvent event : events) {
+            if (event.hasMessage() && event.getMessage() instanceof UserMessage) {
+                if (index == userMessageIndex) {
+                    prefix.add(event);
+                    return prefix;
+                }
+                index++;
+            }
+            prefix.add(event);
+        }
+        throw new SessionRuntimeException("MESSAGE_NOT_FOUND", "分支位置的消息不存在: " + userMessageIndex);
+    }
+
+    public void updateMetadata(String sessionId, String title, Boolean archived) {
+        if (title != null && !StringUtils.hasText(title)) {
+            throw new SessionRuntimeException("INVALID_INPUT", "title 不能为空");
+        }
+        if (title == null && archived == null) {
+            return;
+        }
+        Session session = require(sessionId);
+        Map<String, Object> metadata = new LinkedHashMap<>(
+            session.metadata() == null ? Map.of() : session.metadata());
+        if (title != null) {
+            metadata.put(SessionMetadata.TITLE, title.trim());
+        }
+        if (archived != null) {
+            metadata.put(SessionMetadata.ARCHIVED, archived);
+        }
+        repository.save(Session.builder().id(session.id()).createdAt(session.createdAt())
+            .expiresAt(session.expiresAt()).metadata(metadata).build());
+    }
+
+    public void appendError(String sessionId, String code, String message) {
+        sessions.appendEvent(SessionEvent.builder().sessionId(sessionId).type(ERROR_TYPE)
+            .payload("code", code == null ? "TURN_ERROR" : code)
+            .payload("message", message == null ? "" : message).build());
+    }
+
+    public void appendUsage(String sessionId, Map<String, Object> payload) {
+        if (payload != null && !payload.isEmpty()) {
+            sessions.appendEvent(SessionEvent.builder().sessionId(sessionId)
+                .type(USAGE_TYPE).payload(payload).build());
+        }
+    }
+
+    public void appendConfig(String sessionId, Map<String, Object> values, List<String> clear) {
+        sessions.appendEvent(SessionEvent.builder().sessionId(sessionId).type(CONFIG_TYPE)
+            .payload("values", values == null ? Map.of() : values)
+            .payload("clear", clear == null ? List.of() : clear).build());
+    }
+
+    public void appendSteerMessage(String sessionId, String text, List<String> fileIds) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (fileIds != null && !fileIds.isEmpty()) {
+            metadata.put(MediaFileService.FILE_IDS_METADATA, fileIds);
+        }
+        UserMessage message = UserMessage.builder().text(text == null ? "" : text).metadata(metadata).build();
+        sessions.appendEvent(SessionEvent.builder().sessionId(sessionId).message(message).build());
+    }
+
+    public List<SessionEvent> events(String sessionId) {
+        return sessions.getEvents(sessionId, EventFilter.all());
+    }
+
+    public List<SessionEvent> latestOfType(String sessionId, EventType type, int lastN) {
+        return sessions.getEvents(sessionId, EventFilter.builder()
+            .eventTypes(Set.of(type)).lastN(lastN).build());
+    }
+
+}
