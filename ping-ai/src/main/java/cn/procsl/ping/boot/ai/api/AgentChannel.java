@@ -1,32 +1,27 @@
 package cn.procsl.ping.boot.ai.api;
 
-import cn.procsl.ping.boot.ai.api.dto.SessionApiParser;
-import cn.procsl.ping.boot.ai.api.dto.SessionDtos.ChatRequest;
-import cn.procsl.ping.boot.ai.api.dto.SessionDtos.CreateSessionRequest;
-import cn.procsl.ping.boot.ai.api.dto.SessionDtos.MessageOrderRequest;
-import cn.procsl.ping.boot.ai.api.dto.SessionDtos.MessageStatusRequest;
 import cn.procsl.ping.boot.ai.channel.Mapping;
 import cn.procsl.ping.boot.ai.channel.PathVariable;
 import cn.procsl.ping.boot.ai.channel.QueryParam;
-import cn.procsl.ping.boot.ai.session.SessionManager;
-import cn.procsl.ping.boot.ai.session.SessionManager.MessageView;
-import cn.procsl.ping.boot.ai.session.SessionManager.Projection;
-import cn.procsl.ping.boot.ai.session.SessionManager.QueueChange;
-import cn.procsl.ping.boot.ai.session.SessionManager.SessionPage;
-import cn.procsl.ping.boot.ai.session.SessionManager.SessionView;
-import cn.procsl.ping.boot.ai.stream.StreamEvent;
+import cn.procsl.ping.boot.ai.session.SessionRuntime;
+import cn.procsl.ping.boot.ai.session.command.Command;
+import cn.procsl.ping.boot.ai.session.command.Configure;
+import cn.procsl.ping.boot.ai.session.command.SessionSpec;
+import cn.procsl.ping.boot.ai.session.output.Cursor;
+import cn.procsl.ping.boot.ai.session.output.HistoryPage;
+import cn.procsl.ping.boot.ai.session.output.SessionPage;
+import cn.procsl.ping.boot.ai.session.output.SessionSnapshot;
+import cn.procsl.ping.boot.ai.session.output.SubmissionAck;
+import cn.procsl.ping.boot.ai.session.output.TimelineEvent;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
-import tools.jackson.databind.JsonNode;
-
-import java.util.List;
 
 @Component
 public class AgentChannel {
 
-    private final SessionManager sessions;
+    private final SessionRuntime sessions;
 
-    public AgentChannel(SessionManager sessions) {
+    public AgentChannel(SessionRuntime sessions) {
         this.sessions = sessions;
     }
 
@@ -37,20 +32,20 @@ public class AgentChannel {
     }
 
     @Mapping(value = "/v1/ai/sessions", method = "POST")
-    public SessionView createSession(CreateSessionRequest body) {
-        return sessions.create(SessionApiParser.toCreateCommand(body));
+    public SessionSnapshot createSession(SessionSpec body) {
+        return sessions.create(body);
     }
 
     @Mapping("/v1/ai/sessions/{sessionId}")
-    public SessionView findSession(@PathVariable("sessionId") String sessionId,
-                                   @QueryParam("projection") String projection) {
-        return sessions.get(sessionId,
-            "runtime".equals(projection) ? Projection.RUNTIME : Projection.FULL);
+    public SessionSnapshot findSession(@PathVariable("sessionId") String sessionId) {
+        return sessions.snapshot(sessionId);
     }
 
     @Mapping(value = "/v1/ai/sessions/{sessionId}", method = "PUT")
-    public SessionView updateSession(@PathVariable("sessionId") String sessionId, JsonNode body) {
-        return sessions.update(sessionId, SessionApiParser.toUpdateCommand(body));
+    public SessionSnapshot updateSession(@PathVariable("sessionId") String sessionId, Configure body) {
+        Configure command = body == null ? new Configure(null, null, null, null, null) : body;
+        sessions.update(sessionId, command);
+        return sessions.snapshot(sessionId);
     }
 
     @Mapping(value = "/v1/ai/sessions/{sessionId}", method = "DELETE")
@@ -58,36 +53,23 @@ public class AgentChannel {
         sessions.delete(sessionId);
     }
 
-    @Mapping("/v1/ai/sessions/{sessionId}/messages")
-    public List<MessageView> findMessages(@PathVariable("sessionId") String sessionId,
-                                          @QueryParam("view") String view) {
-        return sessions.messages(sessionId, SessionController.messageScope(view));
+    @Mapping("/v1/ai/sessions/{sessionId}/history")
+    public HistoryPage history(@PathVariable("sessionId") String sessionId,
+                               @QueryParam("cursor") String cursor,
+                               @QueryParam(value = "limit", defaultValue = "200") int limit,
+                               @QueryParam(value = "direction", defaultValue = "forward") String direction) {
+        Cursor pageCursor = "backward".equalsIgnoreCase(direction) ? Cursor.backward(cursor) : Cursor.forward(cursor);
+        return sessions.history(sessionId, pageCursor, limit);
     }
 
-    @Mapping(value = "/v1/ai/sessions/{sessionId}/messages", method = "POST")
-    public Flux<StreamEvent> sendMessage(@PathVariable("sessionId") String sessionId,
-                                         ChatRequest request) {
-        return sessions.send(sessionId, SessionApiParser.toSendCommand(request));
+    @Mapping(value = "/v1/ai/sessions/{sessionId}/commands", method = "POST")
+    public SubmissionAck submitCommand(@PathVariable("sessionId") String sessionId, Command command) {
+        return sessions.submit(sessionId, command);
     }
 
-    @Mapping(value = "/v1/ai/sessions/{sessionId}/messages", method = "PATCH")
-    public List<MessageView> reorderMessages(@PathVariable("sessionId") String sessionId,
-                                             MessageOrderRequest body) {
-        return sessions.changeQueue(sessionId,
-            QueueChange.reorder(body == null ? null : body.orderedIds()));
-    }
-
-    @Mapping(value = "/v1/ai/sessions/{sessionId}/messages/{messageId}", method = "PATCH")
-    public List<MessageView> updateMessage(@PathVariable("sessionId") String sessionId,
-                                           @PathVariable("messageId") String messageId,
-                                           MessageStatusRequest body) {
-        return sessions.changeQueue(sessionId,
-            QueueChange.status(messageId, body == null ? null : body.status()));
-    }
-
-    @Mapping(value = "/v1/ai/sessions/{sessionId}/messages/{messageId}", method = "DELETE")
-    public List<MessageView> removeMessage(@PathVariable("sessionId") String sessionId,
-                                           @PathVariable("messageId") String messageId) {
-        return sessions.changeQueue(sessionId, QueueChange.remove(messageId));
+    @Mapping("/v1/ai/sessions/{sessionId}/stream")
+    public Flux<TimelineEvent<?>> stream(@PathVariable("sessionId") String sessionId,
+                                        @QueryParam("cursor") String cursor) {
+        return sessions.stream(sessionId, cursor);
     }
 }

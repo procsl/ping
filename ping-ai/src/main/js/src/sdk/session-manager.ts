@@ -1,36 +1,19 @@
-import {ChannelResponseError, type Channel} from "./channel";
-import {mergeHistory} from "./history";
-import {
-    addToolCall,
-    addUsage,
-    appendDelta,
-    applyToolResult,
-    completeMessage,
-    failMessage,
-    updateMessage,
-} from "./messages";
-import {parseStreamEvent} from "./protocol";
-import {
-    defaultId,
-    frameErrorCode,
-    frameErrorMessage,
-    pendingInboxItems,
-    sameInbox,
-    sessionPath,
-    toDecisionBody,
-} from "./session-state";
+import type {Channel} from "./channel";
+import {projectTimelineEvents, withLiveBubble} from "./history";
+import {parsePendingApproval, parseTimelineEvent} from "./protocol";
+import {sessionPath} from "./session-state";
 import type {SessionApi} from "./session-api";
 import type {
     ChatMessage,
+    CommandBody,
     FileAttachment,
     InboxItem,
-    MessageView,
     PendingApproval,
+    RuntimeSessionSnapshot,
     SessionPage,
     SessionSnapshot,
-    SessionState,
     SessionView,
-    StreamEvent,
+    WireTimelineEvent,
 } from "./types";
 
 export interface SessionManagerOptions {
@@ -44,54 +27,45 @@ export interface SessionManagerOptions {
     now?: () => Date;
 }
 
-type RetryWait = {
-    timer: ReturnType<typeof setTimeout>;
-    done: () => void;
-};
-
 export class SessionManager {
 
     private readonly api: SessionApi;
     private readonly channel: Channel;
-    private readonly pollIntervalMs: number;
     private readonly reconnectIntervalMs: number;
-    private readonly recoveryTimeoutMs: number;
     private readonly ownsChannel: boolean;
-    private readonly idGenerator: () => string;
     private readonly now: () => Date;
-    private messages: ChatMessage[] = [];
+
+    private persistedEvents: WireTimelineEvent[] = [];
+    private readonly seenEventKeys = new Set<string>();
+    private lastCursor: string | null = null;
+    private inbox: InboxItem[] = [];
+    private pendingApproval: PendingApproval | null = null;
+    private live: {turnId: string; text: string; reasoning: string} | null = null;
+    private messagesCache: ChatMessage[] = [];
+
     private loading = false;
     private running = false;
     private reconnecting = false;
-    private canResume = false;
+    private readonly canResume = false;
     private activeRunId: string | null = null;
     private channelState: SessionSnapshot["channelState"] = "connecting";
     private reconnectAttempt = 0;
-    private unsubscribeConnection: (() => void) | null = null;
     private error: string | null = null;
+    private currentSessionId: string | null = null;
     private generation = 0;
     private closed = false;
-    private currentSessionId: string | null = null;
-    private pendingApproval: PendingApproval | null = null;
-    private pendingAssistantId: string | null = null;
-    private queuedSend = false;
-    private readonly unconfirmedUserIds = new Set<string>();
-    private inbox: InboxItem[] = [];
-    private inboxTimer: ReturnType<typeof setTimeout> | null = null;
-    private pollTimer: ReturnType<typeof setTimeout> | null = null;
-    private retryWait: RetryWait | null = null;
-    private inboxMutationSeq = 0;
+    private retryTimer: ReturnType<typeof setTimeout> | null = null;
+    private activeIterator: AsyncIterator<unknown> | null = null;
+    private unsubscribeConnection: (() => void) | null = null;
+
     private snapshot: SessionSnapshot;
     private readonly listeners = new Set<() => void>();
 
     constructor(options: SessionManagerOptions) {
         this.api = options.api;
         this.channel = options.channel;
-        this.pollIntervalMs = options.pollIntervalMs ?? 2000;
         this.reconnectIntervalMs = options.reconnectIntervalMs ?? 1000;
-        this.recoveryTimeoutMs = options.recoveryTimeoutMs ?? 60000;
         this.ownsChannel = options.ownsChannel ?? true;
-        this.idGenerator = options.idGenerator ?? defaultId;
         this.now = options.now ?? (() => new Date());
         this.snapshot = this.build();
         this.unsubscribeConnection = this.channel.onConnectionChange?.((state, attempt) => {
@@ -118,96 +92,28 @@ export class SessionManager {
     }
 
     deleteSession(sessionId: string): Promise<void> {
+        if (sessionId === this.currentSessionId) this.clearSession();
         return this.api.deleteSession(sessionId);
-    }
-
-    async branchFromMessage(messageId: string): Promise<SessionView> {
-        const sessionId = this.currentSessionId;
-        if (!sessionId) {
-            throw new Error("当前没有会话");
-        }
-        const generation = this.generation;
-        const userMessageIndex = this.userMessageIndex(messageId);
-        if (userMessageIndex < 0) {
-            throw new Error("只能从用户消息创建新会话");
-        }
-        const branch = await this.api.createSession({
-            sourceSessionId: sessionId,
-            userMessageIndex,
-        });
-        if (this.isCurrent(sessionId, generation)) {
-            await this.loadSession(branch.id);
-        }
-        return branch;
-    }
-
-    async rewindToMessage(messageId: string): Promise<void> {
-        const sessionId = this.currentSessionId;
-        if (!sessionId) {
-            throw new Error("当前没有会话");
-        }
-        const generation = this.generation;
-        const userMessageIndex = this.userMessageIndex(messageId);
-        if (userMessageIndex < 0) {
-            throw new Error("只能撤销到用户消息");
-        }
-        await this.api.updateSession(sessionId, {userMessageIndex});
-        if (this.isCurrent(sessionId, generation)) {
-            await this.loadSession(sessionId);
-        }
-    }
-
-    private userMessageIndex(messageId: string): number {
-        let index = 0;
-        for (const message of this.messages) {
-            if (message.role !== "user" || this.unconfirmedUserIds.has(message.id)) {
-                continue;
-            }
-            if (message.id === messageId) {
-                return index;
-            }
-            index++;
-        }
-        return -1;
-    }
-
-    state(sessionId: string): Promise<SessionState> {
-        return this.api.state(sessionId);
-    }
-
-    findMessages(sessionId: string): Promise<MessageView[]> {
-        return this.api.findMessages(sessionId);
     }
 
     async loadSession(sessionId: string): Promise<void> {
         const generation = this.reset(sessionId);
         this.loading = true;
         this.emit();
-        let items: MessageView[];
-        let state: SessionState;
         try {
-            [items, state] = await Promise.all([
-                this.api.findMessages(sessionId),
-                this.api.state(sessionId),
-            ]);
+            await this.syncFromServer(sessionId, generation);
         } catch (error) {
-            if (generation === this.generation) {
+            if (this.isCurrent(sessionId, generation)) {
                 this.loading = false;
                 this.error = errorMessage(error);
                 this.emit();
             }
             throw error;
         }
-        if (generation !== this.generation) {
-            return;
-        }
-        this.loading = false;
-        this.applyHistoryAndState(items, state);
-        this.emit();
-        if (this.running) {
-            this.schedulePoll(sessionId, generation);
-        } else {
-            this.ensureInboxTimer();
+        if (this.isCurrent(sessionId, generation)) {
+            this.loading = false;
+            this.emit();
+            void this.runEventStream(sessionId, generation);
         }
     }
 
@@ -216,777 +122,349 @@ export class SessionManager {
         this.emit();
     }
 
-    async chat(sessionId: string, text: string,
-               fileIds: string[] = [], attachments: FileAttachment[] = [],
-               modelFileIds?: string[]): Promise<void> {
-        const modelIds = modelFileIds ?? [];
-        if (!text.trim() && fileIds.length === 0 && modelIds.length === 0) {
+    async chat(sessionId: string, text: string, fileIds: string[] = [],
+               _attachments: FileAttachment[] = [], _modelFileIds?: string[]): Promise<void> {
+        const clean = text ?? "";
+        if (!clean.trim() && fileIds.length === 0) {
             throw new Error("消息内容和附件不能同时为空");
         }
-        const clientMessageId = this.idGenerator();
-        if (this.running || this.reconnecting) {
-            await this.queueOrSteer(sessionId, text, fileIds, modelFileIds, "queue", false, clientMessageId);
-            return;
-        }
-        this.stopTimers();
-        const generation = ++this.generation;
-        this.closed = false;
         this.currentSessionId = sessionId;
-        this.queuedSend = false;
-        this.pendingApproval = null;
-        this.pendingAssistantId = null;
-        this.messages = this.messages.map(message =>
-            message.role === "assistant" && message.status === "running"
-                ? {...message, status: "incomplete"} : message);
-        const assistant = this.newAssistantMessage();
-        const userMessage = this.newUserMessage(text, attachments);
-        this.unconfirmedUserIds.add(userMessage.id);
-        this.messages = [...this.messages, userMessage, assistant];
-        this.pendingAssistantId = assistant.id;
-        this.activeRunId = assistant.id;
-        this.running = true;
-        this.reconnecting = false;
-        this.canResume = false;
-        this.error = null;
-        this.emit();
-        await this.streamInto(
-            generation,
-            sessionId,
-            assistant.id,
-            sessionPath(sessionId, "messages"),
-            {
-                text,
-                client_message_id: clientMessageId,
-                ...(fileIds.length > 0 ? {file_ids: fileIds} : {}),
-                ...(modelIds.length > 0 ? {model_file_ids: modelIds} : {}),
-            },
-        );
-        this.ensureInboxTimer();
+        this.closed = false;
+        await this.submitCommand({
+            type: "message",
+            text: clean,
+            file_ids: fileIds,
+            delivery: "AUTO",
+        });
+    }
+
+    async queueOrSteer(sessionId: string, text: string, fileIds: string[] = [],
+                       _modelFileIds?: string[], mode: "queue" | "steer" = "queue",
+                       _first = false): Promise<void> {
+        this.currentSessionId = sessionId;
+        this.closed = false;
+        await this.submitCommand({
+            type: "message",
+            text,
+            file_ids: fileIds,
+            delivery: mode === "steer" ? "STEER" : "QUEUE",
+        });
     }
 
     async decide(choices: Record<string, boolean>, message = ""): Promise<void> {
         const sessionId = this.currentSessionId;
         const approval = this.pendingApproval;
-        const assistantId = this.pendingAssistantId;
-        if (!sessionId || !approval || !assistantId) {
-            return;
-        }
-        this.stopTimers();
-        const generation = ++this.generation;
-        this.queuedSend = false;
-        this.pendingApproval = null;
-        this.activeRunId = assistantId;
-        this.running = true;
-        this.reconnecting = false;
-        this.canResume = false;
-        this.error = null;
-        this.emit();
-        await this.streamInto(
-            generation,
-            sessionId,
-            assistantId,
-            sessionPath(sessionId, "messages"),
-            {approval: toDecisionBody(approval, choices, message)},
-        );
-        this.ensureInboxTimer();
+        if (!sessionId || !approval) return;
+        const decisions = approval.toolCalls.map(call => {
+            const approved = call.awaitingDecision ? (choices[call.key] ?? true) : true;
+            return {
+                tool_call_id: call.key,
+                approved,
+                message: call.awaitingDecision && !approved ? message : "",
+            };
+        });
+        await this.submitCommand({
+            type: "approval",
+            question_id: approval.questionId,
+            decisions,
+        });
     }
 
     async cancel(): Promise<void> {
         const sessionId = this.currentSessionId;
-        if (!sessionId) {
-            return;
-        }
-        this.stopTimers();
-        const generation = ++this.generation;
-        this.running = false;
-        this.reconnecting = false;
-        this.canResume = false;
-        this.pendingApproval = null;
-        this.pendingAssistantId = null;
-        this.emit();
-        try {
-            await this.channel.open();
-            await this.api.updateSession(sessionId, {cancel: true});
-            if (this.isCurrent(sessionId, generation)) {
-                this.markLastAssistantIncomplete();
-                this.emit();
-            }
-        } catch (error) {
-            if (this.isCurrent(sessionId, generation)) {
-                this.error = errorMessage(error);
-                this.emit();
-                await this.loadSession(sessionId).catch(() => undefined);
-            }
-        }
+        if (!sessionId) return;
+        await this.submitCommand({type: "cancel", reason: "用户取消"});
+    }
+
+    async inboxAction(itemId: string,
+                      action: "remove" | "undo" | "reorder" | "to_queue" | "steer_now"): Promise<InboxItem | undefined> {
+        const sessionId = this.currentSessionId;
+        if (!sessionId) return undefined;
+        if (action !== "remove" && action !== "undo") return undefined;
+        const item = this.inbox.find(entry => entry.id === itemId);
+        await this.submitCommand({type: "cancel", target_item_id: itemId, reason: "移除队列项"});
+        return action === "undo" ? item : undefined;
+    }
+
+    async branchFromMessage(messageId: string): Promise<SessionView> {
+        const sessionId = this.currentSessionId;
+        if (!sessionId) throw new Error("当前没有会话");
+        const index = this.userMessageIndex(messageId);
+        if (index < 0) throw new Error("只能从用户消息创建分支会话");
+        const branch = await this.api.createSession({
+            sourceSessionId: sessionId,
+            userMessageIndex: index,
+        });
+        await this.loadSession(branch.id);
+        return branch;
+    }
+
+    async rewindToMessage(messageId: string): Promise<void> {
+        await this.branchFromMessage(messageId);
     }
 
     async retryConnection(): Promise<void> {
-        this.wakeRetry();
         try {
             await this.channel.open();
-        } catch (error) {
-            if (!this.closed) {
-                this.error = errorMessage(error);
-                this.emit();
+            this.channelState = "connected";
+            this.error = null;
+            if (this.reconnecting && this.currentSessionId) {
+                const generation = this.generation;
+                const sessionId = this.currentSessionId;
+                this.stopEventStream();
+                await this.recoverSession(sessionId, generation);
             }
+        } catch (error) {
+            if (!this.closed) this.error = errorMessage(error);
         }
+        this.emit();
     }
 
     async resumeRun(): Promise<void> {
         const sessionId = this.currentSessionId;
-        if (!sessionId || this.closed) {
-            return;
-        }
-        this.stopTimers();
-        const generation = ++this.generation;
-        await this.recoverAfterDisconnect(
-            generation, sessionId, this.pendingAssistantId,
-            new Error("正在恢复会话回复"),
-        );
+        if (!sessionId || this.closed) return;
+        const generation = this.generation;
+        this.stopEventStream();
+        await this.recoverSession(sessionId, generation);
     }
 
     close(): void {
-        this.stopInboxTimer();
         this.closed = true;
         this.generation++;
         this.stopTimers();
+        this.stopEventStream();
         this.unsubscribeConnection?.();
         this.unsubscribeConnection = null;
-        if (this.ownsChannel) {
-            this.channel.close();
-        }
+        if (this.ownsChannel) this.channel.close();
     }
 
     clearError(): void {
-        if (this.error === null) {
-            return;
-        }
         this.error = null;
         this.emit();
     }
 
-    async refreshInbox(sessionId?: string): Promise<void> {
-        await this.refreshMessagesSnapshot(sessionId ?? this.currentSessionId, false);
-        this.ensureInboxTimer();
+    private async submitCommand(command: CommandBody): Promise<void> {
+        const sessionId = this.currentSessionId;
+        if (!sessionId) throw new Error("当前没有会话");
+        if (this.closed) this.closed = false;
+        try {
+            await this.api.submit(sessionId, command);
+            this.error = null;
+            this.emit();
+        } catch (error) {
+            this.error = errorMessage(error);
+            this.emit();
+            throw error;
+        }
     }
 
-    async queueOrSteer(sessionId: string, text: string,
-                       fileIds: string[], modelFileIds: string[] | undefined,
-                       mode: "queue" | "steer", first = false,
-                       clientMessageId = defaultId()): Promise<void> {
-        this.closed = false;
-        this.currentSessionId = sessionId;
-        this.inboxMutationSeq++;
-        const mutation = this.inboxMutationSeq;
-        await this.channel.open();
-        for await (const frame of this.channel.stream("POST", sessionPath(sessionId, "messages"), {
-            text,
-            client_message_id: clientMessageId,
-            ...(fileIds?.length ? {file_ids: fileIds} : {}),
-            ...(modelFileIds?.length ? {model_file_ids: modelFileIds} : {}),
-            delivery: mode,
-            first: first === true,
-        })) {
-            if (this.closed || this.currentSessionId !== sessionId) {
-                return;
+    private async syncFromServer(sessionId: string, generation: number): Promise<void> {
+        const snapshot = await this.api.snapshot(sessionId);
+        const events: WireTimelineEvent[] = [];
+        let cursor: string | null = null;
+        let lastPageCursor: string | null = null;
+        for (let pageNo = 0; pageNo < 25; pageNo++) {
+            const page = await this.api.history(sessionId, cursor, 200, "forward");
+            for (const item of page.items) {
+                if (item.cursor != null) lastPageCursor = item.cursor;
+                events.push(item);
             }
-            if (frame.headers?.is_final === true) {
-                const status = Number(frame.headers?.status_code ?? 200);
-                if (status >= 400) {
-                    throw new ChannelResponseError(
-                        status, frameErrorMessage(frame.body, status),
-                        frameErrorCode(frame.body));
-                }
-                break;
+            if (!page.has_more || page.items.length === 0) break;
+            cursor = page.last_cursor ?? lastPageCursor;
+            if (!cursor) break;
+        }
+        if (!this.isCurrent(sessionId, generation)) return;
+
+        this.persistedEvents = [];
+        this.seenEventKeys.clear();
+        for (const event of events) this.acceptEvent(event);
+        this.lastCursor = lastPageCursor;
+        this.applySnapshotState(snapshot);
+        this.reconnecting = false;
+        this.reconnectAttempt = 0;
+        this.channelState = "connected";
+        this.recompute();
+    }
+
+    private applySnapshotState(snapshot: RuntimeSessionSnapshot): void {
+        const state = snapshot.state;
+        const items = state.queue?.items ?? [];
+        this.inbox = items.map(entry => ({
+            id: String(entry.item_id ?? entry.id ?? ""),
+            text: String(entry.text ?? ""),
+            delivery: (String(entry.delivery ?? "QUEUE").toLowerCase() === "steer" ? "steer" : "queue") as "queue" | "steer",
+        })).filter(item => item.id !== "");
+        this.pendingApproval = parsePendingApproval(state.pending_approval);
+    }
+
+    private async runEventStream(sessionId: string, generation: number): Promise<void> {
+        if (!this.isCurrent(sessionId, generation)) return;
+        try {
+            const suffix = this.lastCursor ? `?cursor=${encodeURIComponent(this.lastCursor)}` : "";
+            const iterable = this.channel.stream("GET", `${sessionPath(sessionId, "stream")}${suffix}`);
+            const iterator = iterable[Symbol.asyncIterator]() as AsyncIterator<unknown>;
+            this.activeIterator = iterator;
+            while (this.isCurrent(sessionId, generation)) {
+                const next = await iterator.next();
+                if (next.done || !this.isCurrent(sessionId, generation)) break;
+                const frame = next.value as {headers?: Record<string, unknown>; body?: unknown};
+                const headers = frame?.headers ?? {};
+                const statusCode = Number(headers.status_code ?? 200);
+                if (statusCode >= 400) throw new Error(`事件流错误 (${statusCode})`);
+                if (headers.is_final === true) break;
+                const event = parseTimelineEvent(frame?.body);
+                if (event) this.acceptLiveEvent(event);
             }
-            const event = parseStreamEvent(frame.body);
-            if (event?.type === "message.queued" || event?.type === "inbox.changed") {
-                break;
+            if (this.isCurrent(sessionId, generation)) {
+                this.scheduleReconnect(sessionId, generation);
+            }
+        } catch (error) {
+            if (this.isCurrent(sessionId, generation) && !this.closed) {
+                this.error = errorMessage(error);
+                this.scheduleReconnect(sessionId, generation);
             }
         }
-        if (mutation !== this.inboxMutationSeq || this.closed
-                || this.currentSessionId !== sessionId) {
+    }
+
+    private scheduleReconnect(sessionId: string, generation: number): void {
+        if (this.retryTimer || !this.isCurrent(sessionId, generation)) return;
+        this.reconnecting = true;
+        this.reconnectAttempt += 1;
+        this.emit();
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            if (!this.isCurrent(sessionId, generation)) return;
+            void this.recoverSession(sessionId, generation);
+        }, this.reconnectIntervalMs);
+    }
+
+    private async recoverSession(sessionId: string, generation: number): Promise<void> {
+        try {
+            await this.channel.open();
+        } catch {
+            if (this.isCurrent(sessionId, generation)) this.scheduleReconnect(sessionId, generation);
             return;
         }
-        await this.refreshMessagesSnapshot(sessionId, false);
-        this.ensureInboxTimer();
+        try {
+            await this.syncFromServer(sessionId, generation);
+        } catch {
+            if (this.isCurrent(sessionId, generation)) this.scheduleReconnect(sessionId, generation);
+            return;
+        }
+        if (this.isCurrent(sessionId, generation)) {
+            void this.runEventStream(sessionId, generation);
+        }
     }
 
-    async inboxAction(itemId: string,
-                      action: "remove" | "undo" | "reorder" | "to_queue" | "steer_now",
-                      orderedIds?: string[]): Promise<InboxItem | undefined> {
-        const sessionId = this.currentSessionId;
-        if (!sessionId) {
-            return undefined;
+    private acceptLiveEvent(event: WireTimelineEvent): void {
+        const body = event.body ?? {};
+        if (event.type === "llm.text.delta") {
+            const turnId = event.id ?? this.activeRunId ?? "live";
+            const base = this.live && this.live.turnId === turnId
+                ? this.live : {turnId, text: "", reasoning: ""};
+            this.live = {...base, text: base.text + (body.text == null ? "" : String(body.text))};
+            this.recompute();
+            return;
         }
-        const removed = this.inbox.find(item => item.id === itemId);
-        this.inboxMutationSeq++;
-        const mutation = this.inboxMutationSeq;
-        let items: MessageView[];
-        switch (action) {
-            case "reorder":
-                items = await this.api.reorderMessages(sessionId, orderedIds ?? []);
-                break;
-            case "to_queue":
-                items = await this.api.updateMessageStatus(sessionId, itemId, "queued");
-                break;
-            case "steer_now":
-                items = await this.api.updateMessageStatus(sessionId, itemId, "steer");
-                break;
-            case "remove":
-            case "undo":
-                items = await this.api.removeMessage(sessionId, itemId);
-                break;
-            default:
-                throw new Error(`不支持的队列操作: ${action}`);
+        if (event.type === "llm.reasoning.delta") {
+            const turnId = event.id ?? this.activeRunId ?? "live";
+            const base = this.live && this.live.turnId === turnId
+                ? this.live : {turnId, text: "", reasoning: ""};
+            this.live = {...base, reasoning: base.reasoning + (body.text == null ? "" : String(body.text))};
+            this.recompute();
+            return;
         }
-        if (this.currentSessionId !== sessionId || this.closed
-                || mutation !== this.inboxMutationSeq) {
-            return undefined;
+        if (event.type === "queue.changed") {
+            this.inbox = projectInboxFromEvent(event);
+        } else if (event.type === "approval.requested") {
+            this.pendingApproval = parsePendingApproval(body);
+        } else if (event.type === "approval.decided") {
+            this.pendingApproval = null;
         }
-        this.inbox = pendingInboxItems(items);
-        if (!this.running) {
-            this.messages = mergeHistory(items, this.now);
+        this.acceptEvent(event);
+        if (event.type === "message.assistant") {
+            this.live = null;
         }
+        if (event.type === "session.status") {
+            this.live = null;
+            if (body.status !== "PARKED") this.pendingApproval = null;
+        }
+        this.recompute();
+    }
+
+    private acceptEvent(event: WireTimelineEvent): void {
+        const key = event.id ?? event.cursor ?? `${event.type}:${this.persistedEvents.length}`;
+        if (this.seenEventKeys.has(key)) return;
+        this.seenEventKeys.add(key);
+        this.persistedEvents.push(event);
+        this.persistedEvents.sort((left, right) =>
+            (Number(left.cursor ?? 0)) - (Number(right.cursor ?? 0)));
+        if (event.cursor != null) {
+            if (this.lastCursor == null || Number(event.cursor) > Number(this.lastCursor)) {
+                this.lastCursor = event.cursor;
+            }
+        }
+    }
+
+    private recompute(): void {
+        const view = projectTimelineEvents(this.persistedEvents, this.now);
+        this.messagesCache = withLiveBubble(view.messages, this.live, this.now);
+        this.running = view.running;
+        this.activeRunId = view.activeRunId;
         this.emit();
-        this.ensureInboxTimer();
-        return action === "undo" ? removed : undefined;
     }
 
     private reset(sessionId: string | null): number {
         this.stopTimers();
-        this.stopInboxTimer();
-        this.inbox = [];
+        this.stopEventStream();
         this.generation++;
         this.currentSessionId = sessionId;
-        this.messages = [];
-        this.loading = false;
+        this.persistedEvents = [];
+        this.seenEventKeys.clear();
+        this.lastCursor = null;
+        this.inbox = [];
+        this.pendingApproval = null;
+        this.live = null;
+        this.messagesCache = [];
+        this.activeRunId = null;
         this.running = false;
         this.reconnecting = false;
-        this.canResume = false;
-        this.activeRunId = null;
+        this.reconnectAttempt = 0;
+        this.loading = false;
         this.error = null;
-        this.pendingApproval = null;
-        this.pendingAssistantId = null;
-        this.queuedSend = false;
-        this.unconfirmedUserIds.clear();
+        this.closed = false;
         return this.generation;
     }
 
     private stopTimers(): void {
-        this.stopPolling();
-        this.wakeRetry();
-    }
-
-    private wakeRetry(): void {
-        if (this.retryWait) {
-            clearTimeout(this.retryWait.timer);
-            const done = this.retryWait.done;
-            this.retryWait = null;
-            done();
+        if (this.retryTimer) {
+            clearTimeout(this.retryTimer);
+            this.retryTimer = null;
         }
     }
 
-    private stopPolling(): void {
-        if (this.pollTimer !== null) {
-            clearTimeout(this.pollTimer);
-            this.pollTimer = null;
+    private stopEventStream(): void {
+        const iterator = this.activeIterator;
+        this.activeIterator = null;
+        if (iterator && typeof iterator.return === "function") {
+            void Promise.resolve(iterator.return()).catch(() => undefined);
         }
     }
 
-    private waitRetry(): Promise<void> {
-        return new Promise<void>(resolve => {
-            const timer = setTimeout(() => {
-                if (this.retryWait?.timer === timer) {
-                    this.retryWait = null;
-                }
-                resolve();
-            }, this.reconnectIntervalMs);
-            this.retryWait = {timer, done: resolve};
-        });
-    }
-
-    private schedulePoll(sessionId: string, generation: number): void {
-        this.stopPolling();
-        this.pollTimer = setTimeout(() => {
-            this.pollTimer = null;
-            void this.pollState(sessionId, generation);
-        }, this.pollIntervalMs);
-    }
-
-    private async pollState(sessionId: string, generation: number): Promise<void> {
-        if (!this.isCurrent(sessionId, generation)) {
-            return;
-        }
-        try {
-            const state = await this.api.state(sessionId);
-            if (!this.isCurrent(sessionId, generation)) {
-                return;
-            }
-            if (state.status === "RUNNING") {
-                await this.refreshMessagesSnapshot(sessionId, this.reconnecting);
-                if (!this.isCurrent(sessionId, generation)) {
-                    return;
-                }
-                this.schedulePoll(sessionId, generation);
-                return;
-            }
-            const items = await this.api.findMessages(sessionId);
-            if (!this.isCurrent(sessionId, generation)) {
-                return;
-            }
-            this.applyHistoryAndState(items, state);
-            this.reconnecting = false;
-            this.canResume = false;
-            this.emit();
-            this.ensureInboxTimer();
-        } catch (error) {
-            if (!this.isCurrent(sessionId, generation)) {
-                return;
-            }
-            this.error = errorMessage(error);
-            this.schedulePoll(sessionId, generation);
-            this.emit();
-        }
+    private userMessageIndex(messageId: string): number {
+        const users = this.getSnapshot().messages.filter(m => m.role === "user");
+        return users.findIndex(m => m.id === messageId);
     }
 
     private isCurrent(sessionId: string, generation: number): boolean {
-        return !this.closed
-            && generation === this.generation
-            && this.currentSessionId === sessionId;
-    }
-
-    private async streamInto(generation: number,
-                             sessionId: string,
-                             assistantId: string,
-                             path: string,
-                             body: unknown): Promise<void> {
-        try {
-            await this.channel.open();
-        } catch (error) {
-            await this.recoverAfterDisconnect(generation, sessionId, assistantId, error);
-            return;
-        }
-        if (generation !== this.generation) {
-            return;
-        }
-        try {
-            await this.consumeStream(generation, assistantId, path, body);
-            if (generation !== this.generation) {
-                return;
-            }
-            if (this.queuedSend) {
-                await this.applyQueuedSendResult(sessionId, generation);
-                return;
-            }
-            this.finishStream(assistantId);
-            this.running = false;
-            this.reconnecting = false;
-            this.canResume = false;
-            this.emit();
-            this.ensureInboxTimer();
-        } catch (error) {
-            if (generation !== this.generation) {
-                return;
-            }
-            if (error instanceof ChannelResponseError) {
-                this.failStream(generation, assistantId, error);
-                return;
-            }
-            await this.recoverAfterDisconnect(generation, sessionId, assistantId, error);
-        }
-    }
-
-    private async applyQueuedSendResult(sessionId: string, generation: number): Promise<void> {
-        try {
-            const [items, state] = await Promise.all([
-                this.api.findMessages(sessionId),
-                this.api.state(sessionId),
-            ]);
-            if (!this.isCurrent(sessionId, generation)) {
-                return;
-            }
-            this.applyHistoryAndState(items, state);
-            this.unconfirmedUserIds.clear();
-            this.emit();
-        } catch {
-            if (!this.isCurrent(sessionId, generation)) {
-                return;
-            }
-            this.messages = failMessage(this.messages, this.pendingAssistantId ?? "");
-            this.pendingAssistantId = null;
-            this.running = false;
-            this.reconnecting = false;
-            this.emit();
-        }
-        if (this.running) {
-            this.schedulePoll(sessionId, generation);
-        } else {
-            this.ensureInboxTimer();
-        }
-    }
-
-    private async recoverAfterDisconnect(generation: number,
-                                         sessionId: string,
-                                         assistantId: string | null,
-                                         cause: unknown): Promise<void> {
-        const deadline = Date.now() + this.recoveryTimeoutMs;
-        this.reconnecting = true;
-        this.running = true;
-        this.error = null;
-        this.markLastAssistantRunning();
-        this.emit();
-
-        while (this.isCurrent(sessionId, generation)) {
-            try {
-                await this.channel.open();
-            } catch {
-            }
-            if (!this.isCurrent(sessionId, generation)) {
-                return;
-            }
-            try {
-                const [items, state] = await Promise.all([
-                    this.api.findMessages(sessionId),
-                    this.api.state(sessionId),
-                ]);
-                if (!this.isCurrent(sessionId, generation)) {
-                    return;
-                }
-                this.applyHistoryAndState(items, state);
-                if (state.status !== "RUNNING") {
-                    this.reconnecting = false;
-                    this.running = false;
-                    this.canResume = false;
-                    if (!this.pendingApproval) {
-                        this.pendingAssistantId = null;
-                    }
-                }
-                this.emit();
-                if (state.status !== "RUNNING") {
-                    this.ensureInboxTimer();
-                    return;
-                }
-            } catch (queryError) {
-                if (queryError instanceof ChannelResponseError
-                        && queryError.statusCode >= 400 && queryError.statusCode < 500
-                        && queryError.statusCode !== 409) {
-                    this.failStream(generation, assistantId ?? "", queryError);
-                    return;
-                }
-            }
-            if (Date.now() >= deadline) {
-                this.failStream(generation, assistantId ?? "",
-                    cause instanceof Error ? cause : new Error("会话恢复超时"), true);
-                return;
-            }
-            await this.waitRetry();
-        }
-    }
-
-    private applyHistoryAndState(items: MessageView[], state: SessionState): void {
-        this.messages = mergeHistory(items, this.now);
-        this.inbox = pendingInboxItems(items);
-        this.unconfirmedUserIds.clear();
-        this.pendingApproval = state.pendingApproval ?? null;
-        if (this.pendingApproval) {
-            this.preparePendingApproval();
-            this.running = false;
-        } else if (state.status === "RUNNING") {
-            this.running = true;
-            this.markLastAssistantRunning();
-        } else {
-            this.running = false;
-            this.pendingAssistantId = null;
-        }
-        if (!this.pendingApproval && state.stopReason === "ERROR"
-                && this.messages.at(-1)?.role !== "error") {
-            this.messages = [
-                ...this.messages,
-                this.newErrorMessage("上一轮回复失败，未收到模型响应。"),
-            ];
-        }
-    }
-
-    private async consumeStream(generation: number,
-                                assistantId: string,
-                                path: string,
-                                body: unknown): Promise<void> {
-        for await (const frame of this.channel.stream("POST", path, body)) {
-            if (generation !== this.generation) {
-                return;
-            }
-            if (frame.headers?.is_final === true) {
-                const status = Number(frame.headers?.status_code ?? 200);
-                if (status >= 400) {
-                    throw new ChannelResponseError(
-                        status,
-                        frameErrorMessage(frame.body, status),
-                        frameErrorCode(frame.body),
-                    );
-                }
-                this.unconfirmedUserIds.clear();
-                return;
-            }
-            const event = parseStreamEvent(frame.body);
-            if (event) {
-                this.accept(assistantId, event);
-            }
-        }
-    }
-
-    private finishStream(assistantId: string): void {
-        if (this.pendingApproval) {
-            return;
-        }
-        this.messages = updateMessage(this.messages, assistantId, message =>
-            message.status === "running" ? {...message, status: "complete"} : message);
-        this.pendingAssistantId = null;
-    }
-
-    private failStream(generation: number,
-                       assistantId: string,
-                       error: unknown,
-                       resumable = false): void {
-        if (generation !== this.generation) {
-            return;
-        }
-        const failedMessages = failMessage(this.messages, assistantId);
-        const nextMessages = !resumable && error instanceof ChannelResponseError
-            ? failedMessages.filter(message => !this.unconfirmedUserIds.has(message.id))
-            : failedMessages;
-        this.messages = [
-            ...nextMessages,
-            this.newErrorMessage(errorMessage(error)),
-        ];
-        if (!resumable || error instanceof ChannelResponseError) {
-            this.unconfirmedUserIds.clear();
-        }
-        this.running = false;
-        this.reconnecting = false;
-        this.canResume = resumable;
-        this.pendingApproval = null;
-        this.pendingAssistantId = null;
-        this.error = null;
-        this.emit();
-    }
-
-    private accept(assistantId: string, event: StreamEvent): void {
-        switch (event.type) {
-            case "llm.text.delta":
-                this.apply(appendDelta(this.messages, assistantId, "text", event.text));
-                break;
-            case "llm.reasoning.delta":
-                this.apply(appendDelta(this.messages, assistantId, "reasoning", event.text));
-                break;
-            case "llm.tool_call":
-                this.apply(addToolCall(this.messages, assistantId, event.toolCall));
-                break;
-            case "llm.tool_result":
-                this.apply(applyToolResult(this.messages, assistantId, event.toolResult));
-                break;
-            case "llm.usage":
-                this.apply(addUsage(this.messages, assistantId, event.usage));
-                break;
-            case "llm.approval_required":
-                this.pendingApproval = event.approval;
-                this.pendingAssistantId = assistantId;
-                this.emit();
-                break;
-            case "llm.done":
-                this.apply(completeMessage(
-                    this.messages, assistantId, event.reason, event.usage, this.now()));
-                break;
-            case "llm.error":
-                this.messages = [
-                    ...failMessage(this.messages, assistantId),
-                    this.newErrorMessage(event.message),
-                ];
-                this.emit();
-                break;
-            case "message.queued":
-                this.queuedSend = true;
-                break;
-            case "inbox.changed":
-                void this.refreshMessagesSnapshot(this.currentSessionId, false);
-                break;
-            case "inbox.steered": {
-                const item = event.item;
-                const localId = `steer-${item.id}`;
-                this.inbox = this.inbox.filter(entry => entry.id !== item.id);
-                if (!this.messages.some(message => message.id === localId)) {
-                    const userMessage: ChatMessage = {
-                        id: localId,
-                        role: "user",
-                        text: item.text,
-                        reasoning: "",
-                        tools: [],
-                        parts: item.text ? [{type: "text", text: item.text}] : [],
-                        attachments: item.attachments,
-                        status: "complete",
-                        createdAt: item.createdAt ? new Date(item.createdAt) : this.now(),
-                    };
-                    const idx = this.messages.findIndex(message => message.id === assistantId);
-                    this.messages = idx >= 0
-                        ? [...this.messages.slice(0, idx), userMessage, ...this.messages.slice(idx)]
-                        : [...this.messages, userMessage];
-                }
-                this.emit();
-                break;
-            }
-            default:
-                break;
-        }
-    }
-
-    private apply(messages: ChatMessage[]): void {
-        this.messages = messages;
-        this.emit();
-    }
-
-    private preparePendingApproval(): void {
-        const last = this.messages.at(-1);
-        if (last?.role === "assistant") {
-            this.messages = [...this.messages.slice(0, -1), {...last, status: "running"}];
-            this.pendingAssistantId = last.id;
-            return;
-        }
-        const assistant = this.newAssistantMessage();
-        this.messages = [...this.messages, assistant];
-        this.pendingAssistantId = assistant.id;
-    }
-
-    private markLastAssistantRunning(): void {
-        const last = this.messages.at(-1);
-        if (last?.role === "assistant") {
-            this.messages = [...this.messages.slice(0, -1), {...last, status: "running"}];
-        }
-    }
-
-    private markLastAssistantIncomplete(): void {
-        const last = this.messages.at(-1);
-        if (last?.role === "assistant" && last.status === "running") {
-            this.messages = [...this.messages.slice(0, -1), {...last, status: "incomplete"}];
-        }
-    }
-
-    private async refreshMessagesSnapshot(sessionId: string | null,
-                                          includeMessages: boolean): Promise<void> {
-        if (!sessionId || this.closed) {
-            return;
-        }
-        const mutation = this.inboxMutationSeq;
-        try {
-            const items = includeMessages
-                ? await this.api.findMessages(sessionId)
-                : await this.api.findMessages(sessionId, "pending");
-            if (this.currentSessionId !== sessionId || this.closed
-                    || mutation !== this.inboxMutationSeq) {
-                return;
-            }
-            const nextInbox = pendingInboxItems(items);
-            const inboxChanged = !sameInbox(this.inbox, nextInbox);
-            this.inbox = nextInbox;
-            if (includeMessages && (this.reconnecting || !this.running)) {
-                this.messages = mergeHistory(items, this.now);
-            }
-            if (inboxChanged || includeMessages) {
-                this.emit();
-            }
-        } catch {
-        }
-        this.ensureInboxTimer();
-    }
-
-    private ensureInboxTimer(): void {
-        if (this.inboxTimer !== null) {
-            clearTimeout(this.inboxTimer);
-            this.inboxTimer = null;
-        }
-        if (this.closed || !this.currentSessionId || this.running
-                || !this.inbox.some(item => item.delivery === "queue")) {
-            return;
-        }
-        const sessionId = this.currentSessionId;
-        const generation = this.generation;
-        this.inboxTimer = setTimeout(() => {
-            this.inboxTimer = null;
-            void Promise.all([
-                this.api.findMessages(sessionId),
-                this.api.state(sessionId),
-            ]).then(([items, state]) => {
-                if (!this.isCurrent(sessionId, generation)) {
-                    return;
-                }
-                if (state.status === "RUNNING") {
-                    this.running = true;
-                    this.schedulePoll(sessionId, generation);
-                } else {
-                    this.applyHistoryAndState(items, state);
-                    this.emit();
-                }
-                this.ensureInboxTimer();
-            }).catch(() => this.ensureInboxTimer());
-        }, 1500);
-    }
-
-    private stopInboxTimer(): void {
-        if (this.inboxTimer !== null) {
-            clearTimeout(this.inboxTimer);
-            this.inboxTimer = null;
-        }
-    }
-
-    private newUserMessage(text: string, attachments: FileAttachment[] = []): ChatMessage {
-        return {
-            id: this.idGenerator(),
-            role: "user",
-            text,
-            reasoning: "",
-            tools: [],
-            parts: text ? [{type: "text", text}] : [],
-            attachments: attachments.length > 0 ? [...attachments] : undefined,
-            status: "complete",
-            createdAt: this.now(),
-        };
-    }
-
-    private newAssistantMessage(): ChatMessage {
-        return {
-            id: this.idGenerator(),
-            role: "assistant",
-            text: "",
-            reasoning: "",
-            tools: [],
-            parts: [],
-            status: "running",
-            createdAt: this.now(),
-        };
-    }
-
-    private newErrorMessage(text: string): ChatMessage {
-        return {
-            id: this.idGenerator(),
-            role: "error",
-            text,
-            reasoning: "",
-            tools: [],
-            parts: [],
-            status: "incomplete",
-            createdAt: this.now(),
-        };
-    }
-
-    private emit(): void {
-        this.snapshot = this.build();
-        this.listeners.forEach(listener => listener());
+        return !this.closed && this.currentSessionId === sessionId && this.generation === generation;
     }
 
     private build(): SessionSnapshot {
         return {
             sessionId: this.currentSessionId,
             inbox: this.inbox,
-            messages: this.messages,
+            messages: this.messagesCache,
             loading: this.loading,
             running: this.running,
             reconnecting: this.reconnecting,
@@ -998,13 +476,36 @@ export class SessionManager {
             pendingApproval: this.pendingApproval,
         };
     }
+
+    private emit(): void {
+        this.snapshot = this.build();
+        for (const listener of this.listeners) listener();
+    }
+}
+
+function projectInboxFromEvent(event: WireTimelineEvent): InboxItem[] {
+    const raw = event.body?.items;
+    if (!Array.isArray(raw)) return [];
+    const items: InboxItem[] = [];
+    for (const entry of raw) {
+        if (!entry || typeof entry !== "object") continue;
+        const map = entry as Record<string, unknown>;
+        const id = map.item_id == null ? "" : String(map.item_id);
+        if (!id) continue;
+        items.push({
+            id,
+            text: map.text == null ? "" : String(map.text),
+            delivery: String(map.delivery ?? "QUEUE").toUpperCase() === "STEER" ? "steer" : "queue",
+        });
+    }
+    return items;
+}
+
+function errorMessage(error: unknown): string {
+    if (error instanceof Error) return error.message;
+    return String(error);
 }
 
 export function createSessionManager(options: SessionManagerOptions): SessionManager {
     return new SessionManager(options);
 }
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
-

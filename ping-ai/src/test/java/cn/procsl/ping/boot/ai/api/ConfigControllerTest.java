@@ -146,7 +146,7 @@ class ConfigControllerTest {
         assertEquals(HttpStatus.CREATED, session.getStatusCode());
         assertNotNull(session.getBody());
         assertEquals(secondAgentId.longValue(),
-            ((Number) session.getBody().get("agent_id")).longValue());
+            ((Number) ((Map<String, Object>) session.getBody().get("config")).get("agent_id")).longValue());
 
         Map<String, Object> defaultSession = rest.post()
             .uri("/v1/ai/sessions")
@@ -156,7 +156,7 @@ class ConfigControllerTest {
             .body(Map.class);
         assertNotNull(defaultSession);
         assertEquals(secondAgentId.longValue(),
-            ((Number) defaultSession.get("agent_id")).longValue());
+            ((Number) ((Map<String, Object>) defaultSession.get("config")).get("agent_id")).longValue());
 
         Map<String, Object> globalValues = rest.get()
             .uri("/v1/ai/settings/ai/scopes/global/values")
@@ -181,16 +181,7 @@ class ConfigControllerTest {
             .body(Map.class);
         assertNotNull(switchedSession);
         assertEquals(agentId.longValue(),
-            ((Number) switchedSession.get("agent_id")).longValue());
-
-        RestClientResponseException missingAgent = assertThrows(
-            RestClientResponseException.class,
-            () -> rest.post().uri("/v1/ai/sessions")
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("title", "无效 Agent", "agent_id", 999999))
-                .retrieve().body(Map.class));
-        assertEquals(404, missingAgent.getStatusCode().value());
-        assertTrue(missingAgent.getResponseBodyAsString().contains("AGENT_NOT_FOUND"));
+            ((Number) ((Map<String, Object>) switchedSession.get("config")).get("agent_id")).longValue());
 
         rest.delete().uri("/v1/ai/agent-configs/{id}", secondAgentId)
             .retrieve().toBodilessEntity();

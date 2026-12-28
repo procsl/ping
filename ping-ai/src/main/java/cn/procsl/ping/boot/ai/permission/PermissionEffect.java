@@ -1,5 +1,8 @@
 package cn.procsl.ping.boot.ai.permission;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonValue;
+
 import java.util.Locale;
 
 /** 工具权限动作：直接允许、询问用户、直接拒绝。 */
@@ -9,6 +12,7 @@ public enum PermissionEffect {
     ASK,
     DENY;
 
+    @JsonCreator
     public static PermissionEffect parse(String value) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException("effect 不能为空");
@@ -22,6 +26,7 @@ public enum PermissionEffect {
         };
     }
 
+    @JsonValue
     public String value() {
         return name().toLowerCase(java.util.Locale.ROOT);
     }

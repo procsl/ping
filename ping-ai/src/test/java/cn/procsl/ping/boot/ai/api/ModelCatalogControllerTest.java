@@ -160,41 +160,45 @@ class ModelCatalogControllerTest {
             .body(Map.of("title", "模型覆盖测试"))
             .retrieve().body(Map.class);
         assertNotNull(session);
-        String sessionId = String.valueOf(session.get("id"));
+        String sessionId = String.valueOf(session.get("session_id"));
 
         Map<String, Object> updated = rest.put()
             .uri("/v1/ai/sessions/{id}", sessionId)
-            .body(Map.of(
-                "model_id", configId,
-                "model_name", "nvidia/nemotron-3.5-super-vl",
-                "reasoning_effort", "xhigh"))
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("values", Map.of(
+                "model.default_ref", Map.of("config_id", configId, "model_name", "nvidia/nemotron-3.5-super-vl"),
+                "runtime.reasoning_effort", "xhigh")))
             .retrieve().body(Map.class);
         assertNotNull(updated);
-        assertEquals(configId.intValue(), ((Number) updated.get("model_id")).intValue());
-        assertEquals("nvidia/nemotron-3.5-super-vl", updated.get("model_name"));
-        assertEquals("xhigh", updated.get("reasoning_effort"));
+        Map<String, Object> updatedCfg = (Map<String, Object>) updated.get("config");
+        assertEquals(configId.intValue(), ((Number) updatedCfg.get("model_id")).intValue());
+        assertEquals("nvidia/nemotron-3.5-super-vl", updatedCfg.get("model_name"));
+        assertEquals("xhigh", updatedCfg.get("reasoning_effort"));
 
         Map<String, Object> maxUpdated = rest.put()
             .uri("/v1/ai/sessions/{id}", sessionId)
-            .body(Map.of("model_id", configId, "reasoning_effort", "max"))
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("values", Map.of(
+                "model.default_ref", Map.of("config_id", configId),
+                "runtime.reasoning_effort", "max")))
             .retrieve().body(Map.class);
         assertNotNull(maxUpdated);
-        assertEquals("max", maxUpdated.get("reasoning_effort"));
+        assertEquals("max", ((Map<String, Object>) maxUpdated.get("config")).get("reasoning_effort"));
 
         RestClientResponseException badEffort = assertThrows(RestClientResponseException.class,
             () -> rest.put().uri("/v1/ai/sessions/{id}", sessionId)
-                .body(Map.of("model_id", configId, "reasoning_effort", "ultra"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("values", Map.of("runtime.reasoning_effort", "ultra")))
                 .retrieve().toBodilessEntity());
         assertEquals(HttpStatus.BAD_REQUEST, badEffort.getStatusCode());
 
         Map<String, Object> cleared = rest.put()
             .uri("/v1/ai/sessions/{id}", sessionId)
-            .body(Map.of("model_id", "", "model_name", "ignored/model", "reasoning_effort", "default"))
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(Map.of("clear", List.of("model.default_ref", "runtime.reasoning_effort")))
             .retrieve().body(Map.class);
         assertNotNull(cleared);
-        assertNull(cleared.get("model_id"));
-        assertNull(cleared.get("model_name"));
-        assertNull(cleared.get("reasoning_effort"));
+        assertNull(((Map<String, Object>) cleared.get("config")).get("reasoning_effort"));
     }
 
     private Long createConfig(String name, String baseUrl, String model) {

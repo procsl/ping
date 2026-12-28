@@ -225,8 +225,10 @@ test("thread-list-adapter 草稿权限规则透传给创建会话接口", async 
             request: async (_method, _path, body) => {
                 received.push(body as Record<string, unknown>);
                 return {
-                    id: "s1", title: "新会话", agent_id: null,
-                    created_at: "2026-01-01T00:00:00Z", expires_at: null,
+                    session_id: "s1",
+                    metadata: {title: "新会话", archived: false, created_at: "2026-01-01T00:00:00Z", expires_at: null},
+                    config: {agent_id: null, tool_confirmations: {}},
+                    state: {type: "IDLE", queue_paused: false},
                 };
             },
         },
@@ -241,61 +243,74 @@ test("thread-list-adapter 草稿权限规则透传给创建会话接口", async 
     assert.deepEqual(received[0].permission_rules, [{tool: "shell", resource: "git *", effect: "allow"}]);
 });
 
-test("SessionApi 通过 /sessions/{id} 统一读写运行状态、取消与回退", async () => {
-    const calls: Array<{method: string; path: string; body?: unknown}> = [];
-    const api = createSessionApi({
-        transport: {
-            request: async (method, path, body) => {
-                calls.push({method, path, body});
-                return {
-                    id: "s1", title: "会话", agent_id: null,
-                    created_at: "2026-01-01T00:00:00Z", expires_at: null,
-                    status: "IDLE", stop_reason: "STOPPED", pending_approval: null,
-                };
-            },
-        },
-    });
-
-    const updated = await api.updateSession("s1", {cancel: true, userMessageIndex: 1});
-    assert.deepEqual(calls[0], {
-        method: "PUT", path: "/v1/ai/sessions/s1",
-        body: {cancel: true, user_message_index: 1},
-    });
-    assert.equal(updated.status, "IDLE");
-    assert.equal(updated.stopReason, "STOPPED");
-
-    const state = await api.state("s1");
-    assert.deepEqual(calls[1], {method: "GET", path: "/v1/ai/sessions/s1?projection=runtime", body: undefined});
-    assert.equal(state.status, "IDLE");
-    assert.equal(state.stopReason, "STOPPED");
-    assert.equal(state.title, "会话");
+const snapshotWire = (overrides: Record<string, unknown> = {}) => ({
+    session_id: "s1",
+    metadata: {title: "会话", archived: false, created_at: "2026-01-01T00:00:00Z", expires_at: null},
+    config: {agent_id: 3, model_id: 4, tool_confirmations: {}},
+    state: {type: "IDLE", stop_reason: "STOPPED", queue_paused: false},
+    ...overrides,
 });
 
-test("createSessionApi 支持通过统一 transport 调用并复用 SNAKE_CASE 转换", async () => {
-    const requests: Array<{method: string; path: string; body?: unknown}> = [];
+test("SessionApi 通过 Configure 命令更新配置并读取 SessionSnapshot", async () => {
+    const calls: Array<{method: string; path: string; body?: Record<string, unknown>}> = [];
     const api = createSessionApi({
         transport: {
             request: async (method, path, body) => {
-                requests.push({method, path, body});
-                return {
-                    total: 1,
-                    items: [{
-                        id: "s1",
-                        title: "统一",
-                        agent_id: 3,
-                        model_id: 4,
-                        created_at: "2026-01-01T00:00:00Z",
-                        expires_at: null,
-                    }],
-                };
+                calls.push({method, path, body: body as Record<string, unknown>});
+                const wire = snapshotWire();
+                if (body && typeof (body as Record<string, unknown>).title === "string") {
+                    wire.metadata = {...wire.metadata, title: (body as Record<string, unknown>).title as string};
+                }
+                return wire;
             },
         },
     });
 
-    const page = await api.findSessions(1, 20);
-    assert.equal(page.total, 1);
-    assert.equal(page.items[0].agentId, 3);
-    assert.equal(page.items[0].modelId, 4);
-    assert.equal(requests[0].method, "GET");
-    assert.equal(requests[0].path, "/v1/ai/sessions?offset=1&limit=20");
+    const updated = await api.updateSession("s1", {title: "新标题", reasoningEffort: "high", agentId: null});
+    assert.equal(calls[0].method, "PUT");
+    assert.equal(calls[0].path, "/v1/ai/sessions/s1");
+    assert.equal(calls[0].body?.type, "configure");
+    assert.equal(calls[0].body?.title, "新标题");
+    assert.deepEqual(calls[0].body?.values, {"runtime.reasoning_effort": "high"});
+    assert.deepEqual(calls[0].body?.clear, ["agent.default_id"]);
+    assert.equal(updated.title, "新标题");
+
+    const state = await api.snapshot("s1");
+    assert.deepEqual(calls[1], {method: "GET", path: "/v1/ai/sessions/s1", body: undefined});
+    assert.equal(state.state.type, "IDLE");
+    assert.equal(state.state.stop_reason, "STOPPED");
+});
+
+test("SessionApi 以 Command 提交消息并读取 TimelineEvent 历史页", async () => {
+    const calls: Array<{method: string; path: string; body?: Record<string, unknown>}> = [];
+    const api = createSessionApi({
+        transport: {
+            request: async (method, path, body) => {
+                calls.push({method, path, body: body as Record<string, unknown>});
+                if (path.includes("/commands")) {
+                    return {type: "STARTED", command_id: "cmd-1", turn_id: "t1"};
+                }
+                if (path.includes("/history")) {
+                    return {items: [{type: "message.user", id: "e1", cursor: "7", body: {text: "hi"}}],
+                        first_cursor: "7", last_cursor: "7", has_more: false};
+                }
+                return {total: 1, items: [snapshotWire()]};
+            },
+        },
+    });
+
+    const ack = await api.submit("s1", {type: "message", text: "hi", command_id: "cmd-1"});
+    assert.equal(ack.turn_id, "t1");
+    assert.equal(calls[0].path, "/v1/ai/sessions/s1/commands");
+    assert.equal(calls[0].body?.type, "message");
+
+    const page = await api.history("s1", "6", 10);
+    assert.equal(page.items[0].cursor, "7");
+    assert.equal(calls[1].path, "/v1/ai/sessions/s1/history?limit=10&direction=forward&cursor=6");
+
+    const list = await api.findSessions(1, 20);
+    assert.equal(list.total, 1);
+    assert.equal(list.items[0].agentId, 3);
+    assert.equal(list.items[0].modelId, 4);
+    assert.equal(calls[2].path, "/v1/ai/sessions?offset=1&limit=20");
 });

@@ -56,21 +56,22 @@ test("workspace-api 使用 snake_case wire 字段并映射 camelCase 视图", as
     assert.deepEqual(result, {success: true, message: "ok", latencyMs: 12});
 });
 
-test("session-api 发送 workspace_id 并映射 workspaceId/workspaceName", async () => {
+test("session-api 发送 workspace_id 并映射 workspaceId", async () => {
     let sentBody: Record<string, unknown> = {};
     const api = createSessionApi({
         fetch: (async (_url: string, init?: RequestInit) => {
             sentBody = JSON.parse(String(init?.body));
             return new Response(JSON.stringify({
-                id: "s1", title: "t", created_at: "2026-01-01T00:00:00Z", expires_at: null,
-                workspace_id: "ws-b", workspace_name: "乙目录",
+                session_id: "s1",
+                metadata: {title: "t", archived: false, created_at: "2026-01-01T00:00:00Z", expires_at: null},
+                config: {agent_id: null, workspace_id: "ws-b"},
+                state: {type: "IDLE"},
             }), {status: 200, headers: {"Content-Type": "application/json"}});
         }) as typeof globalThis.fetch,
     });
     const view = await api.createSession({title: "t", workspaceId: "ws-b"});
     assert.equal(sentBody.workspace_id, "ws-b");
     assert.equal(view.workspaceId, "ws-b");
-    assert.equal(view.workspaceName, "乙目录");
 });
 
 test("thread-list-adapter 首次创建会话时透传草稿 workspaceId", async () => {

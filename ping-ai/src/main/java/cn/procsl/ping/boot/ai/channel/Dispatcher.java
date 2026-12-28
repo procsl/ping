@@ -1,6 +1,7 @@
 package cn.procsl.ping.boot.ai.channel;
 
 import cn.procsl.ping.boot.ai.common.ServiceException;
+import cn.procsl.ping.boot.ai.session.SessionRuntimeException;
 import cn.procsl.ping.boot.setting.Settings;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -201,6 +202,11 @@ public class Dispatcher {
             log.debug("[CHANNEL] service rejected: {}", serviceError.getMessage());
             exchange.writer().write(error(requestId, path, serviceError.getStatusCode(),
                 serviceError.getCode(), message(cause)));
+            return;
+        }
+        if (cause instanceof SessionRuntimeException sessionError) {
+            int status = "SESSION_NOT_FOUND".equals(sessionError.code()) ? 404 : 400;
+            exchange.writer().write(error(requestId, path, status, sessionError.code(), message(cause)));
             return;
         }
         if (cause instanceof Settings.SettingException settingError) {

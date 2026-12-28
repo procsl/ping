@@ -1,19 +1,29 @@
 package cn.procsl.ping.boot.ai.config;
 
 import cn.procsl.ping.boot.ai.api.AgentChannel;
-import cn.procsl.ping.boot.ai.api.RunChannel;
-import cn.procsl.ping.boot.ai.api.RunRequest;
 import cn.procsl.ping.boot.ai.api.SettingsChannel;
 import cn.procsl.ping.boot.ai.api.WorkspaceChannel;
-import cn.procsl.ping.boot.ai.workspace.Workspaces;
-import cn.procsl.ping.boot.ai.api.dto.SessionDtos;
-import cn.procsl.ping.boot.ai.session.SessionManager;
+import cn.procsl.ping.boot.ai.permission.PermissionRule;
+import cn.procsl.ping.boot.ai.session.command.Approval;
+import cn.procsl.ping.boot.ai.session.command.Cancel;
+import cn.procsl.ping.boot.ai.session.command.Configure;
+import cn.procsl.ping.boot.ai.session.command.Message;
+import cn.procsl.ping.boot.ai.session.command.SessionSpec;
+import cn.procsl.ping.boot.ai.session.command.ToolDecision;
+import cn.procsl.ping.boot.ai.session.output.HistoryPage;
+import cn.procsl.ping.boot.ai.session.output.PendingApproval;
+import cn.procsl.ping.boot.ai.session.output.SessionPage;
+import cn.procsl.ping.boot.ai.session.output.SessionSnapshot;
+import cn.procsl.ping.boot.ai.session.output.SessionState;
+import cn.procsl.ping.boot.ai.session.output.SubmissionAck;
+import cn.procsl.ping.boot.ai.session.output.TimelineEvent;
 import cn.procsl.ping.boot.ai.tool.PlainTextToolResultConverter;
 import cn.procsl.ping.boot.ai.tool.EditTool;
 import cn.procsl.ping.boot.ai.tool.FileSearchTool;
 import cn.procsl.ping.boot.ai.tool.ReadTool;
 import cn.procsl.ping.boot.ai.tool.ShellTool;
 import cn.procsl.ping.boot.ai.tool.WriteTool;
+import cn.procsl.ping.boot.ai.workspace.Workspaces;
 import cn.procsl.ping.boot.setting.Settings;
 import cn.procsl.ping.boot.setting.api.SettingsController;
 import org.springframework.aot.hint.MemberCategory;
@@ -40,23 +50,24 @@ public class AotConfiguration {
             hints.reflection().registerType(PlainTextToolResultConverter.class,
                 MemberCategory.INVOKE_PUBLIC_CONSTRUCTORS);
             for (Class<?> adapter : new Class<?>[]{
-                AgentChannel.class, RunChannel.class, SettingsChannel.class, WorkspaceChannel.class}) {
+                AgentChannel.class, SettingsChannel.class, WorkspaceChannel.class}) {
                 hints.reflection().registerType(adapter,
                     MemberCategory.INVOKE_PUBLIC_METHODS,
                     MemberCategory.INTROSPECT_PUBLIC_METHODS);
             }
             for (Class<?> dto : new Class<?>[]{
-                SessionDtos.CreateSessionRequest.class, SessionDtos.MessageOrderRequest.class,
-                SessionDtos.MessageStatusRequest.class, SessionDtos.PermissionRuleInput.class,
-                SessionDtos.ChatRequest.class, SessionDtos.DecisionRequest.class,
-                SessionManager.SessionView.class, SessionManager.SessionPage.class,
-                SessionManager.MessageView.class, SessionManager.MessagePartView.class,
-                SessionManager.UsageView.class, SessionManager.ToolCallView.class,
-                SessionManager.ToolResultView.class, SessionManager.FileAttachmentView.class,
-                SessionManager.SessionState.class, SessionManager.PendingApproval.class,
-                SessionManager.ApprovalToolCall.class, SessionManager.ToolDecision.class,
-                RunRequest.class, RunRequest.PermissionRuleInput.class,
-                cn.procsl.ping.boot.ai.stream.StreamEvent.class,
+                SessionSpec.class, SessionSpec.Origin.class,
+                Message.class, Approval.class, Cancel.class, Configure.class, ToolDecision.class,
+                PermissionRule.class,
+                SessionSnapshot.class, SessionSnapshot.Metadata.class, SessionSnapshot.Config.class,
+                SessionState.class, SessionState.QueueSnapshot.class, SessionState.QueueItem.class,
+                PendingApproval.class, PendingApproval.Call.class,
+                TimelineEvent.class, TimelineEvent.MessageBody.class, TimelineEvent.ToolCallItem.class,
+                TimelineEvent.ToolResultItem.class, TimelineEvent.StatusBody.class,
+                TimelineEvent.DecisionBody.class, TimelineEvent.ConfigBody.class,
+                TimelineEvent.QueueBody.class, TimelineEvent.DeltaBody.class,
+                TimelineEvent.ErrorBody.class, TimelineEvent.UsageBody.class,
+                SessionPage.class, HistoryPage.class, SubmissionAck.class,
                 Settings.ScopeRef.class, Settings.Write.class, Settings.ResolvedView.class,
                 Settings.ValuesView.class, Settings.ScopeView.class,
                 Settings.DefinitionView.class, Settings.ScopeSeed.class,

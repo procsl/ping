@@ -1,6 +1,7 @@
 package cn.procsl.ping.boot.ai.api;
 
 import cn.procsl.ping.boot.ai.common.ServiceException;
+import cn.procsl.ping.boot.ai.session.SessionRuntimeException;
 import cn.procsl.ping.boot.setting.Settings;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -34,6 +35,13 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(error.getStatusCode())
             .contentType(MediaType.APPLICATION_JSON)
             .body(toJson(error.getCode(), error.getMessage()));
+    }
+
+    @ExceptionHandler(SessionRuntimeException.class)
+    public ResponseEntity<String> handleSessionRuntimeException(SessionRuntimeException error) {
+        HttpStatus status = "SESSION_NOT_FOUND".equals(error.code()) ? HttpStatus.NOT_FOUND : HttpStatus.BAD_REQUEST;
+        return ResponseEntity.status(status).contentType(MediaType.APPLICATION_JSON)
+            .body(toJson(error.code(), error.getMessage()));
     }
 
     @ExceptionHandler(Settings.SettingException.class)

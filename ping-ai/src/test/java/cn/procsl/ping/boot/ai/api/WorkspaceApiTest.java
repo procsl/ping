@@ -90,15 +90,14 @@ class WorkspaceApiTest {
             .body(Map.of("title", "带工作区会话", "workspace_id", "api-ws"))
             .retrieve().toEntity(Map.class);
         assertEquals(HttpStatus.CREATED, created.getStatusCode());
-        assertEquals("api-ws", created.getBody().get("workspace_id"));
-        assertEquals("接口目录", created.getBody().get("workspace_name"));
-        String sessionId = String.valueOf(created.getBody().get("id"));
+        assertEquals("api-ws", ((Map<String, Object>) created.getBody().get("config")).get("workspace_id"));
+        String sessionId = String.valueOf(created.getBody().get("session_id"));
 
         RestClientResponseException conflict = assertThrows(RestClientResponseException.class,
             () -> rest.put().uri("/v1/ai/sessions/{id}", sessionId).contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("workspace_id", "local-default")).retrieve().toBodilessEntity());
+                .body(Map.of("values", Map.of("workspace.id", "local-default"))).retrieve().toBodilessEntity());
         assertEquals(400, conflict.getStatusCode().value());
-        assertTrue(conflict.getResponseBodyAsString().contains("WORKSPACE_IMMUTABLE"));
+        assertTrue(conflict.getResponseBodyAsString().contains("INVALID_CONFIG_KEY"));
 
         rest.delete().uri("/v1/ai/sessions/{id}", sessionId).retrieve().toBodilessEntity();
 

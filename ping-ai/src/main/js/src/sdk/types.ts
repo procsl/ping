@@ -116,9 +116,6 @@ export type SessionUpdateInput = {
     reasoningEffort?: string | null;
     toolConfirmations?: Record<string, boolean> | null;
     archived?: boolean;
-    cancel?: boolean;
-    userMessageIndex?: number;
-    generateTitle?: boolean;
 };
 
 export type ModelConfigView = {
@@ -221,49 +218,57 @@ export type SessionState = {
     title?: string | null;
 };
 
-export type ToolCallView = {
-    id?: string;
-    name?: string;
-    arguments?: string;
-};
-
-export type ToolResultView = {
-    id?: string;
-    name?: string;
-    result?: string;
-    isError?: boolean;
-};
-
-export type MessagePartView =
-    | { type: "text"; text: string }
-    | { type: "reasoning"; text: string }
-    | { type: "tool_call"; id?: string; name?: string; arguments?: string };
-
-export type MessageView = {
-    id?: string;
+export type WireTimelineEvent = {
     type: string;
-    status?: string;
-    deliveryStatus?: string | null;
-    text: string;
-    reasoning?: string;
-    interrupted?: boolean;
-    toolCalls?: ToolCallView[];
-    toolResults?: ToolResultView[];
-    parts?: MessagePartView[];
-    attachments?: FileAttachment[];
-    createdAt?: string;
-    usage?: Usage;
+    id?: string | null;
+    cursor?: string | null;
+    timestamp?: string | null;
+    body?: Record<string, unknown>;
 };
 
-export type StreamEvent =
-    | { type: "llm.text.delta"; text: string }
-    | { type: "llm.reasoning.delta"; text: string }
-    | { type: "llm.tool_call"; toolCall: ToolCall }
-    | { type: "llm.tool_result"; toolResult: ToolResult }
-    | { type: "llm.approval_required"; approval: PendingApproval }
-    | { type: "llm.usage"; usage: Usage }
-    | { type: "llm.done"; reason: string; usage?: Usage }
-    | { type: "llm.error"; code?: string; message: string }
-    | { type: "inbox.changed" }
-    | { type: "message.queued" }
-    | { type: "inbox.steered"; item: InboxItem };
+export type RuntimeSessionSnapshot = {
+    session_id: string;
+    metadata: {
+        title: string;
+        archived: boolean;
+        created_at: string;
+        expires_at: string | null;
+    };
+    config: {
+        agent_id: number | null;
+        model_id?: number | null;
+        model_name?: string | null;
+        reasoning_effort?: string | null;
+        workspace_id?: string | null;
+        tool_confirmations?: Record<string, boolean>;
+    };
+    state: {
+        type?: string;
+        stop_reason?: string | null;
+        run_id?: string | null;
+        queue_paused?: boolean;
+        queue?: {items?: Array<Record<string, unknown>>} | null;
+        pending_approval?: unknown;
+        last_error?: unknown;
+        [key: string]: unknown;
+    };
+};
+
+export type HistoryPageWire = {
+    items: WireTimelineEvent[];
+    first_cursor: string | null;
+    last_cursor: string | null;
+    has_more: boolean;
+};
+
+export type SubmissionAckWire = {
+    type: string;
+    command_id?: string | null;
+    turn_id?: string | null;
+    queue_item_id?: string | null;
+};
+
+export type CommandBody = {
+    type: "message" | "approval" | "cancel" | "configure";
+    [key: string]: unknown;
+};

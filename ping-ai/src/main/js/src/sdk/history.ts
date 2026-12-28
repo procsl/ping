@@ -1,263 +1,191 @@
 import {mergeUsage} from "./messages";
+import {parsePendingApproval, parseUsage} from "./protocol";
 import type {
     ChatMessage,
     ChatMessagePart,
-    MessagePartView,
-    MessageView,
+    InboxItem,
+    PendingApproval,
     ToolCall,
-    ToolResultView,
     Usage,
+    WireTimelineEvent,
 } from "./types";
 
-export function mergeHistory(items: MessageView[], now: () => Date): ChatMessage[] {
+export type TimelineViewState = {
+    messages: ChatMessage[];
+    pendingApproval: PendingApproval | null;
+    inbox: InboxItem[];
+    queuePaused: boolean;
+    running: boolean;
+    activeRunId: string | null;
+    status: string;
+    error: string | null;
+};
+
+export function projectTimelineEvents(events: WireTimelineEvent[], now: () => Date = () => new Date()): TimelineViewState {
     const messages: ChatMessage[] = [];
-    let currentAssistant: ChatMessage | null = null;
-    let turnStartMs: number | null = null;
-    let lastEventMs: number | null = null;
-    let pendingUsage: Usage | undefined;
+    let pendingApproval: PendingApproval | null = null;
+    let inbox: InboxItem[] = [];
+    let queuePaused = false;
+    let running = false;
+    let activeRunId: string | null = null;
+    let status = "IDLE";
+    let error: string | null = null;
 
-    const stampDuration = () => {
-        if (currentAssistant && turnStartMs !== null && lastEventMs !== null) {
-            currentAssistant.durationMs = Math.max(0, lastEventMs - turnStartMs);
-        }
-    };
-
-    const touchEvent = (value: string | undefined) => {
-        const time = validTime(value);
-        if (time === null) {
-            return;
-        }
-        if (turnStartMs === null) {
-            turnStartMs = time;
-        }
-        lastEventMs = lastEventMs === null ? time : Math.max(lastEventMs, time);
-        stampDuration();
-    };
-    let messageIndex = 0;
-    let toolIndex = 0;
-
-    const applyPendingUsage = () => {
-        if (!pendingUsage) {
-            return;
-        }
-        const target: ChatMessage | null = currentAssistant;
-        if (target) {
-            target.usage = mergeUsage(target.usage, pendingUsage);
-        }
-        pendingUsage = undefined;
-    };
-
-    for (const item of items) {
-        if (item.deliveryStatus != null) {
+    for (const event of events) {
+        const body = event.body ?? {};
+        const createdAt = event.timestamp ? new Date(event.timestamp) : now();
+        if (event.type === "message.user") {
+            messages.push({
+                id: stringOf(body.message_id) || event.id || event.cursor || String(messages.length),
+                role: "user",
+                text: stringOf(body.text),
+                reasoning: "",
+                tools: [],
+                parts: stringOf(body.text) ? [{type: "text", text: stringOf(body.text)}] : [],
+                status: "complete",
+                createdAt,
+            });
             continue;
         }
-        if (item.type === "user") {
-            applyPendingUsage();
-            stampDuration();
-            currentAssistant = null;
-            lastEventMs = null;
-            const userMessage = userHistoryMessage(item, messageIndex++, now);
-            turnStartMs = userMessage.createdAt.getTime();
-            messages.push(userMessage);
+        if (event.type === "message.assistant") {
+            const reasoning = stringOf(body.reasoning);
+            const text = stringOf(body.text);
+            const toolCalls = Array.isArray(body.tool_calls) ? body.tool_calls : [];
+            const tools: ToolCall[] = [];
+            for (const raw of toolCalls) {
+                if (!raw || typeof raw !== "object") continue;
+                const item = raw as Record<string, unknown>;
+                tools.push({
+                    id: stringOf(item.id),
+                    name: stringOf(item.name) || "tool",
+                    arguments: stringOf(item.arguments) || "{}",
+                });
+            }
+            const parts: ChatMessagePart[] = [];
+            if (reasoning) parts.push({type: "reasoning", text: reasoning});
+            if (text) parts.push({type: "text", text});
+            for (const tool of tools) parts.push({type: "tool", toolId: tool.id});
+            messages.push({
+                id: stringOf(body.message_id) || event.id || `msg-${messages.length}`,
+                role: "assistant",
+                text,
+                reasoning,
+                tools,
+                parts,
+                status: body.interrupted === true ? "incomplete" : "complete",
+                createdAt,
+            });
             continue;
         }
-        if (item.type === "usage") {
-            if (item.usage) {
-                pendingUsage = mergeUsage(pendingUsage, item.usage);
-                if (currentAssistant) {
-                    applyPendingUsage();
-                    touchEvent(item.createdAt);
+        if (event.type === "message.tool") {
+            const results = Array.isArray(body.tool_results) ? body.tool_results : [];
+            for (const raw of results) {
+                if (!raw || typeof raw !== "object") continue;
+                const item = raw as Record<string, unknown>;
+                const id = stringOf(item.id);
+                for (const message of messages) {
+                    const target = message.tools.find(tool => tool.id === id);
+                    if (target) {
+                        target.result = stringOf(item.result);
+                        target.isError = item.is_error === true;
+                    }
                 }
             }
             continue;
         }
-        if (item.type === "assistant") {
-            if (!currentAssistant) {
-                lastEventMs = null;
-                currentAssistant = {
-                    id: messageId(item, messageIndex++),
-                    role: "assistant",
-                    text: "",
-                    reasoning: "",
-                    tools: [],
-                    parts: [],
-                    status: item.interrupted ? "incomplete" : "complete",
-                    createdAt: messageDate(item.createdAt, now),
-                    usage: pendingUsage,
-                };
-                pendingUsage = undefined;
-                messages.push(currentAssistant);
-            }
-            appendAssistantParts(currentAssistant, item, () => `history-tool-${toolIndex++}`);
-            touchEvent(item.createdAt);
-            continue;
-        }
-        if (item.type === "tool") {
-            const target: ChatMessage | null = currentAssistant ?? lastAssistant(messages);
-            if (target) {
-                attachToolResults(target, item.toolResults ?? []);
-                if (target === currentAssistant) {
-                    touchEvent(item.createdAt);
+        if (event.type === "session.status") {
+            const label = stringOf(body.status) || "IDLE";
+            status = label;
+            running = label === "RUNNING";
+            activeRunId = stringOf(body.run_id) || activeRunId;
+            if (label !== "PARKED") pendingApproval = null;
+            for (const message of messages) {
+                if (message.status === "running") {
+                    message.status = stringOf(body.stop_reason) === "END_TURN" ? "complete" : "incomplete";
                 }
             }
             continue;
         }
-        if (item.type === "error") {
-            applyPendingUsage();
-            stampDuration();
-            messages.push(errorHistoryMessage(item, messageIndex++, now));
-            currentAssistant = null;
+        if (event.type === "approval.requested") {
+            pendingApproval = parsePendingApproval(body);
+            continue;
+        }
+        if (event.type === "approval.decided") {
+            const questionId = stringOf(body.question_event_id);
+            if (!questionId || pendingApproval?.questionId === questionId) pendingApproval = null;
+            continue;
+        }
+        if (event.type === "queue.changed") {
+            inbox = queueInbox(body.items);
+            queuePaused = body.paused === true;
+            continue;
+        }
+        if (event.type === "llm.usage") {
+            const usage = parseUsage(body);
+            const lastAssistant = [...messages].reverse().find(m => m.role === "assistant");
+            if (usage && lastAssistant) {
+                lastAssistant.usage = mergeUsage(lastAssistant.usage, usage);
+            }
+            continue;
+        }
+        if (event.type === "llm.error") {
+            const message = stringOf(body.message) || "回合执行失败";
+            error = message;
+            messages.push({
+                id: event.id || `err-${messages.length}`,
+                role: "error",
+                text: message,
+                reasoning: "",
+                tools: [],
+                parts: [{type: "text", text: message}],
+                status: "incomplete",
+                createdAt,
+            });
         }
     }
-    applyPendingUsage();
-    stampDuration();
-    return messages;
+
+    return {messages, pendingApproval, inbox, queuePaused, running, activeRunId, status, error};
 }
 
-function userHistoryMessage(item: MessageView,
-                            index: number,
-                            now: () => Date): ChatMessage {
-    const text = item.text ?? "";
-    return {
-        id: messageId(item, index),
-        role: "user",
-        text,
-        reasoning: "",
+export function withLiveBubble(messages: ChatMessage[],
+                               live: {turnId: string; text: string; reasoning: string} | null,
+                               now: () => Date): ChatMessage[] {
+    if (!live || (!live.text && !live.reasoning)) return messages;
+    const id = `live-${live.turnId}`;
+    const parts: ChatMessagePart[] = [];
+    if (live.reasoning) parts.push({type: "reasoning", text: live.reasoning});
+    if (live.text) parts.push({type: "text", text: live.text});
+    const bubble: ChatMessage = {
+        id,
+        role: "assistant",
+        text: live.text,
+        reasoning: live.reasoning,
         tools: [],
-        parts: text ? [{type: "text", text}] : [],
-        attachments: item.attachments,
-        status: "complete",
-        createdAt: messageDate(item.createdAt, now),
+        parts,
+        status: "running",
+        createdAt: now(),
     };
+    const index = messages.findIndex(m => m.id === id);
+    return index >= 0 ? messages.map((m, i) => i === index ? bubble : m) : [...messages, bubble];
 }
 
-function appendAssistantParts(message: ChatMessage,
-                              item: MessageView,
-                              nextToolId: () => string): void {
-    const parts = item.parts && item.parts.length > 0
-        ? item.parts : legacyParts(item);
-    for (const part of parts) {
-        if (part.type === "text") {
-            if (!part.text) {
-                continue;
-            }
-            appendOrderedPart(message, {type: "text", text: part.text});
-            message.text += part.text;
-        } else if (part.type === "reasoning") {
-            if (!part.text) {
-                continue;
-            }
-            appendOrderedPart(message, {type: "reasoning", text: part.text});
-            message.reasoning += part.text;
-        } else if (part.type === "tool_call") {
-            const tool: ToolCall = {
-                id: part.id && part.id.length > 0 ? part.id : nextToolId(),
-                name: part.name ?? "unknown",
-                arguments: part.arguments ?? "{}",
-            };
-            message.tools.push(tool);
-            message.parts.push({type: "tool", toolId: tool.id});
-        }
-    }
-    if (item.interrupted) {
-        message.status = "incomplete";
-    }
-}
-
-function legacyParts(item: MessageView): MessagePartView[] {
-    const parts: MessagePartView[] = [];
-    if (item.reasoning) {
-        parts.push({type: "reasoning", text: item.reasoning});
-    }
-    for (const tool of item.toolCalls ?? []) {
-        parts.push({
-            type: "tool_call",
-            id: tool.id,
-            name: tool.name,
-            arguments: tool.arguments,
+function queueInbox(raw: unknown): InboxItem[] {
+    if (!Array.isArray(raw)) return [];
+    const items: InboxItem[] = [];
+    for (const entry of raw) {
+        if (!entry || typeof entry !== "object") continue;
+        const map = entry as Record<string, unknown>;
+        const id = map.item_id == null ? "" : String(map.item_id);
+        if (!id) continue;
+        items.push({
+            id,
+            text: map.text == null ? "" : String(map.text),
+            delivery: map.delivery ? String(map.delivery).toUpperCase() === "STEER" ? "steer" : "queue" : "queue",
         });
     }
-    if (item.text) {
-        parts.push({type: "text", text: item.text});
-    }
-    return parts;
+    return items;
 }
 
-function appendOrderedPart(message: ChatMessage, part: ChatMessagePart): void {
-    const last = message.parts.at(-1);
-    if ((part.type === "text" || part.type === "reasoning")
-        && last && last.type === part.type) {
-        message.parts[message.parts.length - 1] = {
-            type: part.type,
-            text: last.text + part.text,
-        };
-        return;
-    }
-    message.parts.push(part);
-}
-
-function lastAssistant(messages: ChatMessage[]): ChatMessage | null {
-    for (let index = messages.length - 1; index >= 0; index--) {
-        if (messages[index].role === "assistant") {
-            return messages[index];
-        }
-    }
-    return null;
-}
-
-function errorHistoryMessage(item: MessageView,
-                             index: number,
-                             now: () => Date): ChatMessage {
-    return {
-        id: messageId(item, index),
-        role: "error",
-        text: item.text || "模型执行失败",
-        reasoning: "",
-        tools: [],
-        parts: [],
-        status: "incomplete",
-        createdAt: messageDate(item.createdAt, now),
-    };
-}
-
-function attachToolResults(message: ChatMessage, results: ToolResultView[]): void {
-    const matched = new Set<ToolCall>();
-    for (const result of results) {
-        const tool = message.tools.find(item =>
-            !matched.has(item) && Boolean(item.id) && Boolean(result.id) && item.id === result.id)
-            ?? message.tools.find(item => !matched.has(item) && item.name === result.name);
-        if (tool) {
-            matched.add(tool);
-            applyToolResultToCall(tool, result);
-        }
-    }
-}
-
-function applyToolResultToCall(tool: ToolCall, result: ToolResultView): void {
-    if (result.result !== undefined) {
-        tool.result = result.result;
-    }
-    if (result.isError !== undefined) {
-        tool.isError = result.isError;
-    }
-}
-
-function messageId(item: MessageView, index: number): string {
-    return item.id ?? `history-${index}`;
-}
-
-function messageDate(value: string | undefined, now: () => Date): Date {
-    if (!value) {
-        return now();
-    }
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? now() : date;
-}
-
-function validTime(value: string | undefined): number | null {
-    if (!value) {
-        return null;
-    }
-    const time = new Date(value).getTime();
-    return Number.isNaN(time) ? null : time;
+function stringOf(value: unknown): string {
+    return value == null ? "" : String(value);
 }

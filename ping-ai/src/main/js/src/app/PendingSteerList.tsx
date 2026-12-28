@@ -61,17 +61,6 @@ export default function PendingSteerList({sdk}: {sdk: SessionManager}) {
                                 role="menuitem"
                                 onClick={() => {
                                     setMenuId(null);
-                                    void sdk.inboxAction(item.id, "to_queue").catch(() => undefined);
-                                }}
-                                className="block w-full px-3 py-1.5 text-left text-[13px] text-[var(--fg)] transition-colors hover:bg-[var(--fill-soft)]"
-                            >
-                                移至队列
-                            </button>
-                            <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                    setMenuId(null);
                                     void sdk.inboxAction(item.id, "remove").catch(() => undefined);
                                 }}
                                 className="block w-full px-3 py-1.5 text-left text-[13px] text-[var(--danger-fg)] transition-colors hover:bg-[var(--fill-soft)]"

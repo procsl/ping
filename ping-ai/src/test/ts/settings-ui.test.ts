@@ -87,7 +87,7 @@ test("会话配置合并仅保留显式修改字段，不固化继承值", () =>
     });
 });
 
-test("session-api 局部更新只发送显式提供的字段", async () => {
+test("session-api 局部更新映射为 Configure values/clear 且不补未提供字段", async () => {
     const requests: Array<{url: string; body: Record<string, unknown>}> = [];
     const api = createSessionApi({
         fetch: async (input, init) => {
@@ -96,27 +96,22 @@ test("session-api 局部更新只发送显式提供的字段", async () => {
                 body: JSON.parse(String(init?.body ?? "{}")),
             });
             return new Response(JSON.stringify({
-                id: "s1",
-                title: "测试",
-                agent_id: 1,
-                model_id: 2,
-                model_name: "mock-model",
-                reasoning_effort: "high",
-                tool_confirmations: {read: false, write: true, shell: true},
-                archived: false,
-                created_at: "2026-01-01T00:00:00Z",
-                expires_at: null,
+                session_id: "s1",
+                metadata: {title: "测试", archived: false, created_at: "2026-01-01T00:00:00Z", expires_at: null},
+                config: {agent_id: 1, model_id: 2, reasoning_effort: "high", tool_confirmations: {}},
+                state: {type: "IDLE"},
             }), {status: 200, headers: {"Content-Type": "application/json"}});
         },
     });
     await api.updateSession("s1", {reasoningEffort: "high"});
     assert.equal(requests.length, 1);
     assert.equal(requests[0].url, "/v1/ai/sessions/s1");
-    assert.deepEqual(requests[0].body, {reasoning_effort: "high"});
-    assert.equal("tool_confirmations" in requests[0].body, false);
+    assert.deepEqual(requests[0].body.values, {"runtime.reasoning_effort": "high"});
+    assert.deepEqual(requests[0].body.clear, []);
+    assert.equal("title" in requests[0].body, false);
 
     await api.updateSession("s1", {toolConfirmations: {write: false}});
-    assert.deepEqual(requests[1].body, {tool_confirmations: {write: false}});
+    assert.deepEqual(requests[1].body.values, {"tools.confirmations": {write: false}});
 });
 
 test("config-api 全局工具更新请求体只包含传入的变更项", async () => {
@@ -204,24 +199,18 @@ test("config-api Agent 请求体不包含已迁移到设置引擎的 default_age
     assert.equal("default_agent" in requests[2].body, false);
 });
 
-test("thread-list-adapter 标题生成遇到首条消息尚未落库时自动重试", async () => {
+test("thread-list-adapter 标题读取自会话快照且不调用旧标题生成接口", async () => {
     let calls = 0;
     const sessionApi = {
-        generateSessionTitle: async () => {
+        findSession: async () => {
             calls += 1;
-            return {
-                id: "s1",
-                title: calls === 1 ? "新会话" : "自动标题",
-                agentId: 1,
-                createdAt: "2026-01-01T00:00:00Z",
-                expiresAt: null,
-            };
+            return {id: "s1", title: "当前会话标题", agentId: 1, createdAt: "2026-01-01T00:00:00Z", expiresAt: null};
         },
     } as unknown as SessionApi;
     const adapter = createThreadListAdapter({sessionApi});
     const stream = await adapter.generateTitle("s1");
     assert.ok(stream);
-    assert.equal(calls, 2);
+    assert.equal(calls, 1);
 });
 
 test("thread-list-adapter 仅透传显式配置字段，不补全会话工具覆盖", async () => {

@@ -91,7 +91,7 @@ class ToolConfigControllerTest {
             .retrieve()
             .body(Map.class);
         assertNotNull(session);
-        String sessionId = (String) session.get("id");
+        String sessionId = (String) session.get("session_id");
 
         Map<String, Object> config = rest.get()
             .uri("/v1/ai/sessions/{id}", sessionId)
@@ -99,18 +99,18 @@ class ToolConfigControllerTest {
             .body(Map.class);
         assertNotNull(config);
         Map<String, Object> confirmations =
-            (Map<String, Object>) config.get("tool_confirmations");
+            (Map<String, Object>) ((Map<String, Object>) config.get("config")).get("tool_confirmations");
         assertEquals(false, confirmations.get("write"));
 
         Map<String, Object> updatedConfig = rest.put()
             .uri("/v1/ai/sessions/{id}", sessionId)
             .contentType(MediaType.APPLICATION_JSON)
-            .body(Map.of("tool_confirmations", Map.of("write", true)))
+            .body(Map.of("values", Map.of("tools.confirmations", Map.of("write", true))))
             .retrieve()
             .body(Map.class);
         assertNotNull(updatedConfig);
         Map<String, Object> updatedConfirmations =
-            (Map<String, Object>) updatedConfig.get("tool_confirmations");
+            (Map<String, Object>) ((Map<String, Object>) updatedConfig.get("config")).get("tool_confirmations");
         assertEquals(true, updatedConfirmations.get("write"));
 
         Map<String, Object> reread = rest.get()
@@ -118,9 +118,8 @@ class ToolConfigControllerTest {
             .retrieve()
             .body(Map.class);
         assertNotNull(reread);
-        assertTrue(((Map<String, Object>) reread.get("tool_confirmations"))
-            .get("write") instanceof Boolean);
-        assertEquals(true, ((Map<String, Object>) reread.get("tool_confirmations"))
-            .get("write"));
+        Map<String, Object> rereadConfig = (Map<String, Object>) ((Map<String, Object>) reread.get("config"))
+            .get("tool_confirmations");
+        assertEquals(true, rereadConfig.get("write"));
     }
 }

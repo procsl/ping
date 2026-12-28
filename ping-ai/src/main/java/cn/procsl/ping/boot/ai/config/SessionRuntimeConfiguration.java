@@ -13,8 +13,8 @@ import cn.procsl.ping.boot.ai.runtime.ModelRef;
 import cn.procsl.ping.boot.ai.runtime.RuntimeSettingsResolver;
 import cn.procsl.ping.boot.ai.runtime.RuntimeSnapshot;
 import cn.procsl.ping.boot.ai.tool.ToolRegistry;
-import cn.procsl.ping.boot.ai.v2.RuntimeEnvironment;
-import cn.procsl.ping.boot.ai.v2.SessionRuntime;
+import cn.procsl.ping.boot.ai.session.RuntimeEnvironment;
+import cn.procsl.ping.boot.ai.session.SessionRuntime;
 import cn.procsl.ping.boot.ai.workspace.Workspaces;
 import org.springaicommunity.session.turn.TurnService;
 import org.springframework.ai.chat.model.ChatModel;
@@ -42,8 +42,8 @@ public class SessionRuntimeConfiguration {
         };
     }
 
-    @Bean(name = "sessionRuntimeV2")
-    public SessionRuntime sessionRuntimeV2(
+    @Bean(name = "sessionRuntime")
+    public SessionRuntime sessionRuntime(
         SessionService sessions, SessionRepository repository, TurnService turns, ChatModel defaultModel,
         ModelConfigService modelConfigs, AgentConfigService agents, RuntimeSettingsResolver settings,
         ToolRegistry toolRegistry, MediaFileService mediaFiles, Workspaces workspaces) {

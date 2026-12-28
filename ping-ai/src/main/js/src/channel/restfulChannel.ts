@@ -166,6 +166,10 @@ async function* lines(stream: ReadableStream<Uint8Array>): AsyncGenerator<string
             yield buffer.replace(/\r$/, "");
         }
     } finally {
+        try {
+            await reader.cancel();
+        } catch {
+        }
         reader.releaseLock();
     }
 }
