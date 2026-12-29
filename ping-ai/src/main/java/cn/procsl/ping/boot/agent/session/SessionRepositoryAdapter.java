@@ -171,9 +171,13 @@ final class SessionRepositoryAdapter implements SessionRepository {
         return filter.apply(events);
     }
 
-    private List<HistoryEvent> findRows(String sessionId) {
+    List<HistoryEvent> findRows(String sessionId) {
         Specification<HistoryEvent> spec = (root, query, cb) -> cb.equal(root.get("sessionId"), sessionId);
         return this.eventSpecJpa.findAll(spec, EVENT_ORDER);
+    }
+
+    SessionEvent toEvent(HistoryEvent row) {
+        return row.toEvent(this.codec);
     }
 
     private long nextSeq(String sessionId) {

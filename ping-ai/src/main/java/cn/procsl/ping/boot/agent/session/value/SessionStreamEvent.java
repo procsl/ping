@@ -1,31 +1,97 @@
 package cn.procsl.ping.boot.agent.session.value;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+
+import java.util.List;
+import java.util.Objects;
 
 public sealed interface SessionStreamEvent {
 
     @JsonProperty("type")
     String type();
 
-    record Message(String messageId, String role, String text) implements SessionStreamEvent {
-        public static Message of(String messageId, String role, String text) {
-            return new Message(messageId, role, text);
+    record User(String messageId, UserMessage message, long index) implements SessionStreamEvent {
+
+        public User {
+            Objects.requireNonNull(message, "message 不能为空");
+        }
+
+        public static User of(String messageId, UserMessage message, long index) {
+            return new User(messageId, message, index);
         }
 
         @Override
         public String type() {
-            return "session.message";
+            return "message.user";
         }
     }
 
-    record TextDelta(String text) implements SessionStreamEvent {
-        public static TextDelta of(String text) {
-            return new TextDelta(text);
+    record Assistant(String messageId, AssistantMessage message, long index) implements SessionStreamEvent {
+
+        public Assistant {
+            Objects.requireNonNull(message, "message 不能为空");
+        }
+
+        public static Assistant of(String messageId, AssistantMessage message, long index) {
+            return new Assistant(messageId, message, index);
+        }
+
+        @Override
+        public String type() {
+            return "message.assistant";
+        }
+    }
+
+    record Tool(String messageId, ToolResponseMessage message, long index) implements SessionStreamEvent {
+
+        public Tool {
+            Objects.requireNonNull(message, "message 不能为空");
+        }
+
+        public static Tool of(String messageId, ToolResponseMessage message, long index) {
+            return new Tool(messageId, message, index);
+        }
+
+        @Override
+        public String type() {
+            return "message.tool";
+        }
+    }
+
+    record Delta(AssistantMessage message) implements SessionStreamEvent {
+        public Delta {
+            Objects.requireNonNull(message, "message 不能为空");
+        }
+
+        public static Delta of(AssistantMessage message) {
+            return new Delta(message);
         }
 
         @Override
         public String type() {
             return "llm.text.delta";
+        }
+    }
+
+    record Approval(String questionId, List<Call> toolCalls) implements SessionStreamEvent {
+
+        public Approval {
+            toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
+        }
+
+        public static Approval of(String questionId, List<Call> toolCalls) {
+            return new Approval(questionId, toolCalls);
+        }
+
+        @Override
+        public String type() {
+            return "approval.requested";
+        }
+
+        public record Call(String key, String name, String arguments) {
         }
     }
 
@@ -40,20 +106,13 @@ public sealed interface SessionStreamEvent {
         }
     }
 
-    record Echo(String text) implements SessionStreamEvent {
-        public static Echo of(String text) {
-            return new Echo(text);
-        }
-
-        @Override
-        public String type() {
-            return "session.echo";
-        }
-    }
-
-    record Error(String code, String message) implements SessionStreamEvent {
+    record Error(String code, String message, long index) implements SessionStreamEvent {
         public static Error of(String code, String message) {
-            return new Error(code, message);
+            return new Error(code, message, 0L);
+        }
+
+        public static Error of(String code, String message, long index) {
+            return new Error(code, message, index);
         }
 
         @Override

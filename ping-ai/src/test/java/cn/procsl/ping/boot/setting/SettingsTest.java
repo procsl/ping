@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.setting;
 
-import cn.procsl.ping.boot.ai.AgentApplication;
+import cn.procsl.ping.boot.AgentApplication;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

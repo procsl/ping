@@ -134,7 +134,7 @@
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <version>${springboot.version}</version>
                 <configuration>
-                    <mainClass>cn.procsl.ping.boot.ai.AgentApplication</mainClass>
+                    <mainClass>cn.procsl.ping.boot.AgentApplication</mainClass>
                 </configuration>
             </plugin>
 

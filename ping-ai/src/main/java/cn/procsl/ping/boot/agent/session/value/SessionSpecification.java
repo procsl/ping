@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.agent.session.value;
 
-import cn.procsl.ping.boot.ai.workspace.Workspace;
+import cn.procsl.ping.boot.agent.workspace.Workspace;
 import org.springframework.ai.openai.OpenAiChatOptions;
 
 import java.util.Objects;
