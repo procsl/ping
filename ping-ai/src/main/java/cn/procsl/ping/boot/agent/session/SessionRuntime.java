@@ -7,6 +7,7 @@ import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
 import cn.procsl.ping.boot.ai.session.output.HistoryPage;
 import lombok.AccessLevel;
 import lombok.Getter;
+import lombok.NonNull;
 import org.springaicommunity.session.turn.TurnInProgressException;
 import org.springaicommunity.session.turn.TurnService;
 import org.springaicommunity.session.turn.TurnStatus;
@@ -21,10 +22,13 @@ import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 @Getter
 public class SessionRuntime {
@@ -50,6 +54,8 @@ public class SessionRuntime {
     private final AtomicReference<Sinks.Empty<Void>> activeCancel = new AtomicReference<>();
     @Getter(AccessLevel.NONE)
     private final SessionChannel channel = new SessionChannel();
+    @Getter(AccessLevel.NONE)
+    private final Map<Class<? extends SessionCommand>, Consumer<?>> handlers = new HashMap<>();
 
     SessionRuntime(String sessionId, SessionService sessionService, ChatClient chatClient,
                    SessionSpecification specification) {
@@ -65,34 +71,30 @@ public class SessionRuntime {
         values.put(SessionAttributes.AGENT_NAME, "ping-ai");
         values.put(SessionAttributes.AGENT_VERSION, "1.0.0");
         values.put(MATE_VERSION, 1);
-        values.put(MATE_TITLE, StringUtils.hasText(specification.title()) ? specification.title() : DEFAULT_TITLE);
-
-        OpenAiChatOptions model = specification.model();
-        if (StringUtils.hasText(model.getModel())) {
-            values.put(SessionAttributes.AGENT_MODEL, model.getModel());
-        }
-        if (StringUtils.hasText(model.getReasoningEffort())) {
-            values.put(MATE_REASONING_EFFORT, model.getReasoningEffort());
-        }
         values.put(MATE_WORKSPACE_ID, specification.workspace().id());
-        if (StringUtils.hasText(specification.parentSessionId())) {
-            values.put(MATE_PARENT_SESSION_ID, specification.parentSessionId());
-        }
+        values.put(MATE_TITLE, StringUtils.hasText(specification.title()) ? specification.title() : DEFAULT_TITLE);
+        OpenAiChatOptions model = specification.model();
+        this.ifNotNull(values, SessionAttributes.AGENT_MODEL, model.getModel());
+        this.ifNotNull(values, MATE_REASONING_EFFORT, model.getReasoningEffort());
+        this.ifNotNull(values, MATE_PARENT_SESSION_ID, specification.parentSessionId());
         this.metadata = Map.copyOf(values);
+        this.register(SessionCommand.Message.class, this::submitMessage);
+        this.register(SessionCommand.Cancel.class, cancel -> this.cancelTurn(cancel.reason()));
     }
 
-    public void submit(SessionCommand command) {
-        if (command instanceof SessionCommand.Cancel cancel) {
-            this.cancelTurn(cancel.reason());
-            return;
-        }
-        if (!(command instanceof SessionCommand.Message message)) {
-            throw new IllegalArgumentException("暂不支持的命令类型: " + command.getClass().getSimpleName());
-        }
-        if (!StringUtils.hasText(message.text())) {
-            throw new IllegalArgumentException("消息内容不能为空");
-        }
+    public void submit(@NonNull SessionCommand command) {
+        @SuppressWarnings("unchecked")
+        Consumer<SessionCommand> handler = (Consumer<SessionCommand>) this.handlers.get(command.getClass());
+        Optional.ofNullable(handler)
+            .orElseThrow(() -> new IllegalArgumentException("暂不支持的命令类型: " + command.getClass().getSimpleName()))
+            .accept(command);
+    }
 
+    private <T extends SessionCommand> void register(Class<T> type, Consumer<T> handler) {
+        this.handlers.put(type, handler);
+    }
+
+    private void submitMessage(SessionCommand.Message message) {
         Sinks.Empty<Void> cancel = Sinks.empty();
         do {
             Sinks.Empty<Void> current = this.activeCancel.get();
@@ -130,9 +132,15 @@ public class SessionRuntime {
         return null;
     }
 
+    private void ifNotNull(Map<String, Object> values, String key, Object value) {
+        if (value != null) {
+            values.put(key, value);
+        }
+    }
+
     private void cancelTurn(String reason) {
         TurnStatus status = this.turns.status(this.sessionId);
-        if (status != null && status.isRunning()) {
+        if (status.isRunning()) {
             this.turns.stop(this.sessionId, StringUtils.hasText(reason) ? reason : "用户取消");
         }
         Sinks.Empty<Void> cancel = this.activeCancel.get();

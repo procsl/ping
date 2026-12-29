@@ -1,11 +1,9 @@
 package cn.procsl.ping.boot.agent.session.value;
 
-import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
@@ -19,42 +17,22 @@ public sealed interface SessionCommand {
 
     String commandId();
 
-    record Message(String text, List<String> fileIds, Delivery delivery, String commandId)
+    record Message(String text, List<String> fileIds, String commandId)
         implements SessionCommand {
 
         public Message {
+            if (text == null || text.isBlank()) {
+                throw new IllegalArgumentException("消息内容不能为空");
+            }
             fileIds = fileIds == null ? List.of() : List.copyOf(fileIds);
-            delivery = delivery == null ? Delivery.AUTO : delivery;
         }
 
         public static Message of(String text) {
-            return new Message(text, List.of(), Delivery.AUTO, null);
+            return new Message(text, List.of(), null);
         }
 
         public Message withCommandId(String value) {
-            return new Message(text, fileIds, delivery, value);
-        }
-
-        public Message withDelivery(Delivery value) {
-            return new Message(text, fileIds, value, commandId);
-        }
-
-        public enum Delivery {
-            AUTO, IMMEDIATE, QUEUE, STEER;
-
-            @JsonCreator
-            public static Delivery parse(String value) {
-                if (value == null || value.isBlank()) {
-                    return AUTO;
-                }
-                String normalized = value.trim().toUpperCase(Locale.ROOT);
-                for (Delivery delivery : values()) {
-                    if (delivery.name().equals(normalized)) {
-                        return delivery;
-                    }
-                }
-                throw new IllegalArgumentException("不支持的 delivery: " + value);
-            }
+            return new Message(text, fileIds, value);
         }
     }
 
