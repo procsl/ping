@@ -6,4 +6,7 @@ public interface ErrorEntity {
 
     String getMessage();
 
+    default int getStatusCode() {
+        return 400;
+    }
 }

@@ -33,6 +33,7 @@ import org.springframework.format.FormatterRegistry;
 import org.springdoc.core.properties.SpringDocConfigProperties;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.PropertyNamingStrategies;
 
@@ -46,6 +47,7 @@ import java.util.List;
  * @author procsl
  */
 @Slf4j
+@EnableWebSocket
 @AutoConfiguration(before = {ErrorMvcAutoConfiguration.class}, beforeName = "org.springdoc.core.configuration.SpringDocConfiguration")
 @ComponentScan(basePackages = "cn.procsl.ping.boot.web")
 public class RestWebAutoConfiguration implements WebMvcConfigurer, BeanPostProcessor, ApplicationContextInitializer<ConfigurableApplicationContext> {
