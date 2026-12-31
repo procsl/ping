@@ -1,10 +1,14 @@
 package cn.procsl.ping.boot.agent.session;
 
+import cn.procsl.ping.boot.agent.session.domain.SessionMetadata;
+import cn.procsl.ping.boot.agent.session.domain.StoredSessionEvent;
+import cn.procsl.ping.boot.agent.session.repository.SessionMetadataLockRepository;
 import cn.procsl.ping.boot.agent.session.value.SessionCommand;
+import cn.procsl.ping.boot.agent.session.value.SessionHistoryPage;
 import cn.procsl.ping.boot.agent.session.value.SessionSnapshot;
 import cn.procsl.ping.boot.agent.session.value.SessionSpecification;
 import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
-import cn.procsl.ping.boot.agent.tool.ToolRegistry;
+import cn.procsl.ping.boot.agent.tool.AgentToolRegistry;
 import cn.procsl.ping.boot.AgentApplication;
 import cn.procsl.ping.boot.agent.workspace.Workspace;
 import org.junit.jupiter.api.Test;
@@ -65,16 +69,16 @@ class SessionRepositoryAdapterTest {
     private static final Workspace TEST_WORKSPACE = Workspace.local(Path.of(System.getProperty("java.io.tmpdir")));
 
     @Autowired
-    private JpaRepository<HistoryMate, String> mateJpa;
+    private JpaRepository<SessionMetadata, String> mateJpa;
 
     @Autowired
-    private HistoryMateLockRepository mateLocks;
+    private SessionMetadataLockRepository mateLocks;
 
     @Autowired
-    private JpaRepository<HistoryEvent, String> eventJpa;
+    private JpaRepository<StoredSessionEvent, String> eventJpa;
 
     @Autowired
-    private JpaSpecificationExecutor<HistoryEvent> eventSpecJpa;
+    private JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa;
 
     @Autowired
     private JsonMapper json;
@@ -103,7 +107,7 @@ class SessionRepositoryAdapterTest {
                     new ChatResponse(List.of(new Generation(new AssistantMessage("回复")))));
             }
         };
-        SessionRuntimeFactory factory = new SessionRuntimeFactory(
+        SessionRuntimeRegistry factory = new SessionRuntimeRegistry(
             mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
 
         String sessionId = "test-turn-normal";
@@ -123,7 +127,7 @@ class SessionRepositoryAdapterTest {
             assertTrue(await(() -> !turns.status(sessionId).isRunning()
                 && turns.status(sessionId).stopReason() != null));
 
-        HistoryMate mate = mateJpa.findById(sessionId).orElseThrow();
+        SessionMetadata mate = mateJpa.findById(sessionId).orElseThrow();
         assertTrue(mate.getMetadata().contains("新标题"));
         assertTrue(mate.getMetadata().contains("gpt-test"));
         assertEquals("gpt-test", seenModel.get());
@@ -141,7 +145,7 @@ class SessionRepositoryAdapterTest {
             .type(EventType.of("PING.AI.ERROR"))
             .payload(Map.of("code", "LLM_ERROR", "message", "模拟模型异常")).build());
 
-        SessionRuntime.HistoryPage firstPage = runtime.history(1, 1);
+        SessionHistoryPage firstPage = runtime.history(1, 1);
         assertEquals(3, firstPage.total());
         assertTrue(firstPage.hasMore());
         assertEquals(1, firstPage.items().size());
@@ -151,7 +155,7 @@ class SessionRepositoryAdapterTest {
         assertNotNull(firstItem.messageId());
         assertTrue(firstItem.index() > 0);
 
-        SessionRuntime.HistoryPage secondPage = runtime.history(2, 2);
+        SessionHistoryPage secondPage = runtime.history(2, 2);
         assertEquals(3, secondPage.total());
         assertFalse(secondPage.hasMore());
         SessionStreamEvent.Assistant secondItem = assertInstanceOf(
@@ -166,7 +170,7 @@ class SessionRepositoryAdapterTest {
         assertEquals("模拟模型异常", errorItem.message());
         assertTrue(errorItem.index() > secondItem.index());
 
-        SessionRuntime.HistoryPage overflowPage = runtime.history(5, 10);
+        SessionHistoryPage overflowPage = runtime.history(5, 10);
         assertTrue(overflowPage.items().isEmpty());
         assertFalse(overflowPage.hasMore());
         assertThrows(IllegalArgumentException.class, () -> runtime.history(0, 10));
@@ -201,7 +205,7 @@ class SessionRepositoryAdapterTest {
                 return modelChunks.asFlux().doOnCancel(() -> upstreamCancelled.set(true));
             }
         };
-        SessionRuntimeFactory factory = new SessionRuntimeFactory(
+        SessionRuntimeRegistry factory = new SessionRuntimeRegistry(
             mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
 
         String sessionId = "test-turn-cancel";
@@ -298,8 +302,8 @@ class SessionRepositoryAdapterTest {
             }
         };
 
-        SessionRuntimeFactory factory = new SessionRuntimeFactory(
-            mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, toolModel, new ToolRegistry(List.of()));
+        SessionRuntimeRegistry factory = new SessionRuntimeRegistry(
+            mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, toolModel, new AgentToolRegistry(List.of()));
         String sessionId = "test-tool-approval";
         SessionRuntime runtime = factory.open(sessionId,
             new SessionSpecification("工具测试", MODEL_OPTIONS, workspace, null));
@@ -331,6 +335,15 @@ class SessionRepositoryAdapterTest {
             assertEquals("approved-content", workspace.readText("note.txt"));
 
             List<SessionStreamEvent> historyItems = runtime.history(1, 50).items();
+            assertTrue(historyItems.stream().anyMatch(SessionStreamEvent.Approval.class::isInstance));
+            assertTrue(historyItems.stream().anyMatch(SessionStreamEvent.ApprovalResult.class::isInstance));
+            assertTrue(historyItems.stream().anyMatch(e -> e instanceof SessionStreamEvent.Approval approval
+                && approval.toolCalls().stream().anyMatch(call -> "call-write-1".equals(call.key()))));
+            assertTrue(historyItems.stream().anyMatch(e -> e instanceof SessionStreamEvent.ApprovalResult result
+                && result.decisions().stream().anyMatch(decision ->
+                    "call-write-1".equals(decision.toolCallId()) && decision.approved())));
+            assertTrue(historyItems.stream().anyMatch(e -> e instanceof SessionStreamEvent.Assistant assistant
+                && !assistant.message().getToolCalls().isEmpty()));
             assertTrue(historyItems.stream().anyMatch(e -> e instanceof SessionStreamEvent.Tool));
             assertTrue(historyItems.stream().anyMatch(e -> e instanceof SessionStreamEvent.Assistant a
                 && "文件已创建".equals(a.message().getText())));
@@ -367,7 +380,7 @@ class SessionRepositoryAdapterTest {
         assertEquals(32, appended.size());
         assertEquals(32L, adapter.getEventVersion(sessionId));
         assertEquals(32, adapter.findEvents(sessionId, EventFilter.all()).size());
-        List<Long> seqs = adapter.findRows(sessionId).stream().map(HistoryEvent::getSeq).sorted().toList();
+        List<Long> seqs = adapter.findRows(sessionId).stream().map(StoredSessionEvent::getSeq).sorted().toList();
         assertEquals(java.util.stream.LongStream.rangeClosed(1, 32).boxed().toList(), seqs);
 
         runConcurrently(16, () -> {

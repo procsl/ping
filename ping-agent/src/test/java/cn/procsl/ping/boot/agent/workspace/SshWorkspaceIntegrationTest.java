@@ -1,6 +1,5 @@
 package cn.procsl.ping.boot.agent.workspace;
 
-import cn.procsl.ping.boot.agent.common.ServiceException;
 import cn.procsl.ping.boot.agent.tool.FileSearchTool;
 import cn.procsl.ping.boot.agent.tool.ReadTool;
 import cn.procsl.ping.boot.agent.tool.ShellTool;
@@ -31,7 +30,7 @@ class SshWorkspaceIntegrationTest {
     Path tempDir;
 
     private SshTestServer server;
-    private final List<Workspaces> created = new ArrayList<>();
+    private final List<WorkspaceRegistry> created = new ArrayList<>();
 
     @BeforeEach
     void setUp() throws Exception {
@@ -40,7 +39,7 @@ class SshWorkspaceIntegrationTest {
 
     @AfterEach
     void tearDown() throws Exception {
-        for (Workspaces w : created) w.close();
+        for (WorkspaceRegistry w : created) w.close();
         if (server != null) server.close();
     }
 
@@ -48,7 +47,7 @@ class SshWorkspaceIntegrationTest {
     @DisplayName("密码认证下 SFTP 读写编辑、glob/grep 与远端 shell 都在选定远端根目录执行")
     void passwordWorkspaceToolsOperateOnRemoteRoot() throws Exception {
         Path kh = tempDir.resolve("known_hosts_pw");
-        Workspaces workspaces = track(TestWorkspaces.create(tempDir.resolve("local-default"), kh));
+        WorkspaceRegistry workspaces = track(WorkspaceTestFixture.create(tempDir.resolve("local-default"), kh));
         seedSsh(workspaces, passwordRow("pw-box", server.password, null, null, "accept_new", kh.toString(), null, true));
         seedWorkspace(workspaces, "pw-ws", "pw-box", "pw-ws");
 
@@ -66,24 +65,24 @@ class SshWorkspaceIntegrationTest {
     @DisplayName("私钥与加密私钥口令认证可用，Host Key strict/fingerprint 校验拦截未知与伪造指纹")
     void privateKeyAndHostKeyVerification() throws Exception {
         Path kh = tempDir.resolve("known_hosts_key");
-        Workspaces seed = track(TestWorkspaces.create(tempDir.resolve("local"), kh));
+        WorkspaceRegistry seed = track(WorkspaceTestFixture.create(tempDir.resolve("local"), kh));
         seedSsh(seed, passwordRow("seed", server.password, null, null, "accept_new", kh.toString(), null, true));
         seedWorkspace(seed, "seed-ws", "seed", "seed-ws");
         seed.open("seed-ws").list(null);
         assertTrue(Files.size(kh) > 0, "accept_new 应写入 known_hosts");
 
-        Workspaces keySpaces = track(TestWorkspaces.create(tempDir.resolve("local"), kh));
-        TestWorkspaces.putSetting(keySpaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
+        WorkspaceRegistry keySpaces = track(WorkspaceTestFixture.create(tempDir.resolve("local"), kh));
+        WorkspaceTestFixture.putSetting(keySpaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
             keyRow("key-plain", server.plainKeyPath(), null, kh.toString(), null),
             keyRow("key-enc", server.encryptedKeyPath(), "key-pass", kh.toString(), null)));
-        TestWorkspaces.putSetting(keySpaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
+        WorkspaceTestFixture.putSetting(keySpaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
             wsItem("key-plain", "ssh", sshConfig("key-plain")), wsItem("key-enc", "ssh", sshConfig("key-enc"))));
         assertTrue(keySpaces.open("key-plain").list(null) != null);
         assertTrue(keySpaces.open("key-enc").list(null) != null);
 
         Path emptyKh = tempDir.resolve("empty_known_hosts");
         Files.writeString(emptyKh, "");
-        Workspaces strictSpaces = track(TestWorkspaces.create(tempDir.resolve("local"), emptyKh));
+        WorkspaceRegistry strictSpaces = track(WorkspaceTestFixture.create(tempDir.resolve("local"), emptyKh));
         seedSsh(strictSpaces, passwordRow("strict-unknown", server.password, null, null, "strict", emptyKh.toString(), null, true));
         seedWorkspace(strictSpaces, "strict-ws", "strict-unknown", "strict-ws");
         Workspace strictWs = strictSpaces.open("strict-ws");
@@ -96,13 +95,13 @@ class SshWorkspaceIntegrationTest {
         try (TestProxyServer http = TestProxyServer.http("proxy-user", "proxy-pass");
              TestProxyServer socks = TestProxyServer.socks("proxy-user", "proxy-pass")) {
             Path kh = tempDir.resolve("kh_proxy");
-            Workspaces workspaces = track(TestWorkspaces.create(tempDir.resolve("local"), kh));
-            TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.SSH_PROXIES, List.of(
+            WorkspaceRegistry workspaces = track(WorkspaceTestFixture.create(tempDir.resolve("local"), kh));
+            WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.SSH_PROXIES, List.of(
                 proxyRow("http-p", "http", http.port()), proxyRow("socks-p", "socks5", socks.port())));
-            TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
+            WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
                 passwordRow("ssh-http", server.password, "http-p", null, "accept_new", kh.toString(), null, true),
                 passwordRow("ssh-socks", server.password, "socks-p", null, "accept_new", kh.toString(), null, true)));
-            TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
+            WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
                 wsItem("ws-http", "ssh", sshConfig("ssh-http")), wsItem("ws-socks", "ssh", sshConfig("ssh-socks"))));
 
             new WriteTool(workspaces.open("ws-http")).write("via-http.txt", "proxy ok\n");
@@ -116,12 +115,12 @@ class SshWorkspaceIntegrationTest {
     @DisplayName("SSH 跳板 direct-tcpip 下工作区可用；SFTP-only 不执行 shell、搜索自动降级遍历")
     void jumpHostAndSftpOnlyFallback() throws Exception {
         Path kh = tempDir.resolve("kh_jump");
-        Workspaces workspaces = track(TestWorkspaces.create(tempDir.resolve("local"), kh));
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
+        WorkspaceRegistry workspaces = track(WorkspaceTestFixture.create(tempDir.resolve("local"), kh));
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
             passwordRow("bastion", server.password, null, null, "accept_new", kh.toString(), null, true),
             passwordRow("behind-jump", server.password, null, "bastion", "accept_new", kh.toString(), null, true),
             passwordRow("sftp-only", server.password, null, null, "accept_new", kh.toString(), null, false)));
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
             Map.of("id", "jump-ws", "type", "ssh", "config", Map.of("root", server.rootDir.toString(), "ssh_id", "behind-jump")),
             Map.of("id", "sftp-ws", "type", "ssh", "config", Map.of("root", server.rootDir.toString(), "ssh_id", "sftp-only"))));
 
@@ -134,24 +133,24 @@ class SshWorkspaceIntegrationTest {
         assertTrue(new ReadTool(sftp).read("only-sftp.txt", 0, 10).contains("sftp-search-word"));
         assertTrue(new FileSearchTool(sftp).grep("sftp-search-word", null, "*.txt").contains("sftp-search-word"));
         assertNotEquals("No files found", new FileSearchTool(sftp).glob("*.txt", null));
-        ServiceException execDenied = assertThrows(ServiceException.class,
+        WorkspaceException execDenied = assertThrows(WorkspaceException.class,
             () -> sftp.exec("echo hi", Duration.ofSeconds(3)));
         assertEquals("WORKSPACE_EXEC_UNSUPPORTED", execDenied.getCode());
     }
 
-    private Workspaces track(Workspaces w) {
+    private WorkspaceRegistry track(WorkspaceRegistry w) {
         created.add(w);
         return w;
     }
 
-    private static void seedSsh(Workspaces workspaces, Map<String, Object> row) {
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(row));
+    private static void seedSsh(WorkspaceRegistry workspaces, Map<String, Object> row) {
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(row));
     }
 
-    private void seedWorkspace(Workspaces workspaces, String wsId, String sshId, String defaultId) {
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
+    private void seedWorkspace(WorkspaceRegistry workspaces, String wsId, String sshId, String defaultId) {
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
             Map.of("id", wsId, "type", "ssh", "config", sshConfig(sshId))));
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.DEFAULT_WORKSPACE, defaultId);
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.DEFAULT_WORKSPACE, defaultId);
     }
 
     private Map<String, Object> sshConfig(String sshId) {

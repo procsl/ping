@@ -16,32 +16,32 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-public final class TestWorkspaces {
+public final class WorkspaceTestFixture {
 
-    private TestWorkspaces() {
+    private WorkspaceTestFixture() {
     }
 
-    public static Workspaces create(Path defaultLocalRoot) {
+    public static WorkspaceRegistry create(Path defaultLocalRoot) {
         return create(defaultLocalRoot, Path.of(System.getProperty("java.io.tmpdir"),
             "test-known-hosts-" + System.nanoTime()));
     }
 
     @SuppressWarnings("unchecked")
-    private static final Map<Workspaces, Map<String, Map<String, Object>>> STORES = new java.util.WeakHashMap<>();
+    private static final Map<WorkspaceRegistry, Map<String, Map<String, Object>>> STORES = new java.util.WeakHashMap<>();
 
-    public static Map<String, Object> globalValues(Workspaces workspaces) {
+    public static Map<String, Object> globalValues(WorkspaceRegistry workspaces) {
         synchronized (STORES) {
             return copy(STORES.get(workspaces).get("global:"));
         }
     }
 
-    public static void putSetting(Workspaces workspaces, String key, Object value) {
+    public static void putSetting(WorkspaceRegistry workspaces, String key, Object value) {
         synchronized (STORES) {
             STORES.get(workspaces).computeIfAbsent("global:", k -> new ConcurrentHashMap<>()).put(key, value);
         }
     }
 
-    public static Workspaces create(Path defaultLocalRoot, Path knownHostsFile) {
+    public static WorkspaceRegistry create(Path defaultLocalRoot, Path knownHostsFile) {
         Map<String, Map<String, Object>> values = new ConcurrentHashMap<>();
         Settings settings = mock(Settings.class);
         when(settings.values(any())).thenAnswer(inv -> {
@@ -69,7 +69,7 @@ public final class TestWorkspaces {
 
         SettingsFactory factory = mock(SettingsFactory.class);
         when(factory.open("ai")).thenReturn(settings);
-        Workspaces workspaces = new Workspaces(factory, defaultLocalRoot.toString(), "");
+        WorkspaceRegistry workspaces = new WorkspaceRegistry(factory, defaultLocalRoot.toString(), "");
         workspaces.initialize();
         synchronized (STORES) {
             STORES.put(workspaces, values);

@@ -1,6 +1,5 @@
 package cn.procsl.ping.boot.agent.workspace;
 
-import cn.procsl.ping.boot.agent.common.ServiceException;
 import cn.procsl.ping.boot.setting.service.Settings;
 
 import java.nio.file.Path;
@@ -61,16 +60,16 @@ final class WorkspaceCatalog {
             ssh.put(s.id(), s);
         }
         validateChain(new ArrayList<>(ssh.values()));
-        List<Workspaces.WorkspaceItem> workspaces = new ArrayList<>();
+        List<WorkspaceRegistry.WorkspaceItem> workspaces = new ArrayList<>();
         for (Map<String, Object> row : listMaps(values.get(WORKSPACE_ITEMS))) {
             String id = requiredText(string(row.get("id")), "工作区缺少 id");
             String type = requiredText(string(row.get("type")), "工作区缺少 type: " + id);
             Map<String, Object> config = row.get("config") instanceof Map<?, ?> m ? copyMap(m) : Map.of();
-            workspaces.add(new Workspaces.WorkspaceItem(id, textOrDefault(string(row.get("name")), id), type, config));
+            workspaces.add(new WorkspaceRegistry.WorkspaceItem(id, textOrDefault(string(row.get("name")), id), type, config));
         }
         if (workspaces.stream().noneMatch(w -> BUILTIN_DEFAULT_ID.equals(w.id()))) {
             Map<String, Object> config = Map.of("root", this.builtinLocalRoot);
-            workspaces.add(new Workspaces.WorkspaceItem(BUILTIN_DEFAULT_ID, "默认本地工作区", "local", config));
+            workspaces.add(new WorkspaceRegistry.WorkspaceItem(BUILTIN_DEFAULT_ID, "默认本地工作区", "local", config));
         }
         String defaultId = emptyToNull(string(values.get(DEFAULT_WORKSPACE)));
         return new Snapshot(Collections.unmodifiableMap(proxies), Collections.unmodifiableMap(ssh),
@@ -202,8 +201,8 @@ final class WorkspaceCatalog {
         if (!condition) throw invalid(message);
     }
 
-    private static ServiceException invalid(String message) {
-        return new ServiceException(400, "WORKSPACE_INVALID", message);
+    private static WorkspaceException invalid(String message) {
+        return new WorkspaceException(400, "WORKSPACE_INVALID", message);
     }
 
     record ProxyProfile(String id, String name, String type, String host, int port,
@@ -217,6 +216,6 @@ final class WorkspaceCatalog {
     }
 
     record Snapshot(Map<String, ProxyProfile> proxies, Map<String, SshProfile> sshProfiles,
-                    List<Workspaces.WorkspaceItem> workspaces, String defaultId) {
+                    List<WorkspaceRegistry.WorkspaceItem> workspaces, String defaultId) {
     }
 }

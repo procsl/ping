@@ -1,11 +1,11 @@
 package cn.procsl.ping.boot.agent.cli;
 
 import cn.procsl.ping.boot.agent.session.SessionRuntime;
-import cn.procsl.ping.boot.agent.session.SessionRuntimeFactory;
+import cn.procsl.ping.boot.agent.session.SessionRuntimeRegistry;
 import cn.procsl.ping.boot.agent.session.value.SessionCommand;
 import cn.procsl.ping.boot.agent.session.value.SessionSpecification;
 import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
-import cn.procsl.ping.boot.agent.workspace.Workspaces;
+import cn.procsl.ping.boot.agent.workspace.WorkspaceRegistry;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -151,8 +151,8 @@ class AgentCliTest {
 
     private static final class TestRig {
 
-        final SessionRuntimeFactory sessionFactory = mock(SessionRuntimeFactory.class);
-        final Workspaces workspaces = mock(Workspaces.class);
+        final SessionRuntimeRegistry sessionRuntimes = mock(SessionRuntimeRegistry.class);
+        final WorkspaceRegistry workspaceRegistry = mock(WorkspaceRegistry.class);
         final SessionRuntime runtime = mock(SessionRuntime.class);
         final OpenAiChatProperties properties = new OpenAiChatProperties();
         final Sinks.Many<SessionStreamEvent> sink = Sinks.many().multicast().onBackpressureBuffer();
@@ -167,9 +167,9 @@ class AgentCliTest {
         TestRig() throws Exception {
             this.properties.setModel("test-model");
             this.workspace = Files.createTempDirectory("agent-cli-test");
-            this.cli = new AgentCli(this.sessionFactory, this.workspaces, this.properties, JSON);
+            this.cli = new AgentCli(this.sessionRuntimes, this.workspaceRegistry, this.properties, JSON);
             when(this.runtime.stream()).thenReturn(this.sink.asFlux());
-            when(this.sessionFactory.open(anyString(), any(SessionSpecification.class))).thenReturn(this.runtime);
+            when(this.sessionRuntimes.open(anyString(), any(SessionSpecification.class))).thenReturn(this.runtime);
         }
 
         void answerMessage(java.util.function.Consumer<SessionCommand.Message> handler) {
@@ -189,7 +189,7 @@ class AgentCliTest {
 
         SessionSpecification capturedSpecification() {
             ArgumentCaptor<SessionSpecification> captor = ArgumentCaptor.forClass(SessionSpecification.class);
-            org.mockito.Mockito.verify(this.sessionFactory).open(anyString(), captor.capture());
+            org.mockito.Mockito.verify(this.sessionRuntimes).open(anyString(), captor.capture());
             return captor.getValue();
         }
 

@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.agent.session;
+package cn.procsl.ping.boot.agent.session.domain;
 
 import cn.procsl.ping.boot.jpa.support.RepositoryCreator;
 import jakarta.persistence.Column;
@@ -27,8 +27,8 @@ import java.util.Set;
     @UniqueConstraint(name = "uk_ai_history_event_session_seq", columnNames = {"session_id", "seq"})
 })
 @NoArgsConstructor
-@RepositoryCreator
-public class HistoryEvent {
+@RepositoryCreator(packageName = "cn.procsl.ping.boot.agent.session.repository")
+public class StoredSessionEvent {
 
     @Id
     @Column(name = "id", length = 64, nullable = false, updatable = false)
@@ -73,7 +73,7 @@ public class HistoryEvent {
         }
     }
 
-    public static void ensureAllNew(List<HistoryEvent> existingRows) {
+    public static void ensureAllNew(List<StoredSessionEvent> existingRows) {
         if (existingRows != null && !existingRows.isEmpty()) {
             throw new IllegalArgumentException("Duplicate session event id: " + existingRows.getFirst().getId());
         }
@@ -85,9 +85,9 @@ public class HistoryEvent {
         }
     }
 
-    public static HistoryEvent of(SessionEvent event, long seq, SessionEventCodec codec) {
+    public static StoredSessionEvent of(SessionEvent event, long seq, SessionEventCodec codec) {
         SessionEventCodec.EncodedEvent encoded = codec.encode(event);
-        HistoryEvent row = new HistoryEvent();
+        StoredSessionEvent row = new StoredSessionEvent();
         row.setId(event.getId());
         row.setSessionId(event.getSessionId());
         row.setSeq(seq);

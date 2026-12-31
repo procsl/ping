@@ -1,6 +1,5 @@
 package cn.procsl.ping.boot.agent.workspace;
 
-import cn.procsl.ping.boot.agent.common.ServiceException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -149,8 +148,8 @@ final class WorkspacePaths {
         return value.replace('\\', '/');
     }
 
-    private static ServiceException outside(String raw) {
-        return new ServiceException(403, "WORKSPACE_PATH_OUTSIDE", "路径超出工作区根目录: " + raw);
+    private static WorkspaceException outside(String raw) {
+        return new WorkspaceException(403, "WORKSPACE_PATH_OUTSIDE", "路径超出工作区根目录: " + raw);
     }
 
     private static String outsideRel(String raw) {

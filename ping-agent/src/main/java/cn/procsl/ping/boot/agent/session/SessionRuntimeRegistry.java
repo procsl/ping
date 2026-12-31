@@ -1,7 +1,10 @@
 package cn.procsl.ping.boot.agent.session;
 
+import cn.procsl.ping.boot.agent.session.domain.SessionMetadata;
+import cn.procsl.ping.boot.agent.session.domain.StoredSessionEvent;
+import cn.procsl.ping.boot.agent.session.repository.SessionMetadataLockRepository;
 import cn.procsl.ping.boot.agent.session.value.SessionSpecification;
-import cn.procsl.ping.boot.agent.tool.ToolRegistry;
+import cn.procsl.ping.boot.agent.tool.AgentToolRegistry;
 import cn.procsl.ping.boot.agent.workspace.Workspace;
 import lombok.NonNull;
 import okhttp3.MediaType;
@@ -38,25 +41,25 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
-public class SessionRuntimeFactory {
+public class SessionRuntimeRegistry {
 
     private final Map<String, SessionRuntime> runtimes = new ConcurrentHashMap<>();
     private final SessionService sessionService;
     private final SessionRepositoryAdapter sessionRepository;
     private final ChatClient chatClient;
-    private final ToolRegistry toolRegistry;
+    private final AgentToolRegistry toolRegistry;
 
     @Autowired
-    public SessionRuntimeFactory(JpaRepository<HistoryMate, String> mateJpa,
-                                 HistoryMateLockRepository mateLocks,
-                                 JpaRepository<HistoryEvent, String> eventJpa,
-                                 JpaSpecificationExecutor<HistoryEvent> eventSpecJpa,
-                                 JsonMapper json,
-                                 PlatformTransactionManager transactionManager,
-                                 OpenAiConnectionDetails connectionDetails,
-                                 OpenAiChatProperties chatProperties,
-                                 ToolRegistry toolRegistry) {
-        this(mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager,
+    public SessionRuntimeRegistry(JpaRepository<SessionMetadata, String> metadataJpa,
+                                  SessionMetadataLockRepository metadataLocks,
+                                  JpaRepository<StoredSessionEvent, String> eventJpa,
+                                  JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
+                                  JsonMapper json,
+                                  PlatformTransactionManager transactionManager,
+                                  OpenAiConnectionDetails connectionDetails,
+                                  OpenAiChatProperties chatProperties,
+                                  AgentToolRegistry toolRegistry) {
+        this(metadataJpa, metadataLocks, eventJpa, eventSpecJpa, json, transactionManager,
             OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
                     .baseUrl(connectionDetails.getBaseUrl())
@@ -67,25 +70,25 @@ public class SessionRuntimeFactory {
                 .build(), toolRegistry);
     }
 
-    SessionRuntimeFactory(JpaRepository<HistoryMate, String> mateJpa,
-                          HistoryMateLockRepository mateLocks,
-                          JpaRepository<HistoryEvent, String> eventJpa,
-                          JpaSpecificationExecutor<HistoryEvent> eventSpecJpa,
-                          JsonMapper json,
-                          PlatformTransactionManager transactionManager,
-                          ChatModel chatModel) {
-        this(mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, chatModel, new ToolRegistry(List.of()));
+    SessionRuntimeRegistry(JpaRepository<SessionMetadata, String> metadataJpa,
+                           SessionMetadataLockRepository metadataLocks,
+                           JpaRepository<StoredSessionEvent, String> eventJpa,
+                           JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
+                           JsonMapper json,
+                           PlatformTransactionManager transactionManager,
+                           ChatModel chatModel) {
+        this(metadataJpa, metadataLocks, eventJpa, eventSpecJpa, json, transactionManager, chatModel, new AgentToolRegistry(List.of()));
     }
 
-    SessionRuntimeFactory(JpaRepository<HistoryMate, String> mateJpa,
-                          HistoryMateLockRepository mateLocks,
-                          JpaRepository<HistoryEvent, String> eventJpa,
-                          JpaSpecificationExecutor<HistoryEvent> eventSpecJpa,
-                          JsonMapper json,
-                          PlatformTransactionManager transactionManager,
-                          ChatModel chatModel, ToolRegistry toolRegistry) {
+    SessionRuntimeRegistry(JpaRepository<SessionMetadata, String> metadataJpa,
+                           SessionMetadataLockRepository metadataLocks,
+                           JpaRepository<StoredSessionEvent, String> eventJpa,
+                           JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
+                           JsonMapper json,
+                           PlatformTransactionManager transactionManager,
+                           ChatModel chatModel, AgentToolRegistry toolRegistry) {
         SessionRepositoryAdapter sessionRepository = new SessionRepositoryAdapter(
-            mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager);
+            metadataJpa, metadataLocks, eventJpa, eventSpecJpa, json, transactionManager);
         this.sessionRepository = sessionRepository;
         this.toolRegistry = toolRegistry;
         this.sessionService = DefaultSessionService.builder()
@@ -116,7 +119,7 @@ public class SessionRuntimeFactory {
     public Optional<String> latestSessionId(Workspace workspace) {
         Objects.requireNonNull(workspace, "workspace 不能为空");
         List<Session> sessions = this.sessionRepository.findByMetadata(
-            SessionRuntime.MATE_WORKSPACE_ID, workspace.id());
+            SessionRuntime.METADATA_WORKSPACE_ID, workspace.id());
         return sessions.isEmpty() ? Optional.empty() : Optional.of(sessions.getLast().id());
     }
 

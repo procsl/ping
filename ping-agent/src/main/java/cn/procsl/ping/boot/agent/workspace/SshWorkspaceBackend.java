@@ -1,6 +1,5 @@
 package cn.procsl.ping.boot.agent.workspace;
 
-import cn.procsl.ping.boot.agent.common.ServiceException;
 import cn.procsl.ping.boot.agent.workspace.Workspace.Entry;
 import cn.procsl.ping.boot.agent.workspace.Workspace.ExecResult;
 import cn.procsl.ping.boot.agent.workspace.Workspace.SearchHit;
@@ -23,16 +22,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Vector;
 
-final class SshBackend implements Workspace.Backend {
+final class SshWorkspaceBackend implements WorkspaceBackend {
 
     private static final int MAX_CAPTURE_BYTES = 1_000_000;
 
     private final String root;
     private final SshProfile profile;
-    private final SshConnections connections;
+    private final SshConnectionPool connections;
     private volatile String canonicalRoot;
 
-    SshBackend(String root, SshProfile profile, SshConnections connections) {
+    SshWorkspaceBackend(String root, SshProfile profile, SshConnectionPool connections) {
         this.root = root.trim().replace('\\', '/');
         this.profile = profile;
         this.connections = connections;
@@ -137,7 +136,7 @@ final class SshBackend implements Workspace.Backend {
     @Override
     public ExecResult exec(String command, Duration timeout) {
         if (!profile.allowShell()) {
-            throw new ServiceException(400, "WORKSPACE_EXEC_UNSUPPORTED",
+            throw new WorkspaceException(400, "WORKSPACE_EXEC_UNSUPPORTED",
                 "该 SSH 配置未开启 shell 执行（allow_shell=false）: " + profile.id());
         }
         Session session = connections.sessionFor(profile);
@@ -171,7 +170,7 @@ final class SshBackend implements Workspace.Backend {
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("SSH 命令执行被中断", error);
-        } catch (ServiceException error) {
+        } catch (WorkspaceException error) {
             throw error;
         } catch (Exception error) {
             throw new IllegalStateException("SSH 命令执行失败: " + error.getMessage(), error);
@@ -320,7 +319,7 @@ final class SshBackend implements Workspace.Backend {
         String real = sftp.realpath(target).replace('\\', '/');
         String base = canonicalRoot(sftp);
         if (!real.equals(base) && !(base.equals("/") || real.startsWith(base + "/"))) {
-            throw new ServiceException(403, "WORKSPACE_PATH_OUTSIDE", "远端路径超出工作区根目录");
+            throw new WorkspaceException(403, "WORKSPACE_PATH_OUTSIDE", "远端路径超出工作区根目录");
         }
     }
 

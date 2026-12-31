@@ -3,7 +3,7 @@ import cn.procsl.ping.boot.agent.tool.FileSearchTool;
 import cn.procsl.ping.boot.agent.tool.ReadTool;
 import cn.procsl.ping.boot.agent.tool.ShellTool;
 import cn.procsl.ping.boot.agent.tool.WriteTool;
-import cn.procsl.ping.boot.agent.tool.ToolRegistry;
+import cn.procsl.ping.boot.agent.tool.AgentToolRegistry;
 import cn.procsl.ping.boot.agent.workspace.Workspace;
 
 import org.junit.jupiter.api.DisplayName;
@@ -176,7 +176,7 @@ class WorkspaceToolsTest {
     @DisplayName("工具回调结果原样返回，不被 JSON 二次转义")
     void toolResultsArePlainText() {
         Workspace workspace = Workspace.local(tempDir);
-        ToolRegistry registry = new ToolRegistry(List.of());
+        AgentToolRegistry registry = new AgentToolRegistry(List.of());
         var write = registry.forWorkspace(workspace).callbacks().stream()
             .filter(callback -> "write".equals(callback.getToolDefinition().name()))
             .findFirst()
@@ -200,7 +200,7 @@ class WorkspaceToolsTest {
     @DisplayName("工具注册名与默认确认标记")
     void registersToolsWithConfirmationDefaults() {
         Workspace workspace = Workspace.local(tempDir);
-        ToolRegistry registry = new ToolRegistry(List.of());
+        AgentToolRegistry registry = new AgentToolRegistry(List.of());
         Map<String, Boolean> tools = registry.forWorkspace(workspace).callbacks().stream()
             .collect(Collectors.toMap(
                 cb -> cb.getToolDefinition().name(),

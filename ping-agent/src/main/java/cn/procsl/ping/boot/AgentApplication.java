@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot;
 
-import cn.procsl.ping.boot.agent.cli.AgentCliBootstrap;
+import cn.procsl.ping.boot.agent.cli.AgentCliLauncher;
 import cn.procsl.ping.boot.jpa.support.extension.EnableJpaExtensionRepositories;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.SpringApplication;
@@ -22,8 +22,8 @@ import org.springframework.boot.persistence.autoconfigure.EntityScan;
 public class AgentApplication {
 
     public static void main(String[] args) {
-        if (AgentCliBootstrap.handles(args)) {
-            int code = AgentCliBootstrap.launch(args, AgentApplication.class);
+        if (AgentCliLauncher.handles(args)) {
+            int code = AgentCliLauncher.launch(args, AgentApplication.class);
             System.exit(code);
             return;
         }

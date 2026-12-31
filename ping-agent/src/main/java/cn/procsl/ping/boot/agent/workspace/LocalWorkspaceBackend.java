@@ -17,25 +17,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
-final class LocalBackend implements Workspace.Backend {
+final class LocalWorkspaceBackend implements WorkspaceBackend {
 
     private static final int MAX_CAPTURE_CHARS = 1_000_000;
 
     private final Path root;
     private final Ripgrep ripgrep;
 
-    LocalBackend(Path root, Ripgrep ripgrep) {
+    LocalWorkspaceBackend(Path root, Ripgrep ripgrep) {
         this.root = root.toAbsolutePath().normalize();
         this.ripgrep = ripgrep;
     }
 
-    static LocalBackend.Config configOf(java.util.Map<String, Object> config) {
+    static LocalWorkspaceBackend.Config configOf(java.util.Map<String, Object> config) {
         Object raw = config.get("root");
         String value = raw == null ? null : raw.toString().trim();
         if (value == null || value.isEmpty()) {
             throw new IllegalArgumentException("local 工作区必须指定 config.root");
         }
-        return new LocalBackend.Config(value);
+        return new LocalWorkspaceBackend.Config(value);
     }
 
     record Config(String root) {

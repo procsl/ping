@@ -12,13 +12,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
-@Component("agentToolRegistry")
-public class ToolRegistry {
+@Component
+public class AgentToolRegistry {
 
     private final List<ToolCallback> externalCallbacks;
 
     @Autowired
-    public ToolRegistry(List<ToolCallbackProvider> providers) {
+    public AgentToolRegistry(List<ToolCallbackProvider> providers) {
         List<ToolCallback> external = new ArrayList<>();
         if (providers != null) {
             for (ToolCallbackProvider provider : providers) {

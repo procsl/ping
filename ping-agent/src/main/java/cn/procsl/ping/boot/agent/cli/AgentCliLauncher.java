@@ -5,9 +5,9 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
-public final class AgentCliBootstrap {
+public final class AgentCliLauncher {
 
-    private AgentCliBootstrap() {
+    private AgentCliLauncher() {
     }
 
     public static boolean handles(String[] args) {

@@ -1,5 +1,8 @@
 package cn.procsl.ping.boot.agent.session;
 
+import cn.procsl.ping.boot.agent.session.domain.SessionMetadata;
+import cn.procsl.ping.boot.agent.session.domain.StoredSessionEvent;
+import cn.procsl.ping.boot.agent.session.repository.SessionMetadataLockRepository;
 import org.jspecify.annotations.NonNull;
 import org.springframework.ai.session.EventFilter;
 import org.springframework.ai.session.Session;
@@ -22,25 +25,25 @@ import java.util.List;
 
 final class SessionRepositoryAdapter implements SessionRepository {
 
-    private static final Sort MATE_ORDER = Sort.by(Sort.Direction.ASC, "createdAt").and(Sort.by(Sort.Direction.ASC, "sessionId"));
+    private static final Sort METADATA_ORDER = Sort.by(Sort.Direction.ASC, "createdAt").and(Sort.by(Sort.Direction.ASC, "sessionId"));
     private static final Sort EVENT_ORDER = Sort.by(Sort.Direction.ASC, "seq");
     private static final Sort LAST_SEQ = Sort.by(Sort.Direction.DESC, "seq");
 
-    private final JpaRepository<HistoryMate, String> mateJpa;
-    private final HistoryMateLockRepository mateLocks;
-    private final JpaRepository<HistoryEvent, String> eventJpa;
-    private final JpaSpecificationExecutor<HistoryEvent> eventSpecJpa;
+    private final JpaRepository<SessionMetadata, String> metadataJpa;
+    private final SessionMetadataLockRepository metadataLocks;
+    private final JpaRepository<StoredSessionEvent, String> eventJpa;
+    private final JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa;
     private final SessionEventCodec codec;
     private final TransactionTemplate transactions;
 
-    SessionRepositoryAdapter(JpaRepository<HistoryMate, String> mateJpa,
-                             HistoryMateLockRepository mateLocks,
-                             JpaRepository<HistoryEvent, String> eventJpa,
-                             JpaSpecificationExecutor<HistoryEvent> eventSpecJpa,
+    SessionRepositoryAdapter(JpaRepository<SessionMetadata, String> metadataJpa,
+                             SessionMetadataLockRepository metadataLocks,
+                             JpaRepository<StoredSessionEvent, String> eventJpa,
+                             JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
                              JsonMapper json,
                              PlatformTransactionManager transactionManager) {
-        this.mateJpa = mateJpa;
-        this.mateLocks = mateLocks;
+        this.metadataJpa = metadataJpa;
+        this.metadataLocks = metadataLocks;
         this.eventJpa = eventJpa;
         this.eventSpecJpa = eventSpecJpa;
         this.codec = new SessionEventCodec(json);
@@ -52,14 +55,14 @@ final class SessionRepositoryAdapter implements SessionRepository {
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
                 this.transactions.executeWithoutResult(status -> {
-                    HistoryMate mate = this.mateLocks.findBySessionId(session.id()).orElseGet(HistoryMate::new);
-                    mate.update(session, this.codec);
-                    this.mateJpa.save(mate);
-                    this.mateJpa.flush();
+                    SessionMetadata metadata = this.metadataLocks.findBySessionId(session.id()).orElseGet(SessionMetadata::new);
+                    metadata.update(session, this.codec);
+                    this.metadataJpa.save(metadata);
+                    this.metadataJpa.flush();
                 });
                 return session;
             } catch (DataIntegrityViolationException ex) {
-                if (attempt == 1 || !this.mateJpa.existsById(session.id())) {
+                if (attempt == 1 || !this.metadataJpa.existsById(session.id())) {
                     throw ex;
                 }
             }
@@ -71,18 +74,18 @@ final class SessionRepositoryAdapter implements SessionRepository {
     public boolean saveIfAbsent(@NonNull Session session) {
         try {
             Boolean saved = this.transactions.execute(status -> {
-                if (this.mateJpa.existsById(session.id())) {
+                if (this.metadataJpa.existsById(session.id())) {
                     return false;
                 }
-                HistoryMate mate = new HistoryMate();
-                mate.update(session, this.codec);
-                this.mateJpa.save(mate);
-                this.mateJpa.flush();
+                SessionMetadata metadata = new SessionMetadata();
+                metadata.update(session, this.codec);
+                this.metadataJpa.save(metadata);
+                this.metadataJpa.flush();
                 return true;
             });
             return Boolean.TRUE.equals(saved);
         } catch (DataIntegrityViolationException ex) {
-            if (this.mateJpa.existsById(session.id())) {
+            if (this.metadataJpa.existsById(session.id())) {
                 return false;
             }
             throw ex;
@@ -91,19 +94,19 @@ final class SessionRepositoryAdapter implements SessionRepository {
 
     @Override
     public Session findById(@NonNull String sessionId) {
-        HistoryMate mate = this.mateJpa.findById(sessionId).orElse(null);
-        if (mate == null || mate.isExpired(Instant.now())) {
+        SessionMetadata metadata = this.metadataJpa.findById(sessionId).orElse(null);
+        if (metadata == null || metadata.isExpired(Instant.now())) {
             return null;
         }
-        return mate.toSession(this.codec);
+        return metadata.toSession(this.codec);
     }
 
     @Override
     public List<Session> findByMetadata(@NonNull String name, @NonNull String value) {
         Instant now = Instant.now();
-        return this.mateJpa.findAll(MATE_ORDER).stream()
-            .filter(mate -> !mate.isExpired(now))
-            .filter(mate -> mate.hasMetadata(name, value, this.codec))
+        return this.metadataJpa.findAll(METADATA_ORDER).stream()
+            .filter(metadata -> !metadata.isExpired(now))
+            .filter(metadata -> metadata.hasMetadata(name, value, this.codec))
             .map(m -> m.toSession(this.codec))
             .toList();
     }
@@ -111,37 +114,37 @@ final class SessionRepositoryAdapter implements SessionRepository {
     @Override
     public void delete(@NonNull String sessionId) {
         this.transactions.executeWithoutResult(status -> {
-            HistoryMate locked = this.mateLocks.findBySessionId(sessionId).orElse(null);
-            List<HistoryEvent> events = this.findRows(sessionId);
+            SessionMetadata locked = this.metadataLocks.findBySessionId(sessionId).orElse(null);
+            List<StoredSessionEvent> events = this.findRows(sessionId);
             if (!events.isEmpty()) {
                 this.eventJpa.deleteAllInBatch(events);
             }
             if (locked != null) {
-                this.mateJpa.delete(locked);
+                this.metadataJpa.delete(locked);
             }
-            this.mateJpa.flush();
+            this.metadataJpa.flush();
         });
     }
 
     @Override
     public int deleteExpiredSessions(Instant before) {
-        List<String> candidates = this.mateJpa.findAll(MATE_ORDER).stream()
-            .filter(mate -> mate.isExpired(before))
-            .map(HistoryMate::getSessionId)
+        List<String> candidates = this.metadataJpa.findAll(METADATA_ORDER).stream()
+            .filter(metadata -> metadata.isExpired(before))
+            .map(SessionMetadata::getSessionId)
             .toList();
         int count = 0;
         for (String sessionId : candidates) {
             Boolean removed = this.transactions.execute(status -> {
-                HistoryMate locked = this.mateLocks.findBySessionId(sessionId).orElse(null);
+                SessionMetadata locked = this.metadataLocks.findBySessionId(sessionId).orElse(null);
                 if (locked == null || !locked.isExpired(before)) {
                     return false;
                 }
-                List<HistoryEvent> events = this.findRows(sessionId);
+                List<StoredSessionEvent> events = this.findRows(sessionId);
                 if (!events.isEmpty()) {
                     this.eventJpa.deleteAllInBatch(events);
                 }
-                this.mateJpa.delete(locked);
-                this.mateJpa.flush();
+                this.metadataJpa.delete(locked);
+                this.metadataJpa.flush();
                 return true;
             });
             if (Boolean.TRUE.equals(removed)) {
@@ -156,19 +159,19 @@ final class SessionRepositoryAdapter implements SessionRepository {
         String sessionId = event.getSessionId();
         try {
             this.transactions.executeWithoutResult(status -> {
-                HistoryMate mate = lockMate(sessionId);
-                HistoryEvent existing = this.eventJpa.findById(event.getId()).orElse(null);
+                SessionMetadata metadata = lockMetadata(sessionId);
+                StoredSessionEvent existing = this.eventJpa.findById(event.getId()).orElse(null);
                 if (existing != null) {
                     existing.checkSessionMatch(sessionId);
                     return;
                 }
                 long seq = this.nextSeq(sessionId);
-                this.eventJpa.save(HistoryEvent.of(event, seq, this.codec));
-                mate.advanceVersion();
-                this.mateJpa.flush();
+                this.eventJpa.save(StoredSessionEvent.of(event, seq, this.codec));
+                metadata.advanceVersion();
+                this.metadataJpa.flush();
             });
         } catch (DataIntegrityViolationException ex) {
-            HistoryEvent winner = this.eventJpa.findById(event.getId()).orElse(null);
+            StoredSessionEvent winner = this.eventJpa.findById(event.getId()).orElse(null);
             if (winner != null) {
                 winner.checkSessionMatch(sessionId);
                 return;
@@ -179,22 +182,22 @@ final class SessionRepositoryAdapter implements SessionRepository {
 
     @Override
     public boolean appendEvents(@NonNull String sessionId, @NonNull List<SessionEvent> events, long expectedVersion) {
-        HistoryEvent.validateBatch(sessionId, events);
+        StoredSessionEvent.validateBatch(sessionId, events);
         Boolean appended = this.transactions.execute(status -> {
-            HistoryMate mate = lockMate(sessionId);
-            if (!mate.matchesVersion(expectedVersion)) {
+            SessionMetadata metadata = lockMetadata(sessionId);
+            if (!metadata.matchesVersion(expectedVersion)) {
                 return false;
             }
-            List<HistoryEvent> existing = this.eventJpa.findAllById(events.stream().map(SessionEvent::getId).toList());
-            HistoryEvent.ensureAllNew(existing);
+            List<StoredSessionEvent> existing = this.eventJpa.findAllById(events.stream().map(SessionEvent::getId).toList());
+            StoredSessionEvent.ensureAllNew(existing);
             long seq = this.nextSeq(sessionId);
-            List<HistoryEvent> rows = new ArrayList<>(events.size());
+            List<StoredSessionEvent> rows = new ArrayList<>(events.size());
             for (SessionEvent event : events) {
-                rows.add(HistoryEvent.of(event, seq++, this.codec));
+                rows.add(StoredSessionEvent.of(event, seq++, this.codec));
             }
             this.eventJpa.saveAll(rows);
-            mate.advanceVersion();
-            this.mateJpa.flush();
+            metadata.advanceVersion();
+            this.metadataJpa.flush();
             return true;
         });
         return Boolean.TRUE.equals(appended);
@@ -202,7 +205,7 @@ final class SessionRepositoryAdapter implements SessionRepository {
 
     @Override
     public long getEventVersion(@NonNull String sessionId) {
-        return this.mateJpa.findById(sessionId).map(HistoryMate::getEventVersion).orElse(0L);
+        return this.metadataJpa.findById(sessionId).map(SessionMetadata::getEventVersion).orElse(0L);
     }
 
     @Override
@@ -211,23 +214,23 @@ final class SessionRepositoryAdapter implements SessionRepository {
         return filter.apply(events);
     }
 
-    List<HistoryEvent> findRows(String sessionId) {
-        Specification<HistoryEvent> spec = (root, query, cb) -> cb.equal(root.get("sessionId"), sessionId);
+    List<StoredSessionEvent> findRows(String sessionId) {
+        Specification<StoredSessionEvent> spec = (root, query, cb) -> cb.equal(root.get("sessionId"), sessionId);
         return this.eventSpecJpa.findAll(spec, EVENT_ORDER);
     }
 
-    SessionEvent toEvent(HistoryEvent row) {
+    SessionEvent toEvent(StoredSessionEvent row) {
         return row.toEvent(this.codec);
     }
 
-    private HistoryMate lockMate(String sessionId) {
-        return this.mateLocks.findBySessionId(sessionId)
+    private SessionMetadata lockMetadata(String sessionId) {
+        return this.metadataLocks.findBySessionId(sessionId)
             .orElseThrow(() -> new IllegalArgumentException("Session not found: " + sessionId));
     }
 
     private long nextSeq(String sessionId) {
-        Specification<HistoryEvent> spec = (root, query, cb) -> cb.equal(root.get("sessionId"), sessionId);
-        List<HistoryEvent> top = this.eventSpecJpa.findAll(spec,
+        Specification<StoredSessionEvent> spec = (root, query, cb) -> cb.equal(root.get("sessionId"), sessionId);
+        List<StoredSessionEvent> top = this.eventSpecJpa.findAll(spec,
             PageRequest.of(0, 1, LAST_SEQ)).getContent();
         return top.isEmpty() ? 1L : top.getFirst().getSeq() + 1L;
     }

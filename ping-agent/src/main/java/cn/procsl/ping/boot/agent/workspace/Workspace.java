@@ -1,7 +1,5 @@
 package cn.procsl.ping.boot.agent.workspace;
 
-import cn.procsl.ping.boot.agent.common.ServiceException;
-
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -24,11 +22,11 @@ public final class Workspace {
     private final String type;
     private final String projectKey;
     private final String displayRoot;
-    private final Backend backend;
+    private final WorkspaceBackend backend;
     private final WorkspacePaths paths;
 
     Workspace(String id, String name, String type, String projectKey, String displayRoot,
-              Backend backend, WorkspacePaths paths) {
+              WorkspaceBackend backend, WorkspacePaths paths) {
         this.id = Objects.requireNonNull(id, "id 不能为空");
         this.name = Objects.requireNonNull(name, "name 不能为空");
         this.type = Objects.requireNonNull(type, "type 不能为空");
@@ -41,7 +39,7 @@ public final class Workspace {
     public static Workspace local(Path root) {
         WorkspacePaths paths = WorkspacePaths.local(root);
         return new Workspace("local:" + paths.full(""), paths.displayRoot(), "local",
-            paths.full(""), paths.displayRoot(), new LocalBackend(paths.rootPath(), new Ripgrep("")), paths);
+            paths.full(""), paths.displayRoot(), new LocalWorkspaceBackend(paths.rootPath(), new Ripgrep("")), paths);
     }
 
     public String id() {
@@ -139,7 +137,7 @@ public final class Workspace {
         return rel;
     }
 
-    static List<SearchHit> genericSearch(Backend backend, String baseRel, SearchQuery query) {
+    static List<SearchHit> genericSearch(WorkspaceBackend backend, String baseRel, SearchQuery query) {
         Pattern regex = null;
         if (query.contentSearch()) {
             try {
@@ -191,7 +189,7 @@ public final class Workspace {
         return List.copyOf(hits);
     }
 
-    private static void appendTextMatches(Backend backend, Entry entry, Pattern regex, List<SearchHit> hits) {
+    private static void appendTextMatches(WorkspaceBackend backend, Entry entry, Pattern regex, List<SearchHit> hits) {
         byte[] bytes;
         try {
             bytes = backend.read(entry.path(), MAX_GREP_FILE_BYTES);
@@ -263,24 +261,6 @@ public final class Workspace {
             }
         }
         return out.toString();
-    }
-
-    interface Backend {
-        Stat stat(String relativePath);
-
-        List<Entry> list(String relativePath);
-
-        byte[] read(String relativePath, long maxBytes);
-
-        void write(String relativePath, byte[] content);
-
-        default ExecResult exec(String command, Duration timeout) {
-            throw new ServiceException(400, "WORKSPACE_EXEC_UNSUPPORTED", "当前工作区不支持命令执行");
-        }
-
-        default List<SearchHit> search(String baseRelativePath, SearchQuery query) {
-            return genericSearch(this, baseRelativePath, query);
-        }
     }
 
     public record Stat(boolean exists, boolean directory, boolean regularFile,

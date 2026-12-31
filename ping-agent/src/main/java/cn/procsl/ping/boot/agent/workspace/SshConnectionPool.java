@@ -1,6 +1,5 @@
 package cn.procsl.ping.boot.agent.workspace;
 
-import cn.procsl.ping.boot.agent.common.ServiceException;
 import cn.procsl.ping.boot.agent.workspace.WorkspaceCatalog.ProxyProfile;
 import cn.procsl.ping.boot.agent.workspace.WorkspaceCatalog.SshProfile;
 import cn.procsl.ping.boot.agent.workspace.WorkspaceCatalog.Snapshot;
@@ -35,12 +34,12 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Supplier;
 
-final class SshConnections {
+final class SshConnectionPool {
 
     private final Supplier<Snapshot> snapshots;
     private final ConcurrentMap<String, Session> sessions = new ConcurrentHashMap<>();
 
-    SshConnections(Supplier<Snapshot> snapshots) {
+    SshConnectionPool(Supplier<Snapshot> snapshots) {
         this.snapshots = snapshots;
     }
 
@@ -56,10 +55,10 @@ final class SshConnections {
             Session created;
             try {
                 created = openSession(profile, snapshot, new HashSet<>(), 0);
-            } catch (ServiceException error) {
+            } catch (WorkspaceException error) {
                 throw error;
             } catch (Exception error) {
-                throw new ServiceException(400, "WORKSPACE_SSH_FAILED",
+                throw new WorkspaceException(400, "WORKSPACE_SSH_FAILED",
                     "SSH 会话建立失败: " + messageOf(error), error);
             }
             sessions.put(key, created);
@@ -74,7 +73,7 @@ final class SshConnections {
             channel = (ChannelSftp) session.openChannel("sftp");
             channel.connect(profile.connectTimeoutMs());
             return call.run(channel);
-        } catch (ServiceException error) {
+        } catch (WorkspaceException error) {
             throw error;
         } catch (Exception error) {
             throw new IllegalArgumentException("SFTP 操作失败: " + messageOf(error), error);
@@ -93,7 +92,7 @@ final class SshConnections {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(profile.host(), profile.port()), 8_000);
         } catch (IOException error) {
-            throw new ServiceException(400, "WORKSPACE_PROXY_FAILED",
+            throw new WorkspaceException(400, "WORKSPACE_PROXY_FAILED",
                 "代理连接失败: " + profile.host() + ":" + profile.port() + " - " + messageOf(error), error);
         }
     }
@@ -101,7 +100,7 @@ final class SshConnections {
     void testSsh(SshProfile profile) {
         Session session = sessionFor(profile);
         if (!session.isConnected()) {
-            throw new ServiceException(400, "WORKSPACE_SSH_FAILED", "SSH 会话未建立: " + profile.id());
+            throw new WorkspaceException(400, "WORKSPACE_SSH_FAILED", "SSH 会话未建立: " + profile.id());
         }
     }
 
@@ -123,7 +122,7 @@ final class SshConnections {
     private Session openSession(SshProfile profile, Snapshot snapshot, Set<String> visiting, int depth)
         throws Exception {
         if (depth > 4 || !visiting.add(profile.id())) {
-            throw new ServiceException(400, "WORKSPACE_SSH_CHAIN_INVALID", "SSH 跳板链循环或超过最大深度");
+            throw new WorkspaceException(400, "WORKSPACE_SSH_CHAIN_INVALID", "SSH 跳板链循环或超过最大深度");
         }
         JSch jsch = new JSch();
         Session session = null;
@@ -136,14 +135,14 @@ final class SshConnections {
             if (profile.proxyId() != null) {
                 ProxyProfile proxyProfile = snapshot.proxies().get(profile.proxyId());
                 if (proxyProfile == null) {
-                    throw new ServiceException(400, "WORKSPACE_INVALID", "代理不存在: " + profile.proxyId());
+                    throw new WorkspaceException(400, "WORKSPACE_INVALID", "代理不存在: " + profile.proxyId());
                 }
                 session.setProxy(createProxy(proxyProfile));
             }
             if (profile.jumpSshId() != null) {
                 SshProfile jumpProfile = snapshot.sshProfiles().get(profile.jumpSshId());
                 if (jumpProfile == null) {
-                    throw new ServiceException(400, "WORKSPACE_INVALID", "跳板 SSH 配置不存在: " + profile.jumpSshId());
+                    throw new WorkspaceException(400, "WORKSPACE_INVALID", "跳板 SSH 配置不存在: " + profile.jumpSshId());
                 }
                 Session jumpSession = sessionFor(jumpProfile);
                 jumpChannel = (ChannelDirectTCPIP) jumpSession.openChannel("direct-tcpip");
@@ -169,12 +168,12 @@ final class SshConnections {
             session.connect(profile.connectTimeoutMs());
             visiting.remove(profile.id());
             return session;
-        } catch (ServiceException error) {
+        } catch (WorkspaceException error) {
             cleanupFailed(session, jumpChannel);
             throw error;
         } catch (Exception error) {
             cleanupFailed(session, jumpChannel);
-            throw new ServiceException(400, "WORKSPACE_SSH_FAILED",
+            throw new WorkspaceException(400, "WORKSPACE_SSH_FAILED",
                 "SSH 连接失败 (" + profile.host() + ":" + profile.port() + "): " + messageOf(error), error);
         }
     }

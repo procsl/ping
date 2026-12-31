@@ -95,6 +95,37 @@ public sealed interface SessionStreamEvent {
         }
     }
 
+    record ApprovalResult(String answerId, String questionId, List<Decision> decisions, long index)
+        implements SessionStreamEvent {
+
+        public ApprovalResult {
+            if (answerId == null || answerId.isBlank()) {
+                throw new IllegalArgumentException("answerId 不能为空");
+            }
+            if (questionId == null || questionId.isBlank()) {
+                throw new IllegalArgumentException("questionId 不能为空");
+            }
+            decisions = decisions == null ? List.of() : List.copyOf(decisions);
+        }
+
+        public static ApprovalResult of(String answerId, String questionId, List<Decision> decisions, long index) {
+            return new ApprovalResult(answerId, questionId, decisions, index);
+        }
+
+        @Override
+        public String type() {
+            return "approval.resolved";
+        }
+
+        public record Decision(String toolCallId, boolean approved, String message) {
+            public Decision {
+                if (toolCallId == null || toolCallId.isBlank()) {
+                    throw new IllegalArgumentException("toolCallId 不能为空");
+                }
+            }
+        }
+    }
+
     record Ack(String commandId) implements SessionStreamEvent {
         public static Ack of(String commandId) {
             return new Ack(commandId);

@@ -1,12 +1,12 @@
 package cn.procsl.ping.boot.agent.cli;
 
 import cn.procsl.ping.boot.agent.session.SessionRuntime;
-import cn.procsl.ping.boot.agent.session.SessionRuntimeFactory;
+import cn.procsl.ping.boot.agent.session.SessionRuntimeRegistry;
 import cn.procsl.ping.boot.agent.session.value.SessionCommand;
 import cn.procsl.ping.boot.agent.session.value.SessionSpecification;
 import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
 import cn.procsl.ping.boot.agent.workspace.Workspace;
-import cn.procsl.ping.boot.agent.workspace.Workspaces;
+import cn.procsl.ping.boot.agent.workspace.WorkspaceRegistry;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiChatProperties;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Component;
@@ -31,15 +31,15 @@ public class AgentCli {
     private static final int TITLE_LIMIT = 50;
     private static final String DENY_MESSAGE = "非交互模式默认拒绝工具调用，使用 --auto 自动批准";
 
-    private final SessionRuntimeFactory sessionFactory;
-    private final Workspaces workspaces;
+    private final SessionRuntimeRegistry sessionRuntimes;
+    private final WorkspaceRegistry workspaceRegistry;
     private final OpenAiChatProperties chatProperties;
     private final JsonMapper json;
 
-    public AgentCli(SessionRuntimeFactory sessionFactory, Workspaces workspaces,
+    public AgentCli(SessionRuntimeRegistry sessionRuntimes, WorkspaceRegistry workspaceRegistry,
                     OpenAiChatProperties chatProperties, JsonMapper json) {
-        this.sessionFactory = sessionFactory;
-        this.workspaces = workspaces;
+        this.sessionRuntimes = sessionRuntimes;
+        this.workspaceRegistry = workspaceRegistry;
         this.chatProperties = chatProperties;
         this.json = json;
     }
@@ -76,7 +76,7 @@ public class AgentCli {
         String title = StringUtils.hasText(options.title()) ? options.title() : deriveTitle(message);
         OpenAiChatOptions model = this.buildModel(options);
         SessionSpecification specification = new SessionSpecification(title, model, workspace, null);
-        SessionRuntime runtime = this.sessionFactory.open(sessionId, specification);
+        SessionRuntime runtime = this.sessionRuntimes.open(sessionId, specification);
 
         CliEventRenderer renderer = new CliEventRenderer(options.format(), out, err, this.json, sessionId);
         BlockingQueue<CliSignal> queue = new LinkedBlockingQueue<>();
@@ -185,7 +185,7 @@ public class AgentCli {
         if (StringUtils.hasText(options.directory())) {
             return Workspace.local(Path.of(options.directory()));
         }
-        return this.workspaces.open(options.workspaceId());
+        return this.workspaceRegistry.open(options.workspaceId());
     }
 
     private String resolveSessionId(CliRunOptions options, Workspace workspace) {
@@ -193,7 +193,7 @@ public class AgentCli {
             return options.sessionId();
         }
         if (options.continueSession()) {
-            return this.sessionFactory.latestSessionId(workspace)
+            return this.sessionRuntimes.latestSessionId(workspace)
                 .orElseThrow(() -> new CliException("当前工作区没有可继续的会话"));
         }
         return "ses_" + UUID.randomUUID().toString().replace("-", "");

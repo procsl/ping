@@ -6,18 +6,18 @@ import reactor.core.publisher.Sinks;
 
 import java.util.concurrent.locks.ReentrantLock;
 
-final class SessionChannel {
+final class SessionStreamChannel {
 
     private static final int DEFAULT_BUFFER_SIZE = 256;
 
     private final Sinks.Many<SessionStreamEvent> sink;
     private final ReentrantLock lock = new ReentrantLock();
 
-    SessionChannel() {
+    SessionStreamChannel() {
         this(DEFAULT_BUFFER_SIZE);
     }
 
-    SessionChannel(int bufferSize) {
+    SessionStreamChannel(int bufferSize) {
         if (bufferSize <= 0) {
             throw new IllegalArgumentException("bufferSize 必须大于 0");
         }

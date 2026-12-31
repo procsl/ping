@@ -1,6 +1,5 @@
 package cn.procsl.ping.boot.agent.workspace;
 
-import cn.procsl.ping.boot.agent.common.ServiceException;
 import cn.procsl.ping.boot.agent.tool.EditTool;
 import cn.procsl.ping.boot.agent.tool.FileSearchTool;
 import cn.procsl.ping.boot.agent.tool.ReadTool;
@@ -29,23 +28,23 @@ class WorkspaceCoreTest {
     @Test
     @DisplayName("open 从 Settings 读取目录并拒绝坏引用与非法跳板链")
     void openReadsCatalogFromSettingsAndRejectsBrokenRefs() {
-        Workspaces workspaces = TestWorkspaces.create(tempDir);
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
+        WorkspaceRegistry workspaces = WorkspaceTestFixture.create(tempDir);
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
             Map.of("id", "ssh-a", "host", "127.0.0.1", "username", "u",
                 "auth_type", "password", "password", "p", "proxy_id", "missing-proxy")));
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
             Map.of("id", "ssh-a-ws", "name", "远端目录", "type", "ssh",
                 "config", Map.of("root", "/srv/app", "ssh_id", "ssh-a"))));
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.DEFAULT_WORKSPACE, "ssh-a-ws");
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.DEFAULT_WORKSPACE, "ssh-a-ws");
 
         assertEquals("ssh-a-ws", workspaces.openDefault().id());
         assertEquals("ssh-a-ws", workspaces.open("ssh-a-ws").id());
-        assertThrows(ServiceException.class, () -> workspaces.open("missing-ws"));
+        assertThrows(WorkspaceException.class, () -> workspaces.open("missing-ws"));
 
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.SSH_CONFIGS, List.of(
             Map.of("id", "self-jump", "host", "127.0.0.1", "username", "u",
                 "auth_type", "password", "password", "p", "jump_ssh_id", "self-jump")));
-        assertThrows(ServiceException.class, () -> workspaces.open("ssh-a-ws"));
+        assertThrows(WorkspaceException.class, () -> workspaces.open("ssh-a-ws"));
         workspaces.close();
     }
 
@@ -57,11 +56,11 @@ class WorkspaceCoreTest {
         Path outside = Files.writeString(tempDir.resolve("secret.txt"), "outside");
         Files.createSymbolicLink(rootA.resolve("link-out"), outside);
 
-        Workspaces workspaces = TestWorkspaces.create(rootA);
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
+        WorkspaceRegistry workspaces = WorkspaceTestFixture.create(rootA);
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.WORKSPACE_ITEMS, List.of(
             Map.of("id", "ws-a", "type", "local", "config", Map.of("root", rootA.toString())),
             Map.of("id", "ws-b", "type", "local", "config", Map.of("root", rootB.toString()))));
-        TestWorkspaces.putSetting(workspaces, WorkspaceCatalog.DEFAULT_WORKSPACE, "ws-a");
+        WorkspaceTestFixture.putSetting(workspaces, WorkspaceCatalog.DEFAULT_WORKSPACE, "ws-a");
 
         Workspace a = workspaces.open("ws-a");
         Workspace b = workspaces.open("ws-b");
@@ -75,11 +74,11 @@ class WorkspaceCoreTest {
         assertTrue(new FileSearchTool(a).grep("needle", null, "**/*.txt").contains("needle-a"));
         assertTrue(new ShellTool(a).shell("pwd", 5000L, null).contains(rootA.toString()));
 
-        ServiceException outsidePath = assertThrows(ServiceException.class,
+        WorkspaceException outsidePath = assertThrows(WorkspaceException.class,
             () -> a.readText("../secret.txt"));
         assertEquals("WORKSPACE_PATH_OUTSIDE", outsidePath.getCode());
-        assertThrows(ServiceException.class, () -> a.readText(rootB + "/any.txt"));
-        ServiceException symlinkEscape = assertThrows(ServiceException.class,
+        assertThrows(WorkspaceException.class, () -> a.readText(rootB + "/any.txt"));
+        WorkspaceException symlinkEscape = assertThrows(WorkspaceException.class,
             () -> a.readText("link-out"));
         assertEquals("WORKSPACE_PATH_OUTSIDE", symlinkEscape.getCode());
         workspaces.close();

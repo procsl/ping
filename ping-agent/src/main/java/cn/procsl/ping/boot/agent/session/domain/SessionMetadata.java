@@ -1,16 +1,19 @@
-package cn.procsl.ping.boot.agent.session;
+package cn.procsl.ping.boot.agent.session.domain;
 
 import cn.procsl.ping.boot.jpa.support.RepositoryCreator;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import jakarta.persistence.PostLoad;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import org.springframework.ai.session.Session;
 import org.springframework.ai.session.support.SessionEventCodec;
+import org.springframework.data.domain.Persistable;
 
 import java.time.Instant;
 import java.util.Map;
@@ -20,8 +23,8 @@ import java.util.Map;
 @Entity
 @Table(name = "ai_history_mate")
 @NoArgsConstructor
-@RepositoryCreator
-public class HistoryMate {
+@RepositoryCreator(packageName = "cn.procsl.ping.boot.agent.session.repository")
+public class SessionMetadata implements Persistable<String> {
 
     @Id
     @Column(name = "session_id", length = 64, nullable = false, updatable = false)
@@ -38,6 +41,24 @@ public class HistoryMate {
 
     @Column(name = "metadata", columnDefinition = "TEXT", nullable = false)
     private String metadata = "{}";
+
+    @Transient
+    private boolean newEntity = true;
+
+    @Override
+    public String getId() {
+        return this.sessionId;
+    }
+
+    @Override
+    public boolean isNew() {
+        return this.newEntity;
+    }
+
+    @PostLoad
+    void markLoaded() {
+        this.newEntity = false;
+    }
 
     public void update(Session session, SessionEventCodec codec) {
         this.sessionId = session.id();
