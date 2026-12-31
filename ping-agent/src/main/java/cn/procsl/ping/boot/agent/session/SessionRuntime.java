@@ -31,6 +31,7 @@ import org.springframework.ai.session.advisor.SessionAdvisors;
 import org.springframework.ai.session.advisor.SessionMemoryAdvisor;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.SignalType;
 import reactor.core.publisher.Sinks;
 
 import java.util.HashMap;
@@ -52,7 +53,7 @@ public class SessionRuntime {
     private static final String MATE_TITLE = "ping.title";
     private static final String DEFAULT_TITLE = "新会话";
     private static final String MATE_REASONING_EFFORT = "ping.reasoning_effort";
-    private static final String MATE_WORKSPACE_ID = "ping.workspace_id";
+    static final String MATE_WORKSPACE_ID = "ping.workspace_id";
     private static final String MATE_PARENT_SESSION_ID = "ping.parent_session_id";
     private static final String MATE_ARCHIVED = "ping.archived";
     private static final EventType ERROR_EVENT_TYPE = EventType.of("PING.AI.ERROR");
@@ -192,8 +193,20 @@ public class SessionRuntime {
             .map(SessionStreamEvent.Delta::of)
             .takeUntilOther(cancel.asMono())
             .doOnComplete(this::publishApprovalIfParked)
-            .doFinally(signal -> this.activeCancel.compareAndSet(cancel, null))
+            .doFinally(signal -> {
+                this.activeCancel.compareAndSet(cancel, null);
+                this.channel.publish(this.turnEnd(signal));
+            })
             .subscribe(this.channel::publish, this::publishStreamError);
+    }
+
+    private SessionStreamEvent.TurnEnd turnEnd(SignalType signal) {
+        if (signal == SignalType.ON_ERROR) {
+            return SessionStreamEvent.TurnEnd.failed();
+        }
+        return this.turns.status(this.sessionId).isParked()
+            ? SessionStreamEvent.TurnEnd.waitingApproval()
+            : SessionStreamEvent.TurnEnd.completed();
     }
 
     private void publishApprovalIfParked() {

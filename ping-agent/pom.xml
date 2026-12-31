@@ -11,7 +11,7 @@
     </parent>
 
     <packaging>jar</packaging>
-    <artifactId>ping-ai</artifactId>
+    <artifactId>ping-agent</artifactId>
     <name>Ping AI助手</name>
 
     <properties>

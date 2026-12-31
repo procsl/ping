@@ -106,6 +106,36 @@ public sealed interface SessionStreamEvent {
         }
     }
 
+    record TurnEnd(String status) implements SessionStreamEvent {
+
+        public static final String COMPLETED = "completed";
+        public static final String WAITING_APPROVAL = "waiting_approval";
+        public static final String FAILED = "failed";
+
+        public TurnEnd {
+            if (status == null || status.isBlank()) {
+                throw new IllegalArgumentException("status 不能为空");
+            }
+        }
+
+        public static TurnEnd completed() {
+            return new TurnEnd(COMPLETED);
+        }
+
+        public static TurnEnd waitingApproval() {
+            return new TurnEnd(WAITING_APPROVAL);
+        }
+
+        public static TurnEnd failed() {
+            return new TurnEnd(FAILED);
+        }
+
+        @Override
+        public String type() {
+            return "session.turn.end";
+        }
+    }
+
     record Error(String code, String message, long index) implements SessionStreamEvent {
         public static Error of(String code, String message) {
             return new Error(code, message, 0L);

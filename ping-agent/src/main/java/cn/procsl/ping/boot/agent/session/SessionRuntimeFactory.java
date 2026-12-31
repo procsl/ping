@@ -2,6 +2,7 @@ package cn.procsl.ping.boot.agent.session;
 
 import cn.procsl.ping.boot.agent.session.value.SessionSpecification;
 import cn.procsl.ping.boot.agent.tool.ToolRegistry;
+import cn.procsl.ping.boot.agent.workspace.Workspace;
 import lombok.NonNull;
 import okhttp3.MediaType;
 import okhttp3.Response;
@@ -20,6 +21,7 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.http.okhttp.OpenAiHttpClientBuilderCustomizer;
 import org.springframework.ai.openai.http.okhttp.SpringAiOpenAiHttpClient;
 import org.springframework.ai.session.DefaultSessionService;
+import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -31,6 +33,8 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
@@ -107,6 +111,13 @@ public class SessionRuntimeFactory {
         List<ToolCallback> tools = this.toolRegistry.forWorkspace(specification.workspace()).callbacks();
         return this.runtimes.computeIfAbsent(sessionId, id -> new SessionRuntime(
             id, this.sessionService, this.sessionRepository, this.chatClient, specification, tools));
+    }
+
+    public Optional<String> latestSessionId(Workspace workspace) {
+        Objects.requireNonNull(workspace, "workspace 不能为空");
+        List<Session> sessions = this.sessionRepository.findByMetadata(
+            SessionRuntime.MATE_WORKSPACE_ID, workspace.id());
+        return sessions.isEmpty() ? Optional.empty() : Optional.of(sessions.getLast().id());
     }
 
     static final class OpenAiStreamCancelCustomizer implements OpenAiHttpClientBuilderCustomizer {
