@@ -1,5 +1,9 @@
 package cn.procsl.ping.boot.agent.session;
 
+import cn.procsl.ping.boot.agent.model.AgentModelProviderRegistry;
+import cn.procsl.ping.boot.agent.model.AnthropicModelProvider;
+import cn.procsl.ping.boot.agent.model.ModelSelection;
+import cn.procsl.ping.boot.agent.model.ResolvedModel;
 import cn.procsl.ping.boot.agent.session.domain.SessionMetadata;
 import cn.procsl.ping.boot.agent.session.domain.StoredSessionEvent;
 import cn.procsl.ping.boot.agent.session.repository.SessionMetadataLockRepository;
@@ -8,7 +12,10 @@ import cn.procsl.ping.boot.agent.session.value.SessionSnapshot;
 import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
 import cn.procsl.ping.boot.agent.tool.AgentToolRegistry;
 import cn.procsl.ping.boot.AgentApplication;
+import cn.procsl.ping.boot.agent.session.replay.ProviderStreamReplayServer;
 import cn.procsl.ping.boot.agent.workspace.Workspace;
+import org.springframework.ai.model.anthropic.autoconfigure.AnthropicChatProperties;
+import org.springframework.ai.model.anthropic.autoconfigure.AnthropicConnectionProperties;
 import org.junit.jupiter.api.Test;
 import org.springaicommunity.session.turn.TurnService;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -35,8 +42,12 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -85,6 +96,9 @@ class SessionRepositoryAdapterTest {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @Autowired
+    private AgentModelProviderRegistry modelProviders;
+
     private SessionRepositoryAdapter newAdapter() {
         return new SessionRepositoryAdapter(mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager);
     }
@@ -110,7 +124,7 @@ class SessionRepositoryAdapterTest {
             mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
 
         String sessionId = "test-turn-normal";
-        AgentSession runtime = factory.create(sessionId, TEST_WORKSPACE, MODEL_OPTIONS, "新标题");
+        AgentSession runtime = factory.create(sessionId, TEST_WORKSPACE, new ModelSelection(null, "gpt-test", null), "新标题");
         assertTrue(mateJpa.findById(sessionId).isEmpty());
         assertNull(runtime.snapshot().createdAt());
         assertEquals(SessionSnapshot.Status.IDLE, runtime.snapshot().status());
@@ -128,6 +142,8 @@ class SessionRepositoryAdapterTest {
         SessionMetadata mate = mateJpa.findById(sessionId).orElseThrow();
         assertTrue(mate.getMetadata().contains("新标题"));
         assertTrue(mate.getMetadata().contains("gpt-test"));
+        assertTrue(mate.getMetadata().contains("ping.provider"));
+        assertTrue(mate.getMetadata().contains("openai"));
         assertEquals("gpt-test", seenModel.get());
 
         List<SessionEvent> messages = service.getEvents(sessionId,
@@ -221,7 +237,7 @@ class SessionRepositoryAdapterTest {
             mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
 
         String sessionId = "test-turn-cancel";
-        AgentSession runtime = factory.create(sessionId, TEST_WORKSPACE, MODEL_OPTIONS, "取消测试");
+        AgentSession runtime = factory.create(sessionId, TEST_WORKSPACE, new ModelSelection(null, "gpt-test", null), "取消测试");
         SessionService service = DefaultSessionService.builder().sessionRepository(newAdapter()).build();
         TurnService turns = new TurnService(service);
 
@@ -316,7 +332,7 @@ class SessionRepositoryAdapterTest {
         AgentSessionFactory factory = new AgentSessionFactory(
             mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, toolModel, new AgentToolRegistry(List.of()));
         String sessionId = "test-tool-approval";
-        AgentSession runtime = factory.create(sessionId, workspace, MODEL_OPTIONS, "工具测试");
+        AgentSession runtime = factory.create(sessionId, workspace, new ModelSelection(null, "gpt-test", null), "工具测试");
 
         List<SessionStreamEvent> received = new CopyOnWriteArrayList<>();
         Disposable sub = runtime.stream().subscribe(received::add);
@@ -359,6 +375,52 @@ class SessionRepositoryAdapterTest {
                 && "文件已创建".equals(a.message().getText())));
         } finally {
             sub.dispose();
+        }
+    }
+
+    @Test
+    void springWiresAllModelProviders() {
+        assertTrue(this.modelProviders.providerIds().containsAll(List.of("openai", "anthropic", "ollama")));
+        ResolvedModel resolved = this.modelProviders.resolve(ModelSelection.empty());
+        assertEquals("openai", resolved.provider());
+        assertNotNull(resolved.options().getModel());
+        assertTrue(resolved.options().getModel().contains("hy4.1-flash"));
+    }
+
+    @Test
+    void runsSessionThroughAnthropicReplayProvider() throws Exception {
+        String sse = loadResource("anthropic-text.sse");
+        try (ProviderStreamReplayServer server =
+                 ProviderStreamReplayServer.sse("/v1/messages", sse, Duration.ZERO).start()) {
+            AnthropicConnectionProperties connection = new AnthropicConnectionProperties();
+            connection.setBaseUrl(server.baseUrl() + "/");
+            connection.setApiKey("sk-ant-replay");
+            connection.setMaxRetries(0);
+            AnthropicChatProperties properties = new AnthropicChatProperties();
+            properties.setModel("claude-haiku-4-5");
+            properties.setMaxTokens(128);
+            AnthropicModelProvider provider = new AnthropicModelProvider(connection, properties);
+            AgentModelProviderRegistry registry = new AgentModelProviderRegistry(List.of(provider), "anthropic");
+            AgentSessionFactory factory = new AgentSessionFactory(
+                mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager,
+                new AgentToolRegistry(List.of()), registry);
+
+            String sessionId = "test-provider-anthropic";
+            AgentSession session = factory.create(sessionId, TEST_WORKSPACE, ModelSelection.empty(), "多 Provider 测试");
+            List<SessionStreamEvent> received = new CopyOnWriteArrayList<>();
+            Disposable sub = session.stream().subscribe(received::add);
+            try {
+                session.send("hi");
+                assertTrue(await(() -> received.stream().anyMatch(e -> e instanceof SessionStreamEvent.TurnEnd end
+                    && SessionStreamEvent.TurnEnd.COMPLETED.equals(end.status()))));
+                assertTrue(received.stream().anyMatch(e -> e instanceof SessionStreamEvent.Assistant assistant
+                    && assistant.message().getText() != null && assistant.message().getText().contains("ok")));
+                SessionMetadata metadata = mateJpa.findById(sessionId).orElseThrow();
+                assertTrue(metadata.getMetadata().contains("anthropic"));
+                assertTrue(metadata.getMetadata().contains("claude-haiku-4-5"));
+            } finally {
+                sub.dispose();
+            }
         }
     }
 
@@ -491,5 +553,12 @@ class SessionRepositoryAdapterTest {
             }
         }
         return condition.getAsBoolean();
+    }
+
+    private static String loadResource(String name) throws IOException {
+        try (InputStream in = SessionRepositoryAdapterTest.class.getResourceAsStream("/replay/" + name)) {
+            assertNotNull(in, "missing resource " + name);
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
     }
 }

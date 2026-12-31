@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.agent.cli;
 
+import cn.procsl.ping.boot.agent.model.ModelSelection;
 import cn.procsl.ping.boot.agent.session.AgentSession;
 import cn.procsl.ping.boot.agent.session.AgentSessionFactory;
 import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
@@ -8,9 +9,7 @@ import cn.procsl.ping.boot.agent.workspace.WorkspaceRegistry;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.model.openai.autoconfigure.OpenAiChatProperties;
 import org.springframework.ai.model.tool.ToolCallDecision;
-import org.springframework.ai.openai.OpenAiChatOptions;
 import reactor.core.publisher.Sinks;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -45,13 +44,16 @@ class AgentCliTest {
             sink.tryEmitNext(SessionStreamEvent.TurnEnd.completed());
         });
 
-        int code = rig.cli.execute(new String[]{"run", "--dir", rig.workspace.toString(), "帮我看看"},
+        int code = rig.cli.execute(new String[]{"run", "--provider", "anthropic", "--dir", rig.workspace.toString(),
+                "-m", "test-model", "--reasoning-effort", "high", "帮我看看"},
             new ByteArrayInputStream(new byte[0]), rig.out, rig.err, true);
 
         assertEquals(0, code);
         assertTrue(rig.stdout().contains("你好"));
         CreateArgs createArgs = rig.capturedCreate();
-        assertEquals("test-model", createArgs.model().getModel());
+        assertEquals("anthropic", createArgs.model().provider());
+        assertEquals("test-model", createArgs.model().model());
+        assertEquals("high", createArgs.model().reasoningEffort());
         assertEquals(rig.workspace.toString(), createArgs.workspace().displayRoot());
     }
 
@@ -144,7 +146,7 @@ class AgentCliTest {
         assertEquals(false, captor.getValue().getFirst().allowed());
     }
 
-    private record CreateArgs(Workspace workspace, OpenAiChatOptions model, String title) {
+    private record CreateArgs(Workspace workspace, ModelSelection model, String title) {
     }
 
     private static final class TestRig {
@@ -152,7 +154,6 @@ class AgentCliTest {
         final AgentSessionFactory agentSessionFactory = mock(AgentSessionFactory.class);
         final WorkspaceRegistry workspaceRegistry = mock(WorkspaceRegistry.class);
         final AgentSession runtime = mock(AgentSession.class);
-        final OpenAiChatProperties properties = new OpenAiChatProperties();
         final Sinks.Many<SessionStreamEvent> sink = Sinks.many().multicast().onBackpressureBuffer();
         final Path workspace;
         final AgentCli cli;
@@ -163,12 +164,12 @@ class AgentCliTest {
         final PrintStream err = new PrintStream(this.errBytes, true, StandardCharsets.UTF_8);
 
         TestRig() throws Exception {
-            this.properties.setModel("test-model");
             this.workspace = Files.createTempDirectory("agent-cli-test");
-            this.cli = new AgentCli(this.agentSessionFactory, this.workspaceRegistry, this.properties, JSON,
+            this.cli = new AgentCli(this.agentSessionFactory, this.workspaceRegistry, JSON,
                 new CliSessionStore(this.workspace.resolve("cli-session.properties")));
             when(this.runtime.stream()).thenReturn(this.sink.asFlux());
-            when(this.agentSessionFactory.create(anyString(), any(Workspace.class), any(OpenAiChatOptions.class), any())).thenReturn(this.runtime);
+            when(this.agentSessionFactory.create(anyString(), any(Workspace.class), any(ModelSelection.class), any()))
+                .thenReturn(this.runtime);
         }
 
         void answerMessage(java.util.function.Consumer<String> handler) {
@@ -188,7 +189,7 @@ class AgentCliTest {
 
         CreateArgs capturedCreate() {
             ArgumentCaptor<Workspace> workspaceCaptor = ArgumentCaptor.forClass(Workspace.class);
-            ArgumentCaptor<OpenAiChatOptions> modelCaptor = ArgumentCaptor.forClass(OpenAiChatOptions.class);
+            ArgumentCaptor<ModelSelection> modelCaptor = ArgumentCaptor.forClass(ModelSelection.class);
             ArgumentCaptor<String> titleCaptor = ArgumentCaptor.forClass(String.class);
             org.mockito.Mockito.verify(this.agentSessionFactory)
                 .create(anyString(), workspaceCaptor.capture(), modelCaptor.capture(), titleCaptor.capture());

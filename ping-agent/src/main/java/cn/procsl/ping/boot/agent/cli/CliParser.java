@@ -17,6 +17,7 @@ final class CliParser {
           -s, --session <id>            指定或创建会话 ID
           -w, --workspace <id>          使用工作区 ID
           --dir <path>                  直接使用本地目录作为工作区
+          --provider <id>               指定模型 Provider，如 openai、anthropic、ollama
           -m, --model <model>           覆盖模型名称
           --reasoning-effort <level>    设置推理强度
           --title <text>                设置新会话标题
@@ -50,6 +51,7 @@ final class CliParser {
         String sessionId = null;
         String workspaceId = null;
         String directory = null;
+        String provider = null;
         String model = null;
         String reasoningEffort = null;
         String title = null;
@@ -104,6 +106,11 @@ final class CliParser {
                     directory = entry.value();
                     i = entry.nextIndex();
                 }
+                case "--provider" -> {
+                    ValueEntry entry = value(args, i, name, inlineValue);
+                    provider = entry.value();
+                    i = entry.nextIndex();
+                }
                 case "-m", "--model" -> {
                     ValueEntry entry = value(args, i, name, inlineValue);
                     model = entry.value();
@@ -145,7 +152,7 @@ final class CliParser {
         }
         String text = message.isEmpty() ? null : String.join(" ", message);
         return new CliInvocation.Run(new CliRunOptions(text, continueSession, sessionId, workspaceId, directory,
-            model, reasoningEffort, title, format, autoApprove, timeout));
+            provider, model, reasoningEffort, title, format, autoApprove, timeout));
     }
 
     private static boolean isHelp(String token) {

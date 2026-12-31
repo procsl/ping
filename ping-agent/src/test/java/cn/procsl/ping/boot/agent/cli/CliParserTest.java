@@ -14,8 +14,8 @@ class CliParserTest {
     @Test
     void parsesRunOptionsAndMessage() {
         CliInvocation invocation = CliParser.parse(new String[]{
-            "run", "--format=json", "-s", "ses_1", "--dir", "/tmp/ws", "-m", "gpt-test",
-            "--reasoning-effort", "high", "--title", "标题", "--auto", "--timeout", "2m",
+            "run", "--format=json", "-s", "ses_1", "--dir", "/tmp/ws", "--provider", "anthropic",
+            "-m", "gpt-test", "--reasoning-effort", "high", "--title", "标题", "--auto", "--timeout", "2m",
             "hello", "world"
         });
 
@@ -24,6 +24,7 @@ class CliParserTest {
         assertEquals("hello world", options.message());
         assertEquals("ses_1", options.sessionId());
         assertEquals("/tmp/ws", options.directory());
+        assertEquals("anthropic", options.provider());
         assertEquals("gpt-test", options.model());
         assertEquals("high", options.reasoningEffort());
         assertEquals("标题", options.title());

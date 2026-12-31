@@ -1,13 +1,12 @@
 package cn.procsl.ping.boot.agent.cli;
 
+import cn.procsl.ping.boot.agent.model.ModelSelection;
 import cn.procsl.ping.boot.agent.session.AgentSession;
 import cn.procsl.ping.boot.agent.session.AgentSessionFactory;
 import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
 import cn.procsl.ping.boot.agent.workspace.Workspace;
 import cn.procsl.ping.boot.agent.workspace.WorkspaceRegistry;
-import org.springframework.ai.model.openai.autoconfigure.OpenAiChatProperties;
 import org.springframework.ai.model.tool.ToolCallDecision;
-import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import reactor.core.Disposable;
@@ -33,20 +32,17 @@ public class AgentCli {
     private final AgentSessionFactory agentSessionFactory;
     private final CliSessionStore sessionStore;
     private final WorkspaceRegistry workspaceRegistry;
-    private final OpenAiChatProperties chatProperties;
     private final JsonMapper json;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public AgentCli(AgentSessionFactory agentSessionFactory, WorkspaceRegistry workspaceRegistry,
-                    OpenAiChatProperties chatProperties, JsonMapper json) {
-        this(agentSessionFactory, workspaceRegistry, chatProperties, json, new CliSessionStore());
+    public AgentCli(AgentSessionFactory agentSessionFactory, WorkspaceRegistry workspaceRegistry, JsonMapper json) {
+        this(agentSessionFactory, workspaceRegistry, json, new CliSessionStore());
     }
 
-    AgentCli(AgentSessionFactory agentSessionFactory, WorkspaceRegistry workspaceRegistry,
-             OpenAiChatProperties chatProperties, JsonMapper json, CliSessionStore sessionStore) {
+    AgentCli(AgentSessionFactory agentSessionFactory, WorkspaceRegistry workspaceRegistry, JsonMapper json,
+             CliSessionStore sessionStore) {
         this.agentSessionFactory = agentSessionFactory;
         this.workspaceRegistry = workspaceRegistry;
-        this.chatProperties = chatProperties;
         this.json = json;
         this.sessionStore = sessionStore;
     }
@@ -81,7 +77,7 @@ public class AgentCli {
         Workspace workspace = this.resolveWorkspace(options);
         String sessionId = this.resolveSessionId(options, workspace);
         String title = StringUtils.hasText(options.title()) ? options.title() : deriveTitle(message);
-        OpenAiChatOptions model = this.buildModel(options);
+        ModelSelection model = new ModelSelection(options.provider(), options.model(), options.reasoningEffort());
         this.sessionStore.remember(workspace.id(), sessionId);
         AgentSession session = this.agentSessionFactory.create(sessionId, workspace, model, title);
 
@@ -203,17 +199,6 @@ public class AgentCli {
                 .orElseThrow(() -> new CliException("当前工作区没有可继续的会话"));
         }
         return "ses_" + UUID.randomUUID().toString().replace("-", "");
-    }
-
-    private OpenAiChatOptions buildModel(CliRunOptions options) {
-        OpenAiChatOptions.Builder builder = this.chatProperties.toOptions().mutate();
-        if (StringUtils.hasText(options.model())) {
-            builder.model(options.model());
-        }
-        if (StringUtils.hasText(options.reasoningEffort())) {
-            builder.reasoningEffort(options.reasoningEffort());
-        }
-        return builder.build();
     }
 
     private void cancelQuietly(AgentSession session, String reason) {

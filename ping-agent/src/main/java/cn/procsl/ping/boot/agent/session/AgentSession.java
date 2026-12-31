@@ -14,7 +14,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.model.tool.ToolCallDecision;
 import org.springframework.ai.model.tool.ToolCallDecisions;
-import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.Session;
@@ -44,6 +44,7 @@ public final class AgentSession {
     private static final String METADATA_VERSION = "ping.version";
     private static final String METADATA_TITLE = "ping.title";
     private static final String DEFAULT_TITLE = "新会话";
+    private static final String METADATA_PROVIDER = "ping.provider";
     private static final String METADATA_REASONING_EFFORT = "ping.reasoning_effort";
     static final String METADATA_WORKSPACE_ID = "ping.workspace_id";
     private static final String METADATA_ARCHIVED = "ping.archived";
@@ -55,7 +56,7 @@ public final class AgentSession {
     private final SessionRepositoryAdapter sessionRepository;
     private final SessionHistoryReader historyReader;
     private final SessionStreamBroker streamBroker;
-    private final OpenAiChatOptions modelOptions;
+    private final ChatOptions modelOptions;
     private final Map<String, Object> metadata;
     private final TurnService turns;
     private final List<ToolCallback> tools;
@@ -64,7 +65,7 @@ public final class AgentSession {
 
     private AgentSession(String sessionId, SessionService sessionService, SessionRepositoryAdapter sessionRepository,
                  SessionStreamBroker streamBroker, ChatClient chatClient, Workspace workspace,
-                 OpenAiChatOptions modelOptions, String title,
+                 ChatOptions modelOptions, String provider, String reasoningEffort, String title,
                  List<ToolCallback> tools) {
         this.sessionId = Objects.requireNonNull(sessionId, "sessionId 不能为空");
         this.chatClient = Objects.requireNonNull(chatClient, "chatClient 不能为空");
@@ -84,16 +85,18 @@ public final class AgentSession {
         values.put(METADATA_VERSION, 1);
         values.put(METADATA_WORKSPACE_ID, workspace.id());
         values.put(METADATA_TITLE, StringUtils.hasText(title) ? title.trim() : DEFAULT_TITLE);
+        values.put(METADATA_PROVIDER, provider);
         this.ifNotNull(values, SessionAttributes.AGENT_MODEL, modelOptions.getModel());
-        this.ifNotNull(values, METADATA_REASONING_EFFORT, modelOptions.getReasoningEffort());
+        this.ifNotNull(values, METADATA_REASONING_EFFORT, reasoningEffort);
         this.metadata = Map.copyOf(values);
     }
 
     static AgentSession create(String sessionId, SessionService sessionService, SessionRepositoryAdapter sessionRepository,
                                SessionStreamBroker streamBroker, ChatClient chatClient, Workspace workspace,
-                               OpenAiChatOptions modelOptions, String title, List<ToolCallback> tools) {
+                               ChatOptions modelOptions, String provider, String reasoningEffort, String title,
+                               List<ToolCallback> tools) {
         return new AgentSession(sessionId, sessionService, sessionRepository, streamBroker,
-            chatClient, workspace, modelOptions, title, tools);
+            chatClient, workspace, modelOptions, provider, reasoningEffort, title, tools);
     }
 
     public String sessionId() {
