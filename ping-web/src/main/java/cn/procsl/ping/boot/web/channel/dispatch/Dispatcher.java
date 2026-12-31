@@ -59,6 +59,7 @@ public final class Dispatcher {
                 return;
             }
 
+
             Exchange resolved = resolveExchange(exchange, match, method, pathOnly);
             Object result = invoke(match, resolved, path);
             writeResult(exchange, requestId, path, result);
@@ -127,11 +128,13 @@ public final class Dispatcher {
     private void sendStream(FrameWriter writer, String requestId,
                             String path, Flux<?> flux) {
         try {
-            for (Object item : flux.toIterable()) {
-                writer.write(responses.stream(requestId, path, item));
+            flux.doOnNext(item -> writer.write(responses.stream(requestId, path, item)))
+                .doOnComplete(() -> writer.write(responses.streamComplete(requestId, path)))
+                .blockLast();
+        } catch (Throwable ex) {
+            if (ex instanceof Error error) {
+                throw error;
             }
-            writer.write(responses.streamComplete(requestId, path));
-        } catch (RuntimeException ex) {
             writer.write(responses.streamError(requestId, path, ex));
         }
     }

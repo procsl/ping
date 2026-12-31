@@ -33,14 +33,21 @@ final class ConnectionRegistry {
     }
 
     ChannelRequester requester(WebSocketSession session) {
-        return connections.computeIfAbsent(session.getId(),
-            id -> new Connection(session,
-                new ChannelRequester(writers.apply(session), json))).requester();
+        return connections.computeIfAbsent(session.getId(), id -> {
+            if (!session.isOpen()) {
+                throw new IllegalStateException("通道会话不存在或已关闭: " + id);
+            }
+            return new Connection(session,
+                new ChannelRequester(writers.apply(session), json));
+        }).requester();
     }
 
     Requester requester(String sessionId) {
         Connection connection = connections.get(sessionId);
         if (connection == null || !connection.session().isOpen()) {
+            if (connection != null) {
+                close(connection.session());
+            }
             throw new IllegalStateException("通道会话不存在或已关闭: " + sessionId);
         }
         return connection.requester();

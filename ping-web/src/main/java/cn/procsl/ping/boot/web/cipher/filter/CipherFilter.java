@@ -63,6 +63,12 @@ public final class CipherFilter extends OncePerRequestFilter implements ServletR
             filterChain.doFilter(request, response);
             return;
         }
+        String origin = CipherEncodeType.parseOriginContentType(mime);
+        if (!CipherEncodeType.isJsonOrXml(origin)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+        CipherEncodeType.parse(mime);
         HttpServletRequestDecryptWrapper finalRequest = new HttpServletRequestDecryptWrapper(request,
                 cipherLockupService, mime);
         request.setAttribute(ON_REQUEST_DESTROYED, (Runnable) finalRequest::onRequestFinished);
@@ -109,7 +115,7 @@ public final class CipherFilter extends OncePerRequestFilter implements ServletR
         if (!requestCheck) {
             throw new CipherException("请求解密失败,缺少必要参数", null);
         }
-        return false;
+        return true;
     }
 
 }

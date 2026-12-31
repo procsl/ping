@@ -15,5 +15,11 @@ public interface CipherLockupService {
 
     Cipher lockupDecryptCipher(CipherScope scope);
 
+    default Cipher lockupEncryptCipher(String namespace) {
+        return lockupEncryptCipher(CipherScope.request);
+    }
 
+    default Cipher lockupDecryptCipher(String namespace) {
+        return lockupDecryptCipher(CipherScope.request);
+    }
 }

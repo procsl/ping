@@ -4,6 +4,11 @@ import cn.procsl.ping.boot.web.cipher.CipherLockupService;
 import cn.procsl.ping.boot.web.cipher.SimpleCipherLockupService;
 import cn.procsl.ping.boot.web.cipher.filter.CipherFilter;
 import cn.procsl.ping.boot.web.cipher.id.CipherSecurityBuilder;
+import cn.procsl.ping.boot.web.cipher.link.LinkCipherService;
+import cn.procsl.ping.boot.web.cipher.link.filter.EncryptedLinkUrlBuilder;
+import cn.procsl.ping.boot.web.cipher.link.filter.LinkCipherFilter;
+import cn.procsl.ping.boot.web.cipher.link.filter.LinkParamOverrideStrategyProvider;
+import cn.procsl.ping.boot.web.cipher.link.filter.LinkParamStrategies;
 import cn.procsl.ping.boot.web.component.CommonErrorAttributes;
 import cn.procsl.ping.boot.web.component.GlobalExceptionHandler;
 import io.swagger.v3.core.jackson.ModelResolver;
@@ -36,6 +41,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.PropertyNamingStrategies;
+import tools.jackson.databind.json.JsonMapper;
 
 import javax.inject.Named;
 import java.lang.reflect.Method;
@@ -101,6 +107,36 @@ public class RestWebAutoConfiguration implements WebMvcConfigurer, BeanPostProce
         filter.setName("cipherFilter");
         filter.setOrder(Integer.MIN_VALUE + 1);
         filter.setUrlPatterns(List.of("/v1/*", "/s/*", "/a/*"));
+        return filter;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(LinkCipherService.class)
+    public LinkCipherService linkCipherService(CipherLockupService lockupService, JsonMapper jsonMapper) {
+        return new LinkCipherService(lockupService, jsonMapper);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(EncryptedLinkUrlBuilder.class)
+    public EncryptedLinkUrlBuilder encryptedLinkUrlBuilder(LinkCipherService linkCipherService) {
+        return new EncryptedLinkUrlBuilder(linkCipherService);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(LinkParamOverrideStrategyProvider.class)
+    public LinkParamOverrideStrategyProvider linkParamOverrideStrategyProvider() {
+        return request -> LinkParamStrategies.pathLocked();
+    }
+
+    @Bean("linkCipherFilter")
+    public FilterRegistrationBean<LinkCipherFilter> linkCipherFilterRegistrationBean(
+        LinkCipherService linkCipherService,
+        LinkParamOverrideStrategyProvider strategyProvider) {
+        FilterRegistrationBean<LinkCipherFilter> filter = new FilterRegistrationBean<>();
+        filter.setFilter(new LinkCipherFilter(linkCipherService, strategyProvider));
+        filter.setName("linkCipherFilter");
+        filter.setOrder(Integer.MIN_VALUE);
+        filter.setUrlPatterns(List.of("/v1/s/*"));
         return filter;
     }
 

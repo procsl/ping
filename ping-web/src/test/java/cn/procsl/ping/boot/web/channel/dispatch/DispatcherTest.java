@@ -3,6 +3,7 @@ package cn.procsl.ping.boot.web.channel.dispatch;
 import cn.procsl.ping.boot.common.ErrorEntity;
 import cn.procsl.ping.boot.web.channel.annotation.Mapping;
 import cn.procsl.ping.boot.web.channel.annotation.PathVariable;
+import cn.procsl.ping.boot.web.channel.annotation.QueryParam;
 import cn.procsl.ping.boot.web.channel.outbound.ChannelRequester;
 import cn.procsl.ping.boot.web.channel.outbound.Requester;
 import cn.procsl.ping.boot.web.channel.outbound.RequesterProxy;
@@ -27,6 +28,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("通道入站分发（不依赖 WebSocket）")
 class DispatcherTest {
@@ -171,6 +173,53 @@ class DispatcherTest {
         assertEquals("abc-123", response(frames.get(0)).body().path("item_id").asString());
     }
 
+    @Test
+    @DisplayName("查询参数支持同名多值")
+    void queryParametersSupportMultipleValues() {
+        Dispatcher dispatcher = dispatcher();
+        List<Frame> frames = new ArrayList<>();
+
+        dispatcher.handle(exchange("request-11", "GET",
+            "/test/query?tag=a&tag=b&size=3", null, frames::add));
+
+        JsonNode body = response(frames.get(0)).body();
+        assertEquals("a", body.path("tags").get(0).asString());
+        assertEquals("b", body.path("tags").get(1).asString());
+        assertEquals(3, body.path("size").asInt());
+    }
+
+    @Test
+    @DisplayName("流中异常写成最终错误帧")
+    void streamErrorWritesFinalErrorFrame() {
+        Dispatcher dispatcher = dispatcher();
+        List<Frame> frames = new ArrayList<>();
+
+        dispatcher.handle(exchange("request-12", "GET",
+            "/test/stream_fail", null, frames::add));
+
+        assertEquals(2, frames.size());
+        ResponseFrame item = response(frames.get(0));
+        assertEquals(206, item.headers().statusCode());
+        assertEquals("ok", item.body().asString());
+        ResponseFrame error = response(frames.get(1));
+        assertEquals(true, error.headers().finalFrame());
+        assertEquals(500, error.headers().statusCode());
+        assertTrue(error.body().path("message").asString().contains("stream boom"));
+    }
+
+    @Test
+    @DisplayName("等价通道映射注册直接报错")
+    void equivalentMappingRejected() {
+        GenericApplicationContext context = new GenericApplicationContext();
+        context.registerBean(DuplicateChannel.class);
+        context.refresh();
+        Dispatcher dispatcher = new Dispatcher(context, JSON);
+
+        IllegalStateException error = assertThrows(IllegalStateException.class,
+            dispatcher::scanHandlers);
+        assertTrue(error.getMessage().contains("重复的通道映射"));
+    }
+
     private static ResponseFrame response(Frame frame) {
         return (ResponseFrame) frame;
     }
@@ -248,6 +297,18 @@ class DispatcherTest {
             return Flux.just("chunk-1", "chunk-2", "chunk-3");
         }
 
+        @Mapping("/test/stream_fail")
+        public Flux<String> streamFail() {
+            return Flux.just("ok")
+                .concatWith(Flux.error(new IllegalStateException("stream boom")));
+        }
+
+        @Mapping("/test/query")
+        public Map<String, Object> query(@QueryParam("tag") List<String> tags,
+                                         @QueryParam("size") int size) {
+            return Map.of("tags", tags, "size", size);
+        }
+
         @Mapping("/test/stream_requester")
         public Flux<String> streamRequester() {
             return Flux.just("go")
@@ -291,6 +352,19 @@ class DispatcherTest {
         @Mapping("/v1/ai/items/{item_id}")
         public Map<String, Object> item(@PathVariable("item_id") String itemId) {
             return Map.of("item_id", itemId);
+        }
+    }
+
+    public static class DuplicateChannel {
+
+        @Mapping("/test/duplicate/{first}")
+        public Map<String, Object> first(@PathVariable("first") String first) {
+            return Map.of("value", first);
+        }
+
+        @Mapping("/test/duplicate/{second}")
+        public Map<String, Object> second(@PathVariable("second") String second) {
+            return Map.of("value", second);
         }
     }
 

@@ -102,6 +102,23 @@ public final class RequesterProxy implements Requester {
         return current().request(method, path, body, headers, timeout);
     }
 
+    @Override
+    public Flux<JsonNode> stream(String method, String path, Object body) {
+        return current().stream(method, path, body);
+    }
+
+    @Override
+    public Flux<JsonNode> stream(String method, String path, Object body,
+                                 Map<String, String> headers) {
+        return current().stream(method, path, body, headers);
+    }
+
+    @Override
+    public Flux<JsonNode> stream(String method, String path, Object body,
+                                 Map<String, String> headers, Duration timeout) {
+        return current().stream(method, path, body, headers, timeout);
+    }
+
     private static Requester current() {
         Requester requester = CURRENT.get();
         if (requester == null) {

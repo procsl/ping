@@ -36,13 +36,20 @@ final class ChannelResponseFactory {
         return response(requestId, path, 200, "complete", true, null);
     }
 
-    ResponseFrame streamError(String requestId, String path, RuntimeException error) {
+    ResponseFrame streamError(String requestId, String path, Throwable error) {
         int statusCode = 500;
         String code = "CHANNEL_STREAM_ERROR";
         if (error instanceof ErrorEntity errorEntity) {
             statusCode = errorEntity.getStatusCode();
             code = errorEntity.getCode();
+        } else if (error instanceof IllegalArgumentException) {
+            statusCode = 400;
+            code = "INVALID_ARGUMENT";
+        } else if (error instanceof Requester.RequestException requestError) {
+            statusCode = requestError.statusCode();
+            code = statusCode == 404 ? "NOT_FOUND" : "CHANNEL_ERROR";
         }
+        log.warn("[CHANNEL] stream failed: {}", error.getMessage());
         return response(requestId, path, statusCode, "error", true,
             errorBody(code, message(error)));
     }

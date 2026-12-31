@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.web.channel.outbound;
 
+import reactor.core.publisher.Flux;
 import tools.jackson.databind.JsonNode;
 
 import java.time.Duration;
@@ -28,6 +29,19 @@ public interface Requester {
      */
     JsonNode request(String method, String path, Object body,
                      Map<String, String> headers, Duration timeout);
+
+    /**
+     * 发请求并按帧返回流式响应；每个非终止帧的 body 作为流元素，
+     * 最终帧成功后完成，错误帧或超时以 {@link RequestException} 结束。
+     * timeout 为相邻帧之间的空闲超时。
+     */
+    Flux<JsonNode> stream(String method, String path, Object body);
+
+    Flux<JsonNode> stream(String method, String path, Object body,
+                          Map<String, String> headers);
+
+    Flux<JsonNode> stream(String method, String path, Object body,
+                          Map<String, String> headers, Duration timeout);
 
     /** 主动请求失败。 */
     final class RequestException extends RuntimeException {

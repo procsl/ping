@@ -1,6 +1,5 @@
 package cn.procsl.ping.boot.web.cipher.filter;
 
-import cn.procsl.ping.boot.web.cipher.CipherException;
 import cn.procsl.ping.boot.web.cipher.CipherLockupService;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.ServletRequest;
@@ -8,10 +7,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import org.springframework.util.MimeType;
 
-import javax.crypto.Cipher;
-import javax.crypto.CipherInputStream;
 import java.io.*;
-import java.util.Base64;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Enumeration;
 
@@ -32,8 +29,6 @@ final class HttpServletRequestDecryptWrapper extends HttpServletRequestWrapper {
     private final CipherLockupService cipherLockupService;
 
     private final MimeType encryptionType;
-
-    private Cipher cipher;
 
     public HttpServletRequestDecryptWrapper(HttpServletRequest request,
                                             CipherLockupService cipherLockupService, MimeType mime) {
@@ -93,35 +88,9 @@ final class HttpServletRequestDecryptWrapper extends HttpServletRequestWrapper {
         return this.inputStream;
     }
 
-    InputStream builderDecodeInputStream(ServletInputStream is) {
-        try {
-            String encode = encryptionType.getParameter(ENCODER_TYPE_NAME_ENUM);
-
-            CipherEncodeType encoder = CipherEncodeType.valueOf(encode);
-            switch (encoder) {
-                case eb64 -> {
-                    this.cipher = this.cipherLockupService.lockupDecryptCipher(CipherLockupService.CipherScope.request);
-                    InputStream wrap = Base64.getDecoder().wrap(is);
-                    return new CipherInputStream(wrap, cipher);
-                }
-                case ebin -> {
-                    this.cipher = this.cipherLockupService.lockupDecryptCipher(CipherLockupService.CipherScope.request);
-                    return new CipherInputStream(is, cipher);
-                }
-                case b64 -> {
-                    return Base64.getDecoder().wrap(is);
-                }
-                case org -> {
-                    return is;
-                }
-                default -> throw new CipherException("不支持的解码方式: " + encode, null);
-            }
-        } catch (RuntimeException e) {
-            if (e instanceof CipherException) {
-                throw e;
-            }
-            throw new CipherException("请求格式解码失败", e);
-        }
+    InputStream builderDecodeInputStream(ServletInputStream is) throws IOException {
+        CipherEncodeType encoder = CipherEncodeType.parse(encryptionType);
+        return CipherStreams.decodeInput(is, encoder, cipherLockupService);
     }
 
 
@@ -137,7 +106,7 @@ final class HttpServletRequestDecryptWrapper extends HttpServletRequestWrapper {
     @Override
     public String getCharacterEncoding() {
         String enc = super.getCharacterEncoding();
-        return enc != null ? enc : "ISO-8859-1";
+        return enc != null ? enc : StandardCharsets.UTF_8.name();
     }
 
     @Override

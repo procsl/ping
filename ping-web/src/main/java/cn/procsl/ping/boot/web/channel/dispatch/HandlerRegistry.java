@@ -29,7 +29,10 @@ final class HandlerRegistry {
         for (Object bean : applicationContext.getBeansOfType(Object.class).values()) {
             scanBean(discovered, bean);
         }
-        discovered.replaceAll((method, methods) -> List.copyOf(methods));
+        discovered.replaceAll((method, methods) -> {
+            methods.sort((left, right) -> left.pattern().compareTo(right.pattern()));
+            return List.copyOf(methods);
+        });
         this.handlers = Map.copyOf(discovered);
         int total = this.handlers.values().stream().mapToInt(List::size).sum();
         log.info("[CHANNEL] registered {} handler(s)", total);
@@ -58,17 +61,93 @@ final class HandlerRegistry {
             throw new IllegalArgumentException("通道 path 必须以 / 开头: " + value);
         }
         PathPattern pattern = PATH_PARSER.parse(value);
+        String canonical = canonicalize(value);
         List<HandlerMethod> methods = discovered.computeIfAbsent(httpMethod, key -> new ArrayList<>());
-        if (exists(methods, pattern)) {
+        if (exists(methods, canonical)) {
             throw new IllegalStateException(
                 "重复的通道映射: " + httpMethod + " " + pattern.getPatternString());
         }
-        methods.add(new HandlerMethod(bean, httpMethod, method, pattern));
+        methods.add(new HandlerMethod(bean, httpMethod, method, pattern, canonical));
     }
 
-    private boolean exists(List<HandlerMethod> methods, PathPattern pattern) {
-        return methods.stream().anyMatch(handler ->
-            handler.pattern().getPatternString().equals(pattern.getPatternString()));
+    private boolean exists(List<HandlerMethod> methods, String canonical) {
+        return methods.stream().anyMatch(handler -> handler.canonical().equals(canonical));
+    }
+
+    private static String canonicalize(String pattern) {
+        StringBuilder canonical = new StringBuilder(pattern.length());
+        int index = 0;
+        while (index < pattern.length()) {
+            char current = pattern.charAt(index);
+            if (current != '{') {
+                canonical.append(current);
+                index++;
+                continue;
+            }
+            int end = matchingBrace(pattern, index);
+            if (end < 0) {
+                canonical.append(pattern.substring(index));
+                break;
+            }
+            String content = pattern.substring(index + 1, end);
+            int colon = topLevelColon(content);
+            canonical.append('{');
+            if (colon >= 0) {
+                canonical.append(':').append(content.substring(colon + 1));
+            }
+            canonical.append('}');
+            index = end + 1;
+        }
+        return canonical.toString();
+    }
+
+    private static int matchingBrace(String pattern, int start) {
+        int depth = 0;
+        boolean escaped = false;
+        for (int index = start; index < pattern.length(); index++) {
+            char current = pattern.charAt(index);
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (current == '\\') {
+                escaped = true;
+                continue;
+            }
+            if (current == '{') {
+                depth++;
+            } else if (current == '}') {
+                depth--;
+                if (depth == 0) {
+                    return index;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int topLevelColon(String content) {
+        int depth = 0;
+        boolean escaped = false;
+        for (int index = 0; index < content.length(); index++) {
+            char current = content.charAt(index);
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (current == '\\') {
+                escaped = true;
+                continue;
+            }
+            if (current == '{') {
+                depth++;
+            } else if (current == '}') {
+                depth--;
+            } else if (current == ':' && depth == 0) {
+                return index;
+            }
+        }
+        return -1;
     }
 
     Match match(String method, String path) {
@@ -94,7 +173,8 @@ final class HandlerRegistry {
         Object bean,
         String httpMethod,
         Method method,
-        PathPattern pattern
+        PathPattern pattern,
+        String canonical
     ) {
     }
 }

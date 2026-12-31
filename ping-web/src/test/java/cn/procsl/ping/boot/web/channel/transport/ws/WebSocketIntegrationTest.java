@@ -20,6 +20,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.FutureTask;
@@ -211,11 +213,46 @@ class WebSocketIntegrationTest {
                   "body": {"tool": "delete_file"}
                 }
                 """));
-
             JsonNode response = awaitFrame(handler);
             assertEquals("channel-request-5", response.path("response_id").asString());
             assertEquals(200, response.path("headers").path("status_code").asInt());
             assertEquals("allowed", response.path("body").path("decision").asString());
+        } finally {
+            session.close(CloseStatus.NORMAL);
+        }
+    }
+
+    @Test
+    @DisplayName("入站方法反向请求客户端并接收多帧流式响应")
+    void handlerCanStreamFromClient() throws Exception {
+        RespondingHandler handler = new RespondingHandler();
+        WebSocketSession session = connect(handler);
+        try {
+            session.sendMessage(new TextMessage("""
+                {
+                  "frame_type": "request",
+                  "request_id": "channel-request-stream",
+                  "path": "/test/callback_stream",
+                  "method": "GET",
+                  "headers": {},
+                  "body": {}
+                }
+                """));
+            List<String> chunks = new ArrayList<>();
+            boolean finished = false;
+            while (!finished) {
+                JsonNode response = awaitFrame(handler);
+                assertEquals("channel-request-stream", response.path("response_id").asString());
+                JsonNode headers = response.path("headers");
+                if (headers.path("is_final").asBoolean(false)) {
+                    assertEquals("complete", headers.path("event_type").asString());
+                    finished = true;
+                } else {
+                    assertEquals(206, headers.path("status_code").asInt());
+                    chunks.add(response.path("body").asString());
+                }
+            }
+            assertEquals(List.of("part-1", "part-2"), chunks);
         } finally {
             session.close(CloseStatus.NORMAL);
         }
@@ -442,7 +479,38 @@ class WebSocketIntegrationTest {
         protected void handleTextMessage(WebSocketSession session, TextMessage message) {
             JsonNode frame = JSON.readTree(message.getPayload());
             if ("request".equals(frame.path("frame_type").asString())) {
+                String requestId = frame.path("request_id").asString();
+                String path = frame.path("path").asString();
                 try {
+                    if ("/client/stream".equals(path)) {
+                        session.sendMessage(new TextMessage("""
+                            {
+                              "frame_type": "response",
+                              "response_id": "%s",
+                              "path": "%s",
+                              "headers": {"status_code": 206, "is_final": false, "event_type": "message"},
+                              "body": "part-1"
+                            }
+                            """.formatted(requestId, path)));
+                        session.sendMessage(new TextMessage("""
+                            {
+                              "frame_type": "response",
+                              "response_id": "%s",
+                              "path": "%s",
+                              "headers": {"status_code": 206, "is_final": false, "event_type": "message"},
+                              "body": "part-2"
+                            }
+                            """.formatted(requestId, path)));
+                        session.sendMessage(new TextMessage("""
+                            {
+                              "frame_type": "response",
+                              "response_id": "%s",
+                              "path": "%s",
+                              "headers": {"status_code": 200, "is_final": true, "event_type": "complete"}
+                            }
+                            """.formatted(requestId, path)));
+                        return;
+                    }
                     session.sendMessage(new TextMessage("""
                         {
                           "frame_type": "response",
@@ -451,9 +519,7 @@ class WebSocketIntegrationTest {
                           "headers": {"status_code": 200, "is_final": true},
                           "body": {"message": "pong", "decision": "allowed"}
                         }
-                        """.formatted(
-                        frame.path("request_id").asString(),
-                        frame.path("path").asString())));
+                        """.formatted(requestId, path)));
                 } catch (java.io.IOException ex) {
                     throw new IllegalStateException(ex);
                 }
@@ -533,6 +599,12 @@ class WebSocketIntegrationTest {
             requester.request("POST", "/client/tool_confirmation", Map.of(),
                 Map.of(), Duration.ofMillis(300));
             return Map.of("decision", "unexpected");
+        }
+
+        @Mapping("/test/callback_stream")
+        public Flux<String> callbackStream() {
+            return requester.stream("GET", "/client/stream", Map.of())
+                .map(body -> body.asString());
         }
     }
 }

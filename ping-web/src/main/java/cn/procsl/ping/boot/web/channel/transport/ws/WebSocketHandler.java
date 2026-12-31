@@ -113,6 +113,13 @@ public final class WebSocketHandler extends TextWebSocketHandler
         }
     }
 
+    @Override
+    public void handleTransportError(WebSocketSession session, Throwable exception) {
+        log.debug("[CHANNEL][WS] 传输异常: {}", exception.getMessage());
+        connections.close(session);
+        closeQuietly(session);
+    }
+
     private void dispatch(WebSocketSession session, Exchange exchange) {
         try {
             dispatcher.handle(exchange);
@@ -171,6 +178,7 @@ public final class WebSocketHandler extends TextWebSocketHandler
                 session.sendMessage(new TextMessage(payload));
             }
         } catch (IOException | RuntimeException ex) {
+            connections.close(session);
             closeQuietly(session);
         }
     }
