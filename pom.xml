@@ -49,6 +49,7 @@
         <module>ping-web</module>
         <module>ping-jpa</module>
         <module>ping-setting</module>
+        <module>ping-file</module>
         <module>ping-distribute</module>
         <!--        <module>ping-connect</module>-->
     </modules>
@@ -130,6 +131,12 @@
             <dependency>
                 <groupId>cn.procsl</groupId>
                 <artifactId>ping-setting</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>cn.procsl</groupId>
+                <artifactId>ping-file</artifactId>
                 <version>${project.version}</version>
             </dependency>
 

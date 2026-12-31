@@ -3,8 +3,6 @@ package cn.procsl.ping.boot.agent.session;
 import cn.procsl.ping.boot.agent.session.value.SessionCommand;
 import cn.procsl.ping.boot.agent.session.value.SessionSnapshot;
 import cn.procsl.ping.boot.agent.session.value.SessionSpecification;
-import cn.procsl.ping.boot.agent.common.ServiceException;
-import cn.procsl.ping.boot.agent.media.MediaFileService;
 import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
 import cn.procsl.ping.boot.agent.tool.ToolRegistry;
 import cn.procsl.ping.boot.AgentApplication;
@@ -80,9 +78,6 @@ class SessionRepositoryAdapterTest {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
-
-    @Autowired
-    private cn.procsl.ping.boot.agent.media.MediaFileService mediaFileService;
 
     private SessionRepositoryAdapter newAdapter() {
         return new SessionRepositoryAdapter(mateJpa, eventJpa, eventSpecJpa, json, transactionManager);
@@ -339,29 +334,6 @@ class SessionRepositoryAdapterTest {
         } finally {
             sub.dispose();
         }
-    }
-
-    @Test
-    void mediaServiceStoresDeduplicatesAndQueriesBySpecifications() {
-        byte[] content = "media-spec-content".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        MediaFileService.FileInfo first = mediaFileService.store("dir/a.jpg", "image/jpg", content);
-        MediaFileService.FileInfo second = mediaFileService.store("b.jpg", "image/jpeg", content);
-        assertEquals("image/jpeg", first.contentType());
-        assertEquals("a.jpg", first.name());
-        assertEquals(first.id(), second.id(), "相同摘要与类型应命中复用 Specification");
-
-        MediaFileService.FileInfo other = mediaFileService.store("c.txt", "text/plain", "other".getBytes());
-        List<MediaFileService.FileInfo> described = mediaFileService.describe(
-            List.of(other.id(), "missing-id", first.id()));
-        assertEquals(2, described.size());
-        assertEquals(other.id(), described.get(0).id());
-        assertEquals(first.id(), described.get(1).id());
-
-        mediaFileService.delete(other.id());
-        ServiceException notFound = assertThrows(ServiceException.class,
-            () -> mediaFileService.find(other.id()));
-        assertEquals(404, notFound.getStatusCode());
-        mediaFileService.delete(first.id());
     }
 
     private static boolean await(BooleanSupplier condition) {
