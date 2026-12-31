@@ -4,8 +4,8 @@ import cn.procsl.ping.boot.jpa.support.RepositoryCreator;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
-import jakarta.persistence.Index;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -23,8 +23,8 @@ import java.util.Set;
 @Getter
 @Setter
 @Entity
-@Table(name = "ai_history_event", indexes = {
-    @Index(name = "idx_ai_history_event_session_seq", columnList = "session_id,seq")
+@Table(name = "ai_history_event", uniqueConstraints = {
+    @UniqueConstraint(name = "uk_ai_history_event_session_seq", columnNames = {"session_id", "seq"})
 })
 @NoArgsConstructor
 @RepositoryCreator
@@ -81,7 +81,7 @@ public class HistoryEvent {
 
     public void checkSessionMatch(String sessionId) {
         if (!this.sessionId.equals(sessionId)) {
-            throw new IllegalArgumentException("Duplicate session event id in another session: " + this.id);
+            throw new IllegalStateException("Duplicate session event id in another session: " + this.id);
         }
     }
 

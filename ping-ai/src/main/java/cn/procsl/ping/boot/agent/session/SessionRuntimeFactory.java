@@ -44,6 +44,7 @@ public class SessionRuntimeFactory {
 
     @Autowired
     public SessionRuntimeFactory(JpaRepository<HistoryMate, String> mateJpa,
+                                 HistoryMateLockRepository mateLocks,
                                  JpaRepository<HistoryEvent, String> eventJpa,
                                  JpaSpecificationExecutor<HistoryEvent> eventSpecJpa,
                                  JsonMapper json,
@@ -51,7 +52,7 @@ public class SessionRuntimeFactory {
                                  OpenAiConnectionDetails connectionDetails,
                                  OpenAiChatProperties chatProperties,
                                  ToolRegistry toolRegistry) {
-        this(mateJpa, eventJpa, eventSpecJpa, json, transactionManager,
+        this(mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager,
             OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
                     .baseUrl(connectionDetails.getBaseUrl())
@@ -63,22 +64,24 @@ public class SessionRuntimeFactory {
     }
 
     SessionRuntimeFactory(JpaRepository<HistoryMate, String> mateJpa,
+                          HistoryMateLockRepository mateLocks,
                           JpaRepository<HistoryEvent, String> eventJpa,
                           JpaSpecificationExecutor<HistoryEvent> eventSpecJpa,
                           JsonMapper json,
                           PlatformTransactionManager transactionManager,
                           ChatModel chatModel) {
-        this(mateJpa, eventJpa, eventSpecJpa, json, transactionManager, chatModel, new ToolRegistry(List.of()));
+        this(mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, chatModel, new ToolRegistry(List.of()));
     }
 
     SessionRuntimeFactory(JpaRepository<HistoryMate, String> mateJpa,
+                          HistoryMateLockRepository mateLocks,
                           JpaRepository<HistoryEvent, String> eventJpa,
                           JpaSpecificationExecutor<HistoryEvent> eventSpecJpa,
                           JsonMapper json,
                           PlatformTransactionManager transactionManager,
                           ChatModel chatModel, ToolRegistry toolRegistry) {
         SessionRepositoryAdapter sessionRepository = new SessionRepositoryAdapter(
-            mateJpa, eventJpa, eventSpecJpa, json, transactionManager);
+            mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager);
         this.sessionRepository = sessionRepository;
         this.toolRegistry = toolRegistry;
         this.sessionService = DefaultSessionService.builder()

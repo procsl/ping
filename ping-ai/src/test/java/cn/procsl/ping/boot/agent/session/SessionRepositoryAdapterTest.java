@@ -68,6 +68,9 @@ class SessionRepositoryAdapterTest {
     private JpaRepository<HistoryMate, String> mateJpa;
 
     @Autowired
+    private HistoryMateLockRepository mateLocks;
+
+    @Autowired
     private JpaRepository<HistoryEvent, String> eventJpa;
 
     @Autowired
@@ -80,7 +83,7 @@ class SessionRepositoryAdapterTest {
     private PlatformTransactionManager transactionManager;
 
     private SessionRepositoryAdapter newAdapter() {
-        return new SessionRepositoryAdapter(mateJpa, eventJpa, eventSpecJpa, json, transactionManager);
+        return new SessionRepositoryAdapter(mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager);
     }
 
     @Test
@@ -101,7 +104,7 @@ class SessionRepositoryAdapterTest {
             }
         };
         SessionRuntimeFactory factory = new SessionRuntimeFactory(
-            mateJpa, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
+            mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
 
         String sessionId = "test-turn-normal";
         SessionSpecification specification = new SessionSpecification("新标题", MODEL_OPTIONS, TEST_WORKSPACE, null);
@@ -199,7 +202,7 @@ class SessionRepositoryAdapterTest {
             }
         };
         SessionRuntimeFactory factory = new SessionRuntimeFactory(
-            mateJpa, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
+            mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
 
         String sessionId = "test-turn-cancel";
         SessionRuntime runtime = factory.open(sessionId,
@@ -296,7 +299,7 @@ class SessionRepositoryAdapterTest {
         };
 
         SessionRuntimeFactory factory = new SessionRuntimeFactory(
-            mateJpa, eventJpa, eventSpecJpa, json, transactionManager, toolModel, new ToolRegistry(List.of()));
+            mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, toolModel, new ToolRegistry(List.of()));
         String sessionId = "test-tool-approval";
         SessionRuntime runtime = factory.open(sessionId,
             new SessionSpecification("工具测试", MODEL_OPTIONS, workspace, null));
@@ -333,6 +336,121 @@ class SessionRepositoryAdapterTest {
                 && "文件已创建".equals(a.message().getText())));
         } finally {
             sub.dispose();
+        }
+    }
+
+    @Test
+    void concurrentSaveIfAbsentOnlyOneWins() throws Exception {
+        SessionRepositoryAdapter adapter = newAdapter();
+        String sessionId = "conc-save-if-absent";
+        List<Boolean> results = runConcurrently(16, () -> adapter.saveIfAbsent(
+            org.springframework.ai.session.Session.builder().id(sessionId).createdAt(Instant.now()).build()));
+        assertEquals(1, results.stream().filter(Boolean::booleanValue).count());
+        assertEquals(15, results.stream().filter(r -> !r).count());
+        assertNotNull(adapter.findById(sessionId));
+    }
+
+    @Test
+    void concurrentAppendEventAssignsUniqueSeqAndIdempotentRetryKeepsVersion() throws Exception {
+        SessionRepositoryAdapter adapter = newAdapter();
+        String sessionId = "conc-append";
+        assertTrue(adapter.saveIfAbsent(org.springframework.ai.session.Session.builder()
+            .id(sessionId).createdAt(Instant.now()).build()));
+
+        java.util.concurrent.atomic.AtomicInteger indexSeq = new java.util.concurrent.atomic.AtomicInteger();
+        List<Boolean> appended = runConcurrently(32, () -> {
+            int index = indexSeq.getAndIncrement();
+            adapter.appendEvent(SessionEvent.builder().id("conc-evt-" + index)
+                .sessionId(sessionId).message(new UserMessage("m-" + index)).build());
+            return true;
+        });
+        assertEquals(32, appended.size());
+        assertEquals(32L, adapter.getEventVersion(sessionId));
+        assertEquals(32, adapter.findEvents(sessionId, EventFilter.all()).size());
+        List<Long> seqs = adapter.findRows(sessionId).stream().map(HistoryEvent::getSeq).sorted().toList();
+        assertEquals(java.util.stream.LongStream.rangeClosed(1, 32).boxed().toList(), seqs);
+
+        runConcurrently(16, () -> {
+            adapter.appendEvent(SessionEvent.builder().id("conc-evt-0")
+                .sessionId(sessionId).message(new UserMessage("retry")).build());
+            return true;
+        });
+        assertEquals(32L, adapter.getEventVersion(sessionId));
+        assertEquals(32, adapter.findEvents(sessionId, EventFilter.all()).size());
+
+        String otherId = "conc-other-session";
+        adapter.saveIfAbsent(org.springframework.ai.session.Session.builder()
+            .id(otherId).createdAt(Instant.now()).build());
+        assertThrows(IllegalStateException.class, () -> adapter.appendEvent(SessionEvent.builder()
+            .id("conc-evt-0").sessionId(otherId).message(new UserMessage("cross")).build()));
+    }
+
+    @Test
+    void concurrentAppendEventsCasAllowsSingleWinner() throws Exception {
+        SessionRepositoryAdapter adapter = newAdapter();
+        String sessionId = "conc-cas";
+        adapter.saveIfAbsent(org.springframework.ai.session.Session.builder()
+            .id(sessionId).createdAt(Instant.now()).build());
+        adapter.appendEvent(SessionEvent.builder().id("cas-init")
+            .sessionId(sessionId).message(new UserMessage("init")).build());
+        long expected = adapter.getEventVersion(sessionId);
+
+        java.util.concurrent.atomic.AtomicInteger indexSeq = new java.util.concurrent.atomic.AtomicInteger();
+        List<Boolean> results = runConcurrently(16, () -> {
+            int index = indexSeq.getAndIncrement();
+            return adapter.appendEvents(sessionId, List.of(SessionEvent.builder()
+                .id("cas-batch-" + index).sessionId(sessionId)
+                .message(new UserMessage("batch-" + index)).build()), expected);
+        });
+        assertEquals(1, results.stream().filter(Boolean::booleanValue).count());
+        assertEquals(expected + 1, adapter.getEventVersion(sessionId));
+        assertEquals(2, adapter.findEvents(sessionId, EventFilter.all()).size());
+    }
+
+    @Test
+    void concurrentSaveMetadataAndAppendEventDoNotLoseVersion() throws Exception {
+        SessionRepositoryAdapter adapter = newAdapter();
+        String sessionId = "conc-meta-version";
+        org.springframework.ai.session.Session session = org.springframework.ai.session.Session.builder()
+            .id(sessionId).createdAt(Instant.now()).metadata(Map.of("v", 0)).build();
+        adapter.saveIfAbsent(session);
+
+        List<Thread> threads = new java.util.ArrayList<>();
+        for (int i = 1; i <= 20; i++) {
+            final int version = i;
+            threads.add(Thread.startVirtualThread(() -> adapter.appendEvent(
+                SessionEvent.builder().sessionId(sessionId).message(new UserMessage("m-" + version)).build())));
+            threads.add(Thread.startVirtualThread(() -> adapter.save(org.springframework.ai.session.Session.builder()
+                .id(sessionId).createdAt(Instant.now()).metadata(Map.of("v", version)).build())));
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        assertEquals(20L, adapter.getEventVersion(sessionId));
+        assertEquals(20, adapter.findEvents(sessionId, EventFilter.all()).size());
+        org.springframework.ai.session.Session stored = adapter.findById(sessionId);
+        assertTrue(stored.metadata().containsKey("v"));
+    }
+
+    private static <T> List<T> runConcurrently(int count, java.util.function.Supplier<T> action) throws Exception {
+        java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(count);
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        List<java.util.concurrent.Future<T>> futures = new java.util.ArrayList<>();
+        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = 0; i < count; i++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await();
+                    return action.get();
+                }));
+            }
+            assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            start.countDown();
+            List<T> results = new java.util.ArrayList<>();
+            for (java.util.concurrent.Future<T> future : futures) {
+                results.add(future.get(15, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            return results;
         }
     }
 

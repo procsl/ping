@@ -100,8 +100,8 @@ export class ChannelDispatcher {
         const handler = this.handlers.get(key(method, path));
         if (!handler) {
             writer(responseFrame(requestId, path, 404, {
-                error_code: "NOT_FOUND",
-                error_message: `没有匹配的客户端处理器: ${method} ${path}`,
+                code: "NOT_FOUND",
+                message: `没有匹配的客户端处理器: ${method} ${path}`,
             }));
             return;
         }
@@ -121,8 +121,8 @@ export class ChannelDispatcher {
             writer(responseFrame(requestId, path, 200, result ?? null));
         } catch (error) {
             writer(responseFrame(requestId, path, 500, {
-                error_code: "CLIENT_HANDLER_ERROR",
-                error_message: error instanceof Error ? error.message : String(error),
+                code: "CLIENT_HANDLER_ERROR",
+                message: error instanceof Error ? error.message : String(error),
             }));
         }
     }
@@ -843,8 +843,9 @@ function stringRecord(value: unknown): Record<string, string> {
 }
 
 function remoteErrorCode(body: unknown): string | undefined {
-    if (body && typeof body === "object" && "error_code" in body) {
-        const code = (body as Record<string, unknown>).error_code;
+    if (body && typeof body === "object") {
+        const record = body as Record<string, unknown>;
+        const code = record.error_code ?? record.code;
         return typeof code === "string" ? code : undefined;
     }
     return undefined;
@@ -852,8 +853,14 @@ function remoteErrorCode(body: unknown): string | undefined {
 
 function errorMessage(frame: ChannelResponse): string {
     const body = frame.body;
-    if (body && typeof body === "object" && "error_message" in body) {
-        return String((body as Record<string, unknown>).error_message);
+    if (body && typeof body === "object") {
+        const record = body as Record<string, unknown>;
+        if ("error_message" in record) {
+            return String(record.error_message);
+        }
+        if ("message" in record) {
+            return String(record.message);
+        }
     }
     return `通道请求失败: ${JSON.stringify(body)}`;
 }
