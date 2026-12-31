@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.setting.api;
 
-import cn.procsl.ping.boot.setting.Settings;
+import cn.procsl.ping.boot.setting.service.Settings;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;

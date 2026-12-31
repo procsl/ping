@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.setting;
+package cn.procsl.ping.boot.setting.service;
 
 import cn.procsl.ping.boot.setting.repository.SettingDefinitionRepository;
 import cn.procsl.ping.boot.setting.repository.SettingScopeRepository;

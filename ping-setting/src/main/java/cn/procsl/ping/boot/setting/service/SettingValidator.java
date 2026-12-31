@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.setting;
+package cn.procsl.ping.boot.setting.service;
 
 import java.util.ArrayList;
 import java.util.HashSet;

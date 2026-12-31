@@ -1,7 +1,7 @@
 package cn.procsl.ping.boot.agent.workspace;
 
-import cn.procsl.ping.boot.setting.Settings;
-import cn.procsl.ping.boot.setting.SettingsFactory;
+import cn.procsl.ping.boot.setting.service.Settings;
+import cn.procsl.ping.boot.setting.service.SettingsFactory;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -32,6 +32,12 @@ public final class TestWorkspaces {
     public static Map<String, Object> globalValues(Workspaces workspaces) {
         synchronized (STORES) {
             return copy(STORES.get(workspaces).get("global:"));
+        }
+    }
+
+    public static void putSetting(Workspaces workspaces, String key, Object value) {
+        synchronized (STORES) {
+            STORES.get(workspaces).computeIfAbsent("global:", k -> new ConcurrentHashMap<>()).put(key, value);
         }
     }
 

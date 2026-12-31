@@ -1,6 +1,7 @@
 package cn.procsl.ping.boot.setting;
 
-import cn.procsl.ping.boot.AgentApplication;
+import cn.procsl.ping.boot.setting.service.Settings;
+import cn.procsl.ping.boot.setting.service.SettingsFactory;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(
-    classes = AgentApplication.class,
+    classes = SettingTestApplication.class,
     properties = {
         "spring.datasource.url=jdbc:h2:mem:settings-engine-test;DB_CLOSE_DELAY=-1",
         "spring.jpa.hibernate.ddl-auto=create-drop"

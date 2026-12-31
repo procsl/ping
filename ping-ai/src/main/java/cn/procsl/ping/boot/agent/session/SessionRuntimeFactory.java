@@ -87,6 +87,8 @@ public class SessionRuntimeFactory {
             .build();
         ToolCallingManager manager = ToolCallingManager.builder()
             .toolCallConfirmationPolicy((call, metadata) -> metadata != null && metadata.requiresConfirmation())
+            .maxCallsPerTool(100)
+            .maxTotalToolCalls(100)
             .toolExecutionExceptionProcessor(exception -> exception.getMessage() != null
                 ? exception.getMessage() : "工具执行失败: " + exception.getToolDefinition().name())
             .resolutionFallbackEnabled(false)

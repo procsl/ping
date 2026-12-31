@@ -37,6 +37,11 @@
         </dependency>
 
         <dependency>
+            <groupId>cn.procsl</groupId>
+            <artifactId>ping-setting</artifactId>
+        </dependency>
+
+        <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
             <scope>runtime</scope>
@@ -133,9 +138,6 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <version>${springboot.version}</version>
-                <configuration>
-                    <mainClass>cn.procsl.ping.boot.AgentApplication</mainClass>
-                </configuration>
             </plugin>
 
             <plugin>

@@ -201,9 +201,10 @@ class WorkspaceToolsTest {
     void registersToolsWithConfirmationDefaults() {
         Workspace workspace = Workspace.local(tempDir);
         ToolRegistry registry = new ToolRegistry(List.of());
-        Map<String, Boolean> tools = registry.descriptors().stream()
-            .collect(Collectors.toMap(ToolRegistry.ToolDescriptor::name,
-                ToolRegistry.ToolDescriptor::defaultRequiresConfirmation));
+        Map<String, Boolean> tools = registry.forWorkspace(workspace).callbacks().stream()
+            .collect(Collectors.toMap(
+                cb -> cb.getToolDefinition().name(),
+                cb -> cb.getToolMetadata() != null && cb.getToolMetadata().requiresConfirmation()));
 
         assertEquals(Map.of(
             "read", false,

@@ -1,7 +1,7 @@
 package cn.procsl.ping.boot.setting.api;
 
-import cn.procsl.ping.boot.setting.SettingService;
-import cn.procsl.ping.boot.setting.Settings;
+import cn.procsl.ping.boot.setting.service.SettingService;
+import cn.procsl.ping.boot.setting.service.Settings;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;

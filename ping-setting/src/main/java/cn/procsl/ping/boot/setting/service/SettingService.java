@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.setting;
+package cn.procsl.ping.boot.setting.service;
 
 import org.springframework.stereotype.Service;
 

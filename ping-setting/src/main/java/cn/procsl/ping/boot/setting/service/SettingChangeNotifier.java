@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.setting;
+package cn.procsl.ping.boot.setting.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

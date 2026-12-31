@@ -1,7 +1,7 @@
 package cn.procsl.ping.boot.agent.channel;
 
 import cn.procsl.ping.boot.agent.common.ServiceException;
-import cn.procsl.ping.boot.setting.Settings;
+import cn.procsl.ping.boot.setting.service.Settings;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.aop.support.AopUtils;

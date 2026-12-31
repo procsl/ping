@@ -1,6 +1,7 @@
 package cn.procsl.ping.boot.setting;
 
-import cn.procsl.ping.boot.AgentApplication;
+import cn.procsl.ping.boot.setting.service.Settings;
+import cn.procsl.ping.boot.setting.service.SettingsFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,11 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(
-    classes = AgentApplication.class,
+    classes = SettingTestApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
         "spring.datasource.url=jdbc:h2:mem:settings-rest-test;DB_CLOSE_DELAY=-1",
-        "spring.jpa.hibernate.ddl-auto=create-drop"
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.jackson.property-naming-strategy=SNAKE_CASE"
     }
 )
 @DisplayName("设置 REST 接口")
