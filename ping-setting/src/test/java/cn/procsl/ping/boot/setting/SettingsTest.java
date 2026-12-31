@@ -119,6 +119,13 @@ class SettingsTest {
         assertEquals(Map.of("a", 1), view.values().get("demo.data"));
         assertEquals("session", view.sources().get("demo.data"));
 
+        Settings.ResolvedView reversed = settings.resolve(List.of(
+            new Settings.ScopeRef("session", "s1"),
+            new Settings.ScopeRef("project", "p1"),
+            new Settings.ScopeRef("global", "")));
+        assertEquals(30, reversed.values().get("demo.limit"));
+        assertEquals("session", reversed.sources().get("demo.limit"));
+
         Settings.ValuesView sessionValues = settings.values(new Settings.ScopeRef("session", "s1"));
         assertEquals(30, sessionValues.values().get("demo.limit"));
         assertFalse(sessionValues.values().containsKey("demo.flag"));
@@ -251,6 +258,33 @@ class SettingsTest {
         reordered.put("a", 1);
         settings.write(new Settings.Write(scope, Map.of("demo.data", reordered), List.of()));
         assertEquals(1, changes.size());
+    }
+
+    @Test
+    @DisplayName("JSON null 写入幂等，来源标识与同名作用域可区分")
+    void jsonNullIdempotencyAndDefaultSourceDistinction() {
+        Settings settings = factory.open("test_json_null");
+        settings.registerScopes(List.of(
+            new Settings.ScopeSeed("default", 0, "名为 default 的作用域")));
+        settings.registerDefinitions(definitions());
+        List<Settings.Change> changes = new ArrayList<>();
+        settings.subscribe(changes::add);
+
+        Settings.ScopeRef scope = new Settings.ScopeRef("default", "");
+        Map<String, Object> jsonNull = new java.util.LinkedHashMap<>();
+        jsonNull.put("demo.data", null);
+        settings.write(new Settings.Write(scope, jsonNull, List.of()));
+        assertEquals(1, changes.size());
+        settings.write(new Settings.Write(scope, jsonNull, List.of()));
+        assertEquals(1, changes.size());
+        assertTrue(settings.values(scope).values().containsKey("demo.data"));
+
+        Settings.ResolvedView defaults = settings.resolve(List.of());
+        assertEquals("$default", defaults.sources().get("demo.limit"));
+        settings.write(new Settings.Write(scope, Map.of("demo.limit", 5), List.of()));
+        Settings.ResolvedView scoped = settings.resolve(List.of(scope));
+        assertEquals("default", scoped.sources().get("demo.limit"));
+        assertEquals(5, scoped.values().get("demo.limit"));
     }
 
     @Test

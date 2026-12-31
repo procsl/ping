@@ -84,7 +84,7 @@ public enum ValueType {
         if (existingJson == null) {
             return normalizedIncoming == null;
         }
-        if (normalizedIncoming == null) {
+        if (normalizedIncoming == null && this != JSON) {
             return false;
         }
         try {

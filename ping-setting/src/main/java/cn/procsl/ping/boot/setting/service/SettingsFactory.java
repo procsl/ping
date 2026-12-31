@@ -8,9 +8,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
 
 @Service
@@ -18,13 +18,19 @@ public class SettingsFactory {
 
     private static final Pattern NAMESPACE_PATTERN = Pattern.compile("^[a-z][a-z0-9_-]*$");
     private static final int MAX_NAMESPACE_LENGTH = 64;
+    private static final int MAX_INSTANCES = 256;
 
     private final SettingScopeRepository scopes;
     private final SettingDefinitionRepository definitions;
     private final SettingValueRepository values;
     private final TransactionTemplate transactions;
     private final SettingChangeNotifier notifier = new SettingChangeNotifier();
-    private final ConcurrentMap<String, Settings> instances = new ConcurrentHashMap<>();
+    private final Map<String, Settings> instances = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Settings> eldest) {
+            return size() > MAX_INSTANCES;
+        }
+    };
 
     public SettingsFactory(SettingScopeRepository scopes, SettingDefinitionRepository definitions,
                            SettingValueRepository values, PlatformTransactionManager transactionManager) {
@@ -37,8 +43,10 @@ public class SettingsFactory {
 
     public Settings open(String namespace) {
         String key = requireNamespace(namespace);
-        return this.instances.computeIfAbsent(key, ignored -> new Settings(key, this.scopes, this.definitions,
-            this.values, this.transactions, this.notifier));
+        synchronized (this.instances) {
+            return this.instances.computeIfAbsent(key, ignored -> new Settings(key, this.scopes, this.definitions,
+                this.values, this.transactions, this.notifier));
+        }
     }
 
     private static String requireNamespace(String namespace) {

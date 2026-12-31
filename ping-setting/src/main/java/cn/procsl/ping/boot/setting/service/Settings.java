@@ -36,6 +36,7 @@ public final class Settings {
     private static final Sort KEY_SORT = Sort.by(Sort.Order.asc("settingKey"));
     private static final int MAX_SCOPE_ID_LENGTH = 255;
     private static final int MAX_ATTEMPTS = 3;
+    private static final String DEFAULT_SOURCE = "$default";
 
     private final String namespace;
     private final SettingScopeRepository scopes;
@@ -70,7 +71,7 @@ public final class Settings {
         for (SettingDefinition definition : byKey.values()) {
             if (definition.getDefaultValue() != null) {
                 effective.put(definition.getSettingKey(), definition.decodeDefault());
-                sources.put(definition.getSettingKey(), "default");
+                sources.put(definition.getSettingKey(), DEFAULT_SOURCE);
             }
         }
         if (requested.isEmpty()) {
@@ -293,7 +294,7 @@ public final class Settings {
 
     private void requireRegisteredScope(String name) {
         if (this.scopes.findOne(SettingSpecifications.scope(this.namespace, name)).isEmpty()) {
-            throw new SettingException("SETTING_SCOPE_UNKNOWN", "作用域未注册: " + name);
+            throw new SettingException("SETTING_SCOPE_UNKNOWN", "作用域未注册: " + name, 404);
         }
     }
 
@@ -319,7 +320,7 @@ public final class Settings {
         for (ScopeRef scope : scopes) {
             ScopeRef normalized = requireScope(scope);
             if (!registered.contains(normalized.name())) {
-                throw new SettingException("SETTING_SCOPE_UNKNOWN", "作用域未注册: " + normalized.name());
+                throw new SettingException("SETTING_SCOPE_UNKNOWN", "作用域未注册: " + normalized.name(), 404);
             }
             if (!seen.add(normalized.name())) {
                 throw new SettingException("SETTING_SCOPE_DUPLICATE", "作用域重复: " + normalized.name());
@@ -332,7 +333,7 @@ public final class Settings {
     private static SettingDefinition requireDefinition(Map<String, SettingDefinition> byKey, String key) {
         SettingDefinition definition = byKey.get(key);
         if (definition == null) {
-            throw new SettingException("SETTING_UNKNOWN", "设置项未注册: " + key);
+            throw new SettingException("SETTING_UNKNOWN", "设置项未注册: " + key, 404);
         }
         return definition;
     }

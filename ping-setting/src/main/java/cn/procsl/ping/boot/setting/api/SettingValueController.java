@@ -46,12 +46,12 @@ public class SettingValueController {
     private final SettingsFactory factory;
 
     @Operation(operationId = "resolveSettingValues", summary = "按作用域链解析生效设置值",
-        description = "按传入作用域优先级合并计算生效值，并返回每个键的来源作用域")
+        description = "按作用域注册的 sort_order 由低到高合并计算生效值，并返回每个键的来源作用域")
     @GetMapping(path = "/v1/ai/settings/{namespace}/resolved-values")
     public Settings.ResolvedView resolvedValues(
         @Parameter(description = "命名空间标识", required = true, example = "agent")
         @Size(max = 64) @PathVariable String namespace,
-        @Parameter(description = "作用域名称列表，由低到高优先级")
+        @Parameter(description = "作用域名称列表，实际优先级由作用域注册的 sort_order 决定")
         @RequestParam(value = "scope", required = false) List<String> scopes,
         @Parameter(description = "与作用域名称一一对应的作用域实例 ID 列表")
         @RequestParam(value = "scope_id", required = false) List<String> scopeIds) {
@@ -106,6 +106,9 @@ public class SettingValueController {
         @io.swagger.v3.oas.annotations.parameters.RequestBody(
             description = "设置值包装对象", required = false)
         @Valid @RequestBody(required = false) ValueRequest body) {
+        if (body == null) {
+            throw new SettingException("SETTING_INVALID_ARGUMENT", "设置值请求体不能为空");
+        }
         Settings settings = this.factory.open(namespace);
         Settings.ScopeRef ref = new Settings.ScopeRef(scope, scopeId);
         return settings.write(new Settings.Write(ref, Map.of(key, body.value()), List.of()));

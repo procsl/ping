@@ -34,7 +34,7 @@ export type SettingValuesPatch = {
 };
 
 export type SettingsApiOptions = HttpClientOptions & {
-    system?: string;
+    namespace?: string;
 };
 
 export interface SettingsApi {
@@ -53,12 +53,12 @@ export interface SettingsApi {
     deleteValue(scope: SettingScopeRef, key: string): Promise<void>;
 }
 
-const DEFAULT_SYSTEM = "ai";
+const DEFAULT_NAMESPACE = "ai";
 
 export function createSettingsApi(options: SettingsApiOptions = {}): SettingsApi {
     const request = createJsonRequester(options);
-    const system = options.system ?? DEFAULT_SYSTEM;
-    const root = `/v1/ai/settings/${encodeURIComponent(system)}`;
+    const namespace = options.namespace ?? DEFAULT_NAMESPACE;
+    const root = `/v1/ai/settings/${encodeURIComponent(namespace)}`;
 
     return {
         async findDefinitions() {

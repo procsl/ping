@@ -63,8 +63,8 @@
 
 - 设置模块位于独立基础模块 `ping-setting` 下的 `cn.procsl.ping.boot.setting` 包，保持通用，不引用 `ai.core` / `ai.domain` / `ai.api`；类与表不带 AI 前缀
 - 设置定义与值全部存数据库，不使用 Spring Boot 配置属性定义设置项；实体主键统一使用 `Long id`
-- 不同系统通过内部 `system` 字段隔离；`Settings` 实例由 `SettingsFactory.open(system)` 创建并绑定系统，实例方法不再接收系统标识；系统标识校验 `^[a-z][a-z0-9_-]*$`
-- 作用域名称自定义，顺序由初始化代码写入 `setting_scope`；REST 路径为 `/v1/ai/settings/{sys}/...`，作用域作为参数，不写死作用域名
+- 不同命名空间通过内部 `namespace` 字段隔离；`Settings` 实例由 `SettingsFactory.open(namespace)` 创建并绑定命名空间，实例方法不再接收命名空间标识；命名空间标识校验 `^[a-z][a-z0-9_-]*$`
+- 作用域名称自定义，顺序由初始化代码写入 `setting_scope`；REST 路径为 `/v1/ai/settings/{namespace}/...`，作用域作为参数，不写死作用域名
 - 设置 key 统一校验 `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`；每个设置项必须有非空 `description` 与 `value_type`（string/integer/long/decimal/boolean/json）
 - 作用域与设置项定义的注册/写入必须幂等；设置值写入必须幂等，未实际变化时不更新 `updated_at`、不触发回调
 - Java / HTTP / WebSocket 都收敛到绑定的 `Settings` 实例；适配器只做协议转换，禁止绕过入口直接访问 Repository

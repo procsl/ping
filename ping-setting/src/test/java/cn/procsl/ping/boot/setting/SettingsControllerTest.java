@@ -114,7 +114,7 @@ class SettingsControllerTest {
         assertEquals(true, resolvedValues.get("demo.flag"));
         assertEquals(10, resolvedValues.get("demo.limit"));
         assertEquals("session", ((Map<String, Object>) resolved.get("sources")).get("demo.flag"));
-        assertEquals("default", ((Map<String, Object>) resolved.get("sources")).get("demo.limit"));
+        assertEquals("$default", ((Map<String, Object>) resolved.get("sources")).get("demo.limit"));
 
         ResponseEntity<Void> deleted = rest.delete()
             .uri("/v1/ai/settings/{sys}/scopes/session/values/{key}?scope_id=s1",
@@ -190,6 +190,16 @@ class SettingsControllerTest {
         assertEquals(400, nullValue.getStatusCode().value());
         assertTrue(nullValue.getResponseBodyAsString().contains("errors"));
 
+        RestClientResponseException missingValueBody = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.put().uri("/v1/ai/settings/{namespace}/scopes/{scope}/values/{key}?scope_id=s1",
+                    "bean_validation", "global", "demo.limit")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("")
+                .retrieve().body(Map.class));
+        assertEquals(400, missingValueBody.getStatusCode().value());
+        assertTrue(missingValueBody.getResponseBodyAsString().contains("SETTING_INVALID_ARGUMENT"));
+
         String longScopeId = "x".repeat(300);
         RestClientResponseException longParam = assertThrows(
             RestClientResponseException.class,
@@ -232,5 +242,24 @@ class SettingsControllerTest {
                 .retrieve().body(Map.class));
         assertEquals(400, invalidValue.getStatusCode().value());
         assertTrue(invalidValue.getResponseBodyAsString().contains("SETTING_INVALID_VALUE"));
+
+        RestClientResponseException unknownScope = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.get()
+                .uri("/v1/ai/settings/{sys}/scopes/{scope}/values", "rest_validation", "missing")
+                .retrieve().body(Map.class));
+        assertEquals(404, unknownScope.getStatusCode().value());
+        assertTrue(unknownScope.getResponseBodyAsString().contains("SETTING_SCOPE_UNKNOWN"));
+
+        RestClientResponseException unknownKey = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.put()
+                .uri("/v1/ai/settings/{sys}/scopes/session/values/{key}?scope_id=s1",
+                    "rest_validation", "missing.key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("value", "x"))
+                .retrieve().body(Map.class));
+        assertEquals(404, unknownKey.getStatusCode().value());
+        assertTrue(unknownKey.getResponseBodyAsString().contains("SETTING_UNKNOWN"));
     }
 }

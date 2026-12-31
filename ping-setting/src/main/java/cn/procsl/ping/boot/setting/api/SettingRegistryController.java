@@ -10,7 +10,6 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
@@ -52,7 +51,7 @@ public class SettingRegistryController {
         @Size(max = 64) @PathVariable String namespace,
         @io.swagger.v3.oas.annotations.parameters.RequestBody(
             description = "设置项定义种子列表", required = true)
-        @RequestBody @NotEmpty @Valid List<Settings.DefinitionSeed> seeds) {
+        @RequestBody @NotEmpty List<Settings.DefinitionSeed> seeds) {
         Settings settings = this.factory.open(namespace);
         settings.registerDefinitions(seeds);
         return settings.schema();
@@ -75,7 +74,7 @@ public class SettingRegistryController {
         @Size(max = 64) @PathVariable String namespace,
         @io.swagger.v3.oas.annotations.parameters.RequestBody(
             description = "作用域种子列表（列表顺序即展示顺序）", required = true)
-        @RequestBody @NotEmpty @Valid List<Settings.ScopeSeed> seeds) {
+        @RequestBody @NotEmpty List<Settings.ScopeSeed> seeds) {
         Settings settings = this.factory.open(namespace);
         settings.registerScopes(seeds);
         return settings.scopes();
