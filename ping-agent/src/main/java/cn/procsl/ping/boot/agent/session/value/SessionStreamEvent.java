@@ -126,17 +126,6 @@ public sealed interface SessionStreamEvent {
         }
     }
 
-    record Ack(String commandId) implements SessionStreamEvent {
-        public static Ack of(String commandId) {
-            return new Ack(commandId);
-        }
-
-        @Override
-        public String type() {
-            return "session.ack";
-        }
-    }
-
     record TurnEnd(String status) implements SessionStreamEvent {
 
         public static final String COMPLETED = "completed";

@@ -1,13 +1,12 @@
 package cn.procsl.ping.boot.agent.cli;
 
-import cn.procsl.ping.boot.agent.session.SessionRuntime;
-import cn.procsl.ping.boot.agent.session.SessionRuntimeRegistry;
-import cn.procsl.ping.boot.agent.session.value.SessionCommand;
-import cn.procsl.ping.boot.agent.session.value.SessionSpecification;
+import cn.procsl.ping.boot.agent.session.AgentSession;
+import cn.procsl.ping.boot.agent.session.AgentSessionFactory;
 import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
 import cn.procsl.ping.boot.agent.workspace.Workspace;
 import cn.procsl.ping.boot.agent.workspace.WorkspaceRegistry;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiChatProperties;
+import org.springframework.ai.model.tool.ToolCallDecision;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -31,17 +30,25 @@ public class AgentCli {
     private static final int TITLE_LIMIT = 50;
     private static final String DENY_MESSAGE = "非交互模式默认拒绝工具调用，使用 --auto 自动批准";
 
-    private final SessionRuntimeRegistry sessionRuntimes;
+    private final AgentSessionFactory agentSessionFactory;
+    private final CliSessionStore sessionStore;
     private final WorkspaceRegistry workspaceRegistry;
     private final OpenAiChatProperties chatProperties;
     private final JsonMapper json;
 
-    public AgentCli(SessionRuntimeRegistry sessionRuntimes, WorkspaceRegistry workspaceRegistry,
+    @org.springframework.beans.factory.annotation.Autowired
+    public AgentCli(AgentSessionFactory agentSessionFactory, WorkspaceRegistry workspaceRegistry,
                     OpenAiChatProperties chatProperties, JsonMapper json) {
-        this.sessionRuntimes = sessionRuntimes;
+        this(agentSessionFactory, workspaceRegistry, chatProperties, json, new CliSessionStore());
+    }
+
+    AgentCli(AgentSessionFactory agentSessionFactory, WorkspaceRegistry workspaceRegistry,
+             OpenAiChatProperties chatProperties, JsonMapper json, CliSessionStore sessionStore) {
+        this.agentSessionFactory = agentSessionFactory;
         this.workspaceRegistry = workspaceRegistry;
         this.chatProperties = chatProperties;
         this.json = json;
+        this.sessionStore = sessionStore;
     }
 
     public int execute(String[] args, InputStream stdin, PrintStream out, PrintStream err,
@@ -75,33 +82,32 @@ public class AgentCli {
         String sessionId = this.resolveSessionId(options, workspace);
         String title = StringUtils.hasText(options.title()) ? options.title() : deriveTitle(message);
         OpenAiChatOptions model = this.buildModel(options);
-        SessionSpecification specification = new SessionSpecification(title, model, workspace, null);
-        SessionRuntime runtime = this.sessionRuntimes.open(sessionId, specification);
+        this.sessionStore.remember(workspace.id(), sessionId);
+        AgentSession session = this.agentSessionFactory.create(sessionId, workspace, model, title);
 
         CliEventRenderer renderer = new CliEventRenderer(options.format(), out, err, this.json, sessionId);
         BlockingQueue<CliSignal> queue = new LinkedBlockingQueue<>();
         AtomicReference<Throwable> streamError = new AtomicReference<>();
-        Disposable subscription = runtime.stream().subscribe(
+        Disposable subscription = session.stream().subscribe(
             event -> queue.offer(new CliSignal.Event(event)),
             error -> {
                 streamError.set(error);
                 queue.offer(new CliSignal.Closed());
             },
             () -> queue.offer(new CliSignal.Closed()));
-        Thread cancelHook = new Thread(() -> this.cancelQuietly(runtime, "收到终止信号"), "ping-agent-cli-cancel");
+        Thread cancelHook = new Thread(() -> this.cancelQuietly(session, "收到终止信号"), "ping-agent-cli-cancel");
         Runtime.getRuntime().addShutdownHook(cancelHook);
         boolean failed = false;
         int approvalRounds = 0;
         SessionStreamEvent.Approval pendingApproval = null;
-        String commandId = "cli-" + UUID.randomUUID();
         try {
-            runtime.submit(SessionCommand.Message.of(message).withCommandId(commandId));
+            session.send(message);
             long deadline = options.timeout() == null ? Long.MAX_VALUE
                 : System.nanoTime() + options.timeout().toNanos();
             while (true) {
                 CliSignal signal = awaitSignal(queue, options, deadline);
                 if (signal == null) {
-                    this.cancelQuietly(runtime, "运行超时");
+                    this.cancelQuietly(session, "运行超时");
                     err.println("Error: 运行超时");
                     err.flush();
                     failed = true;
@@ -131,7 +137,7 @@ public class AgentCli {
                         break;
                     }
                     if (++approvalRounds > MAX_APPROVAL_ROUNDS) {
-                        this.cancelQuietly(runtime, "审批轮次超限");
+                        this.cancelQuietly(session, "审批轮次超限");
                         err.println("Error: 工具审批轮次超过上限");
                         err.flush();
                         failed = true;
@@ -143,12 +149,12 @@ public class AgentCli {
                     if (!approve) {
                         failed = true;
                     }
-                    List<SessionCommand.Approval.ToolDecision> decisions = approval.toolCalls().stream()
-                        .map(call -> new SessionCommand.Approval.ToolDecision(
-                            call.key(), approve, approve ? null : DENY_MESSAGE))
+                    List<ToolCallDecision> decisions = approval.toolCalls().stream()
+                        .map(call -> approve
+                            ? ToolCallDecision.allow(call.key())
+                            : ToolCallDecision.deny(call.key(), DENY_MESSAGE))
                         .toList();
-                    runtime.submit(new SessionCommand.Approval(
-                        approval.questionId(), decisions, "cli-approval-" + approvalRounds));
+                    session.approve(approval.questionId(), decisions);
                 } else if (event instanceof SessionStreamEvent.TurnEnd) {
                     break;
                 }
@@ -156,7 +162,7 @@ public class AgentCli {
             return failed ? 1 : 0;
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
-            this.cancelQuietly(runtime, "用户取消");
+            this.cancelQuietly(session, "用户取消");
             return 130;
         } finally {
             try {
@@ -193,7 +199,7 @@ public class AgentCli {
             return options.sessionId();
         }
         if (options.continueSession()) {
-            return this.sessionRuntimes.latestSessionId(workspace)
+            return this.sessionStore.latest(workspace.id())
                 .orElseThrow(() -> new CliException("当前工作区没有可继续的会话"));
         }
         return "ses_" + UUID.randomUUID().toString().replace("-", "");
@@ -210,9 +216,9 @@ public class AgentCli {
         return builder.build();
     }
 
-    private void cancelQuietly(SessionRuntime runtime, String reason) {
+    private void cancelQuietly(AgentSession session, String reason) {
         try {
-            runtime.submit(new SessionCommand.Cancel(reason, null, "cli-cancel"));
+            session.cancel(reason);
         } catch (RuntimeException ignored) {
         }
     }

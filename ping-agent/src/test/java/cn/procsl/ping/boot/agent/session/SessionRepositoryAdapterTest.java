@@ -3,10 +3,8 @@ package cn.procsl.ping.boot.agent.session;
 import cn.procsl.ping.boot.agent.session.domain.SessionMetadata;
 import cn.procsl.ping.boot.agent.session.domain.StoredSessionEvent;
 import cn.procsl.ping.boot.agent.session.repository.SessionMetadataLockRepository;
-import cn.procsl.ping.boot.agent.session.value.SessionCommand;
 import cn.procsl.ping.boot.agent.session.value.SessionHistoryPage;
 import cn.procsl.ping.boot.agent.session.value.SessionSnapshot;
-import cn.procsl.ping.boot.agent.session.value.SessionSpecification;
 import cn.procsl.ping.boot.agent.session.value.SessionStreamEvent;
 import cn.procsl.ping.boot.agent.tool.AgentToolRegistry;
 import cn.procsl.ping.boot.AgentApplication;
@@ -20,6 +18,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallDecision;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.session.DefaultSessionService;
 import org.springframework.ai.session.EventFilter;
@@ -107,12 +106,11 @@ class SessionRepositoryAdapterTest {
                     new ChatResponse(List.of(new Generation(new AssistantMessage("回复")))));
             }
         };
-        SessionRuntimeRegistry factory = new SessionRuntimeRegistry(
+        AgentSessionFactory factory = new AgentSessionFactory(
             mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
 
         String sessionId = "test-turn-normal";
-        SessionSpecification specification = new SessionSpecification("新标题", MODEL_OPTIONS, TEST_WORKSPACE, null);
-        SessionRuntime runtime = factory.open(sessionId, specification);
+        AgentSession runtime = factory.create(sessionId, TEST_WORKSPACE, MODEL_OPTIONS, "新标题");
         assertTrue(mateJpa.findById(sessionId).isEmpty());
         assertNull(runtime.snapshot().createdAt());
         assertEquals(SessionSnapshot.Status.IDLE, runtime.snapshot().status());
@@ -120,7 +118,7 @@ class SessionRepositoryAdapterTest {
         List<SessionStreamEvent> received = new CopyOnWriteArrayList<>();
         Disposable sub = runtime.stream().subscribe(received::add);
         try {
-            runtime.submit(SessionCommand.Message.of("你好").withCommandId("cmd-1"));
+            runtime.send("你好");
 
             SessionService service = DefaultSessionService.builder().sessionRepository(newAdapter()).build();
             TurnService turns = new TurnService(service);
@@ -135,7 +133,6 @@ class SessionRepositoryAdapterTest {
         List<SessionEvent> messages = service.getEvents(sessionId,
             org.springframework.ai.session.EventFilter.active());
         assertEquals(2, messages.size());
-        assertTrue(received.stream().anyMatch(e -> e instanceof SessionStreamEvent.Ack));
         assertTrue(received.stream().anyMatch(e -> e instanceof SessionStreamEvent.Delta delta
             && delta.message().getText() != null && delta.message().getText().contains("模拟")));
 
@@ -146,7 +143,7 @@ class SessionRepositoryAdapterTest {
             .payload(Map.of("code", "LLM_ERROR", "message", "模拟模型异常")).build());
 
         SessionHistoryPage firstPage = runtime.history(1, 1);
-        assertEquals(3, firstPage.total());
+        assertEquals(4, firstPage.total());
         assertTrue(firstPage.hasMore());
         assertEquals(1, firstPage.items().size());
         SessionStreamEvent.User firstItem = assertInstanceOf(
@@ -156,19 +153,35 @@ class SessionRepositoryAdapterTest {
         assertTrue(firstItem.index() > 0);
 
         SessionHistoryPage secondPage = runtime.history(2, 2);
-        assertEquals(3, secondPage.total());
-        assertFalse(secondPage.hasMore());
+        assertEquals(4, secondPage.total());
+        assertTrue(secondPage.hasMore());
         SessionStreamEvent.Assistant secondItem = assertInstanceOf(
             SessionStreamEvent.Assistant.class, secondPage.items().get(0));
         assertTrue(secondItem.index() > firstItem.index());
         assertEquals("模拟回复", secondItem.message().getText());
+        SessionStreamEvent.TurnEnd turnEnd = assertInstanceOf(
+            SessionStreamEvent.TurnEnd.class, secondPage.items().get(1));
+        assertEquals(SessionStreamEvent.TurnEnd.COMPLETED, turnEnd.status());
 
+        SessionHistoryPage thirdPage = runtime.history(4, 1);
+        assertEquals(4, thirdPage.total());
+        assertFalse(thirdPage.hasMore());
         SessionStreamEvent.Error errorItem = assertInstanceOf(
-            SessionStreamEvent.Error.class, secondPage.items().get(1));
+            SessionStreamEvent.Error.class, thirdPage.items().get(0));
         assertEquals("session.error", errorItem.type());
         assertEquals("LLM_ERROR", errorItem.code());
         assertEquals("模拟模型异常", errorItem.message());
         assertTrue(errorItem.index() > secondItem.index());
+
+        List<SessionStreamEvent> replayed = new CopyOnWriteArrayList<>();
+        Disposable replaySub = runtime.stream(0).subscribe(replayed::add);
+        try {
+            assertTrue(await(() -> replayed.stream().anyMatch(SessionStreamEvent.User.class::isInstance)
+                && replayed.stream().anyMatch(SessionStreamEvent.TurnEnd.class::isInstance)
+                && replayed.stream().anyMatch(SessionStreamEvent.Error.class::isInstance)));
+        } finally {
+            replaySub.dispose();
+        }
 
         SessionHistoryPage overflowPage = runtime.history(5, 10);
         assertTrue(overflowPage.items().isEmpty());
@@ -176,7 +189,6 @@ class SessionRepositoryAdapterTest {
         assertThrows(IllegalArgumentException.class, () -> runtime.history(0, 10));
 
         SessionSnapshot snapshot = runtime.snapshot();
-        assertSame(specification, snapshot.specification());
         assertEquals(sessionId, snapshot.sessionId());
         assertNotNull(snapshot.createdAt());
         assertNotNull(snapshot.expiresAt());
@@ -205,31 +217,30 @@ class SessionRepositoryAdapterTest {
                 return modelChunks.asFlux().doOnCancel(() -> upstreamCancelled.set(true));
             }
         };
-        SessionRuntimeRegistry factory = new SessionRuntimeRegistry(
+        AgentSessionFactory factory = new AgentSessionFactory(
             mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, stubModel);
 
         String sessionId = "test-turn-cancel";
-        SessionRuntime runtime = factory.open(sessionId,
-            new SessionSpecification("取消测试", MODEL_OPTIONS, TEST_WORKSPACE, null));
+        AgentSession runtime = factory.create(sessionId, TEST_WORKSPACE, MODEL_OPTIONS, "取消测试");
         SessionService service = DefaultSessionService.builder().sessionRepository(newAdapter()).build();
         TurnService turns = new TurnService(service);
 
         List<SessionStreamEvent> received = new CopyOnWriteArrayList<>();
         Disposable sub = runtime.stream().subscribe(received::add);
         try {
-            runtime.submit(SessionCommand.Message.of("第一条").withCommandId("c1"));
+            runtime.send("第一条");
             assertTrue(await(() -> turns.status(sessionId).isRunning()));
             modelChunks.tryEmitNext(new ChatResponse(List.of(new Generation(new AssistantMessage("前半段")))));
             assertTrue(await(() -> received.stream().anyMatch(e -> e instanceof SessionStreamEvent.Delta)));
 
-            runtime.submit(new SessionCommand.Cancel("手动取消", null, "cancel-1"));
+            runtime.cancel("手动取消");
             assertTrue(await(() -> upstreamCancelled.get()));
             assertTrue(await(() -> !turns.status(sessionId).isRunning()));
             assertFalse(received.stream().anyMatch(e -> e instanceof SessionStreamEvent.Error));
 
             assertTrue(await(() -> {
                 try {
-                    runtime.submit(SessionCommand.Message.of("再来一条").withCommandId("c2"));
+                    runtime.send("再来一条");
                     return true;
                 } catch (IllegalStateException busy) {
                     return false;
@@ -302,16 +313,15 @@ class SessionRepositoryAdapterTest {
             }
         };
 
-        SessionRuntimeRegistry factory = new SessionRuntimeRegistry(
+        AgentSessionFactory factory = new AgentSessionFactory(
             mateJpa, mateLocks, eventJpa, eventSpecJpa, json, transactionManager, toolModel, new AgentToolRegistry(List.of()));
         String sessionId = "test-tool-approval";
-        SessionRuntime runtime = factory.open(sessionId,
-            new SessionSpecification("工具测试", MODEL_OPTIONS, workspace, null));
+        AgentSession runtime = factory.create(sessionId, workspace, MODEL_OPTIONS, "工具测试");
 
         List<SessionStreamEvent> received = new CopyOnWriteArrayList<>();
         Disposable sub = runtime.stream().subscribe(received::add);
         try {
-            runtime.submit(SessionCommand.Message.of("帮我写个文件").withCommandId("m-tool"));
+            runtime.send("帮我写个文件");
 
             assertTrue(await(() -> runtime.snapshot().status() == SessionSnapshot.Status.WAITING_APPROVAL),
                 "消息提交后未进入等待审批状态");
@@ -327,8 +337,8 @@ class SessionRepositoryAdapterTest {
             assertEquals("write", approvalEvent.toolCalls().get(0).name());
             assertEquals("call-write-1", approvalEvent.toolCalls().get(0).key());
 
-            runtime.submit(new SessionCommand.Approval(approvalEvent.questionId(),
-                List.of(new SessionCommand.Approval.ToolDecision("call-write-1", true, null)), "ap-1"));
+            runtime.approve(approvalEvent.questionId(),
+                List.of(ToolCallDecision.allow("call-write-1")));
 
             assertTrue(await(() -> Boolean.TRUE.equals(sawToolResponse.get())
                 && runtime.snapshot().status() == SessionSnapshot.Status.IDLE), "审批恢复后回合未完成");

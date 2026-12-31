@@ -22,6 +22,8 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
 
 final class SessionRepositoryAdapter implements SessionRepository {
 
@@ -35,6 +37,8 @@ final class SessionRepositoryAdapter implements SessionRepository {
     private final JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa;
     private final SessionEventCodec codec;
     private final TransactionTemplate transactions;
+    private volatile Consumer<SessionCommittedEvent> committedConsumer = event -> {
+    };
 
     SessionRepositoryAdapter(JpaRepository<SessionMetadata, String> metadataJpa,
                              SessionMetadataLockRepository metadataLocks,
@@ -48,6 +52,10 @@ final class SessionRepositoryAdapter implements SessionRepository {
         this.eventSpecJpa = eventSpecJpa;
         this.codec = new SessionEventCodec(json);
         this.transactions = new TransactionTemplate(transactionManager);
+    }
+
+    void setCommittedConsumer(Consumer<SessionCommittedEvent> consumer) {
+        this.committedConsumer = Objects.requireNonNull(consumer, "consumer 不能为空");
     }
 
     @Override
@@ -158,18 +166,23 @@ final class SessionRepositoryAdapter implements SessionRepository {
     public void appendEvent(@NonNull SessionEvent event) {
         String sessionId = event.getSessionId();
         try {
-            this.transactions.executeWithoutResult(status -> {
+            StoredSessionEvent written = this.transactions.execute(status -> {
                 SessionMetadata metadata = lockMetadata(sessionId);
                 StoredSessionEvent existing = this.eventJpa.findById(event.getId()).orElse(null);
                 if (existing != null) {
                     existing.checkSessionMatch(sessionId);
-                    return;
+                    return null;
                 }
                 long seq = this.nextSeq(sessionId);
-                this.eventJpa.save(StoredSessionEvent.of(event, seq, this.codec));
+                StoredSessionEvent row = StoredSessionEvent.of(event, seq, this.codec);
+                this.eventJpa.save(row);
                 metadata.advanceVersion();
                 this.metadataJpa.flush();
+                return row;
             });
+            if (written != null) {
+                this.publish(written);
+            }
         } catch (DataIntegrityViolationException ex) {
             StoredSessionEvent winner = this.eventJpa.findById(event.getId()).orElse(null);
             if (winner != null) {
@@ -183,10 +196,10 @@ final class SessionRepositoryAdapter implements SessionRepository {
     @Override
     public boolean appendEvents(@NonNull String sessionId, @NonNull List<SessionEvent> events, long expectedVersion) {
         StoredSessionEvent.validateBatch(sessionId, events);
-        Boolean appended = this.transactions.execute(status -> {
+        List<StoredSessionEvent> written = this.transactions.execute(status -> {
             SessionMetadata metadata = lockMetadata(sessionId);
             if (!metadata.matchesVersion(expectedVersion)) {
-                return false;
+                return null;
             }
             List<StoredSessionEvent> existing = this.eventJpa.findAllById(events.stream().map(SessionEvent::getId).toList());
             StoredSessionEvent.ensureAllNew(existing);
@@ -198,9 +211,13 @@ final class SessionRepositoryAdapter implements SessionRepository {
             this.eventJpa.saveAll(rows);
             metadata.advanceVersion();
             this.metadataJpa.flush();
-            return true;
+            return rows;
         });
-        return Boolean.TRUE.equals(appended);
+        if (written == null) {
+            return false;
+        }
+        written.forEach(this::publish);
+        return true;
     }
 
     @Override
@@ -219,8 +236,20 @@ final class SessionRepositoryAdapter implements SessionRepository {
         return this.eventSpecJpa.findAll(spec, EVENT_ORDER);
     }
 
+    List<StoredSessionEvent> findRowsAfter(String sessionId, long afterSeq, int limit) {
+        Specification<StoredSessionEvent> spec = (root, query, cb) -> cb.and(
+            cb.equal(root.get("sessionId"), sessionId),
+            cb.greaterThan(root.get("seq"), afterSeq));
+        return this.eventSpecJpa.findAll(spec, PageRequest.of(0, limit, EVENT_ORDER)).getContent();
+    }
+
     SessionEvent toEvent(StoredSessionEvent row) {
         return row.toEvent(this.codec);
+    }
+
+    private void publish(StoredSessionEvent row) {
+        this.committedConsumer.accept(new SessionCommittedEvent(
+            row.getSessionId(), row.getSeq(), row.getId(), row.toEvent(this.codec)));
     }
 
     private SessionMetadata lockMetadata(String sessionId) {
@@ -234,5 +263,4 @@ final class SessionRepositoryAdapter implements SessionRepository {
             PageRequest.of(0, 1, LAST_SEQ)).getContent();
         return top.isEmpty() ? 1L : top.getFirst().getSeq() + 1L;
     }
-
 }

@@ -5,16 +5,14 @@ import java.time.Instant;
 public final class SessionSnapshot {
 
     private final String sessionId;
-    private final SessionSpecification specification;
     private final boolean archived;
     private final Instant createdAt;
     private final Instant expiresAt;
     private final Status status;
 
-    public SessionSnapshot(String sessionId, SessionSpecification specification, boolean archived,
+    public SessionSnapshot(String sessionId, boolean archived,
                            Instant createdAt, Instant expiresAt, Status status) {
         this.sessionId = sessionId;
-        this.specification = specification;
         this.archived = archived;
         this.createdAt = createdAt;
         this.expiresAt = expiresAt;
@@ -23,10 +21,6 @@ public final class SessionSnapshot {
 
     public String sessionId() {
         return sessionId;
-    }
-
-    public SessionSpecification specification() {
-        return specification;
     }
 
     public boolean archived() {

@@ -3,10 +3,9 @@ package cn.procsl.ping.boot.agent.session;
 import cn.procsl.ping.boot.agent.session.domain.SessionMetadata;
 import cn.procsl.ping.boot.agent.session.domain.StoredSessionEvent;
 import cn.procsl.ping.boot.agent.session.repository.SessionMetadataLockRepository;
-import cn.procsl.ping.boot.agent.session.value.SessionSpecification;
 import cn.procsl.ping.boot.agent.tool.AgentToolRegistry;
 import cn.procsl.ping.boot.agent.workspace.Workspace;
-import lombok.NonNull;
+import jakarta.annotation.PreDestroy;
 import okhttp3.MediaType;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
@@ -18,14 +17,13 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiChatProperties;
 import org.springframework.ai.model.openai.autoconfigure.OpenAiConnectionDetails;
 import org.springframework.ai.model.tool.ToolCallingManager;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.http.okhttp.OpenAiHttpClientBuilderCustomizer;
 import org.springframework.ai.openai.http.okhttp.SpringAiOpenAiHttpClient;
 import org.springframework.ai.session.DefaultSessionService;
-import org.springframework.ai.session.Session;
 import org.springframework.ai.session.SessionService;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -37,28 +35,27 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
+import org.jspecify.annotations.NonNull;
 
 @Component
-public class SessionRuntimeRegistry {
+public class AgentSessionFactory {
 
-    private final Map<String, SessionRuntime> runtimes = new ConcurrentHashMap<>();
-    private final SessionService sessionService;
     private final SessionRepositoryAdapter sessionRepository;
+    private final SessionStreamBroker streamBroker;
+    private final SessionService sessionService;
     private final ChatClient chatClient;
     private final AgentToolRegistry toolRegistry;
 
     @Autowired
-    public SessionRuntimeRegistry(JpaRepository<SessionMetadata, String> metadataJpa,
-                                  SessionMetadataLockRepository metadataLocks,
-                                  JpaRepository<StoredSessionEvent, String> eventJpa,
-                                  JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
-                                  JsonMapper json,
-                                  PlatformTransactionManager transactionManager,
-                                  OpenAiConnectionDetails connectionDetails,
-                                  OpenAiChatProperties chatProperties,
-                                  AgentToolRegistry toolRegistry) {
+    public AgentSessionFactory(JpaRepository<SessionMetadata, String> metadataJpa,
+                         SessionMetadataLockRepository metadataLocks,
+                         JpaRepository<StoredSessionEvent, String> eventJpa,
+                         JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
+                         JsonMapper json,
+                         PlatformTransactionManager transactionManager,
+                         OpenAiConnectionDetails connectionDetails,
+                         OpenAiChatProperties chatProperties,
+                         AgentToolRegistry toolRegistry) {
         this(metadataJpa, metadataLocks, eventJpa, eventSpecJpa, json, transactionManager,
             OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
@@ -70,29 +67,32 @@ public class SessionRuntimeRegistry {
                 .build(), toolRegistry);
     }
 
-    SessionRuntimeRegistry(JpaRepository<SessionMetadata, String> metadataJpa,
-                           SessionMetadataLockRepository metadataLocks,
-                           JpaRepository<StoredSessionEvent, String> eventJpa,
-                           JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
-                           JsonMapper json,
-                           PlatformTransactionManager transactionManager,
-                           ChatModel chatModel) {
-        this(metadataJpa, metadataLocks, eventJpa, eventSpecJpa, json, transactionManager, chatModel, new AgentToolRegistry(List.of()));
+    AgentSessionFactory(JpaRepository<SessionMetadata, String> metadataJpa,
+                  SessionMetadataLockRepository metadataLocks,
+                  JpaRepository<StoredSessionEvent, String> eventJpa,
+                  JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
+                  JsonMapper json,
+                  PlatformTransactionManager transactionManager,
+                  ChatModel chatModel) {
+        this(metadataJpa, metadataLocks, eventJpa, eventSpecJpa, json, transactionManager,
+            chatModel, new AgentToolRegistry(List.of()));
     }
 
-    SessionRuntimeRegistry(JpaRepository<SessionMetadata, String> metadataJpa,
-                           SessionMetadataLockRepository metadataLocks,
-                           JpaRepository<StoredSessionEvent, String> eventJpa,
-                           JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
-                           JsonMapper json,
-                           PlatformTransactionManager transactionManager,
-                           ChatModel chatModel, AgentToolRegistry toolRegistry) {
-        SessionRepositoryAdapter sessionRepository = new SessionRepositoryAdapter(
+    AgentSessionFactory(JpaRepository<SessionMetadata, String> metadataJpa,
+                  SessionMetadataLockRepository metadataLocks,
+                  JpaRepository<StoredSessionEvent, String> eventJpa,
+                  JpaSpecificationExecutor<StoredSessionEvent> eventSpecJpa,
+                  JsonMapper json,
+                  PlatformTransactionManager transactionManager,
+                  ChatModel chatModel, AgentToolRegistry toolRegistry) {
+        SessionRepositoryAdapter repository = new SessionRepositoryAdapter(
             metadataJpa, metadataLocks, eventJpa, eventSpecJpa, json, transactionManager);
-        this.sessionRepository = sessionRepository;
+        this.sessionRepository = repository;
+        this.streamBroker = new SessionStreamBroker(repository);
+        repository.setCommittedConsumer(this.streamBroker::publishCommitted);
         this.toolRegistry = toolRegistry;
         this.sessionService = DefaultSessionService.builder()
-            .sessionRepository(sessionRepository)
+            .sessionRepository(repository)
             .defaultTimeToLive(Duration.ofDays(30))
             .build();
         ToolCallingManager manager = ToolCallingManager.builder()
@@ -110,17 +110,18 @@ public class SessionRuntimeRegistry {
             .build();
     }
 
-    public SessionRuntime open(String sessionId, SessionSpecification specification) {
-        List<ToolCallback> tools = this.toolRegistry.forWorkspace(specification.workspace()).callbacks();
-        return this.runtimes.computeIfAbsent(sessionId, id -> new SessionRuntime(
-            id, this.sessionService, this.sessionRepository, this.chatClient, specification, tools));
+    public AgentSession create(String sessionId, Workspace workspace, OpenAiChatOptions model, String title) {
+        Objects.requireNonNull(sessionId, "sessionId 不能为空");
+        Objects.requireNonNull(workspace, "workspace 不能为空");
+        Objects.requireNonNull(model, "model 不能为空");
+        List<ToolCallback> tools = this.toolRegistry.forWorkspace(workspace).callbacks();
+        return AgentSession.create(sessionId, this.sessionService, this.sessionRepository, this.streamBroker,
+            this.chatClient, workspace, model, title, tools);
     }
 
-    public Optional<String> latestSessionId(Workspace workspace) {
-        Objects.requireNonNull(workspace, "workspace 不能为空");
-        List<Session> sessions = this.sessionRepository.findByMetadata(
-            SessionRuntime.METADATA_WORKSPACE_ID, workspace.id());
-        return sessions.isEmpty() ? Optional.empty() : Optional.of(sessions.getLast().id());
+    @PreDestroy
+    public void shutdown() {
+        this.streamBroker.closeAll();
     }
 
     static final class OpenAiStreamCancelCustomizer implements OpenAiHttpClientBuilderCustomizer {
