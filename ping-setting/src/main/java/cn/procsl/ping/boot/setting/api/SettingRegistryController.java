@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
+import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,6 +25,7 @@ import java.util.List;
 
 @RestController
 @Validated
+@RequiredArgsConstructor
 @Tag(name = "SettingRegistry", description = "设置作用域与定义的管理注册接口（管理侧权限控制）")
 @ApiResponses({
     @ApiResponse(responseCode = "400", description = "命名空间或注册参数不合法",
@@ -32,10 +34,6 @@ import java.util.List;
 public class SettingRegistryController {
 
     private final SettingsFactory factory;
-
-    public SettingRegistryController(SettingsFactory factory) {
-        this.factory = factory;
-    }
 
     @Operation(operationId = "listSettingDefinitions", summary = "查询命名空间下的设置项定义",
         description = "返回指定命名空间已注册的全部设置项定义及其默认值、类型与描述")

@@ -3,7 +3,6 @@ package cn.procsl.ping.boot.setting.service;
 import cn.procsl.ping.boot.setting.domain.SettingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -11,7 +10,6 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-@Component
 class SettingChangeNotifier {
 
     private static final Logger log = LoggerFactory.getLogger(SettingChangeNotifier.class);

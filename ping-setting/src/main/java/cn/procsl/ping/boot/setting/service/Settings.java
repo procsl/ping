@@ -9,9 +9,8 @@ import cn.procsl.ping.boot.setting.repository.SettingDefinitionRepository;
 import cn.procsl.ping.boot.setting.repository.SettingScopeRepository;
 import cn.procsl.ping.boot.setting.repository.SettingSpecifications;
 import cn.procsl.ping.boot.setting.repository.SettingValueRepository;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
-import jakarta.validation.constraints.Size;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Sort;
@@ -29,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public final class Settings {
 
     private static final Sort SCOPE_SORT = Sort.by(
@@ -43,17 +43,6 @@ public final class Settings {
     private final SettingValueRepository values;
     private final TransactionTemplate transactions;
     private final SettingChangeNotifier notifier;
-
-    Settings(String namespace, SettingScopeRepository scopes,
-             SettingDefinitionRepository definitions, SettingValueRepository values,
-             TransactionTemplate transactions, SettingChangeNotifier notifier) {
-        this.namespace = namespace;
-        this.scopes = scopes;
-        this.definitions = definitions;
-        this.values = values;
-        this.transactions = transactions;
-        this.notifier = notifier;
-    }
 
     public List<DefinitionView> schema() {
         return definitions().stream()
@@ -125,7 +114,7 @@ public final class Settings {
         return new ValuesView(normalized, result);
     }
 
-    public ResolvedView write(Write write) {
+    public ValuesView write(Write write) {
         if (write == null) {
             throw new SettingException("SETTING_INVALID_ARGUMENT", "设置写入内容不能为空");
         }
@@ -150,6 +139,7 @@ public final class Settings {
             }
             clearKeys.add(key);
         }
+        Map<String, SettingValue> finalRows = new LinkedHashMap<>();
         runTx(() -> {
             Map<String, SettingValue> existing = new LinkedHashMap<>();
             for (SettingValue value : this.values.findAll(
@@ -163,8 +153,10 @@ public final class Settings {
                 SettingDefinition definition = byKey.get(key);
                 SettingValue value = existing.get(key);
                 if (value == null) {
-                    this.values.save(SettingValue.of(this.namespace, scope.name(), scope.id(),
-                        definition, entry.getValue()));
+                    SettingValue created = SettingValue.of(this.namespace, scope.name(), scope.id(),
+                        definition, entry.getValue());
+                    this.values.save(created);
+                    existing.put(key, created);
                     setKeys.add(key);
                 } else if (value.apply(entry.getValue(), definition)) {
                     this.values.save(value);
@@ -182,8 +174,16 @@ public final class Settings {
                 this.notifier.notifyAfterCommit(this.namespace,
                     new Change(scope, Set.copyOf(setKeys), Set.copyOf(clearedKeys)));
             }
+            finalRows.putAll(existing);
         });
-        return this.resolve(List.of(scope));
+        Map<String, Object> valuesAfter = new LinkedHashMap<>();
+        for (Map.Entry<String, SettingValue> entry : finalRows.entrySet()) {
+            SettingDefinition definition = byKey.get(entry.getKey());
+            if (definition != null) {
+                valuesAfter.put(entry.getKey(), entry.getValue().decode(definition));
+            }
+        }
+        return new ValuesView(scope, valuesAfter);
     }
 
     public void registerScopes(List<ScopeSeed> seeds) {
@@ -361,16 +361,10 @@ public final class Settings {
     public record DefinitionView(String key, String valueType, String description, Object defaultValue) {
     }
 
-    public record ScopeSeed(@NotBlank @Pattern(regexp = "^[a-z][a-z0-9_-]*$") @Size(max = 64) String name,
-                            int sortOrder,
-                            @NotBlank @Size(max = 500) String description) {
+    public record ScopeSeed(String name, int sortOrder, String description) {
     }
 
-    public record DefinitionSeed(
-        @NotBlank @Pattern(regexp = "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$") @Size(max = 200) String key,
-        @NotBlank String valueType,
-        @NotBlank @Size(max = 1000) String description,
-        Object defaultValue) {
+    public record DefinitionSeed(String key, String valueType, String description, Object defaultValue) {
     }
 
     public record Change(ScopeRef scope, Set<String> setKeys, Set<String> clearedKeys) {

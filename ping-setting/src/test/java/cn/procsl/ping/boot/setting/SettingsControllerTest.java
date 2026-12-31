@@ -162,6 +162,15 @@ class SettingsControllerTest {
     @Test
     @DisplayName("Bean Validation 拦截非法请求体、空值与超长参数并返回 ParameterErrorVO")
     void beanValidationReturnsParameterErrorVo() {
+        RestClientResponseException emptyList = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.post().uri("/v1/ai/settings/{namespace}/scopes", "bean_validation")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(List.of())
+                .retrieve().body(Map.class));
+        assertEquals(400, emptyList.getStatusCode().value());
+        assertTrue(emptyList.getResponseBodyAsString().contains("errors"));
+
         RestClientResponseException badScope = assertThrows(
             RestClientResponseException.class,
             () -> rest.post().uri("/v1/ai/settings/{namespace}/scopes", "bean_validation")
@@ -169,7 +178,7 @@ class SettingsControllerTest {
                 .body(List.of(Map.of("name", "BadScope", "sort_order", 0, "description", "测试")))
                 .retrieve().body(Map.class));
         assertEquals(400, badScope.getStatusCode().value());
-        assertTrue(badScope.getResponseBodyAsString().contains("errors"));
+        assertTrue(badScope.getResponseBodyAsString().contains("SETTING_INVALID_SCOPE"));
 
         RestClientResponseException nullValue = assertThrows(
             RestClientResponseException.class,

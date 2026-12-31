@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -132,6 +133,17 @@ class SettingsTest {
         assertEquals("project", afterClear.sources().get("demo.limit"));
         assertEquals(false, settings.values(new Settings.ScopeRef("session", "s1"))
             .values().containsKey("demo.limit"));
+    }
+
+    @Test
+    @DisplayName("同一命名空间并发 open 返回同一单实例")
+    void sameNamespaceReturnsSharedInstanceConcurrently() {
+        assertSame(factory.open("shared_ns"), factory.open("shared_ns"));
+        long distinct = java.util.stream.IntStream.range(0, 64).parallel()
+            .mapToObj(i -> factory.open("shared_ns"))
+            .distinct()
+            .count();
+        assertEquals(1, distinct);
     }
 
     @Test

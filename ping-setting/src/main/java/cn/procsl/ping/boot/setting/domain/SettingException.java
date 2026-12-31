@@ -1,7 +1,9 @@
 package cn.procsl.ping.boot.setting.domain;
 
 import cn.procsl.ping.boot.common.ErrorEntity;
+import lombok.Getter;
 
+@Getter
 public class SettingException extends RuntimeException implements ErrorEntity {
 
     private final String code;
@@ -15,14 +17,5 @@ public class SettingException extends RuntimeException implements ErrorEntity {
         super(message);
         this.code = code;
         this.statusCode = statusCode;
-    }
-
-    @Override
-    public String getCode() {
-        return this.code;
-    }
-
-    public int getStatusCode() {
-        return this.statusCode;
     }
 }

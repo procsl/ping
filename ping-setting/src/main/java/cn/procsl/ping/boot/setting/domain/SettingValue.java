@@ -10,6 +10,7 @@ import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -17,7 +18,7 @@ import lombok.Setter;
 import java.time.Instant;
 
 @Getter
-@Setter
+@Setter(AccessLevel.PROTECTED)
 @Entity
 @Table(name = "setting_value",
     uniqueConstraints = @UniqueConstraint(name = "uk_setting_value_namespace_scope_key",

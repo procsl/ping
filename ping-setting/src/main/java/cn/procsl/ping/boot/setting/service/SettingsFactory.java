@@ -9,6 +9,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
 
 @Service
@@ -21,22 +23,22 @@ public class SettingsFactory {
     private final SettingDefinitionRepository definitions;
     private final SettingValueRepository values;
     private final TransactionTemplate transactions;
-    private final SettingChangeNotifier notifier;
+    private final SettingChangeNotifier notifier = new SettingChangeNotifier();
+    private final ConcurrentMap<String, Settings> instances = new ConcurrentHashMap<>();
 
     public SettingsFactory(SettingScopeRepository scopes, SettingDefinitionRepository definitions,
-                           SettingValueRepository values, PlatformTransactionManager transactionManager,
-                           SettingChangeNotifier notifier) {
+                           SettingValueRepository values, PlatformTransactionManager transactionManager) {
         this.scopes = Objects.requireNonNull(scopes, "scopes 不能为空");
         this.definitions = Objects.requireNonNull(definitions, "definitions 不能为空");
         this.values = Objects.requireNonNull(values, "values 不能为空");
         this.transactions = new TransactionTemplate(
             Objects.requireNonNull(transactionManager, "transactionManager 不能为空"));
-        this.notifier = notifier;
     }
 
     public Settings open(String namespace) {
-        return new Settings(requireNamespace(namespace), this.scopes, this.definitions,
-            this.values, this.transactions, this.notifier);
+        String key = requireNamespace(namespace);
+        return this.instances.computeIfAbsent(key, ignored -> new Settings(key, this.scopes, this.definitions,
+            this.values, this.transactions, this.notifier));
     }
 
     private static String requireNamespace(String namespace) {

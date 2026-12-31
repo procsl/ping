@@ -14,6 +14,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -39,13 +40,10 @@ import java.util.Map;
     @ApiResponse(responseCode = "404", description = "设置项或作用域不存在",
         content = @Content(schema = @Schema(implementation = ErrorVO.class)))
 })
+@RequiredArgsConstructor
 public class SettingValueController {
 
     private final SettingsFactory factory;
-
-    public SettingValueController(SettingsFactory factory) {
-        this.factory = factory;
-    }
 
     @Operation(operationId = "resolveSettingValues", summary = "按作用域链解析生效设置值",
         description = "按传入作用域优先级合并计算生效值，并返回每个键的来源作用域")
@@ -88,10 +86,9 @@ public class SettingValueController {
         @Valid @RequestBody(required = false) PatchRequest body) {
         Settings settings = this.factory.open(namespace);
         Settings.ScopeRef ref = new Settings.ScopeRef(scope, scopeId);
-        settings.write(new Settings.Write(ref,
+        return settings.write(new Settings.Write(ref,
             body == null ? Map.of() : body.values(),
             body == null ? List.of() : body.clear()));
-        return settings.values(ref);
     }
 
     @Operation(operationId = "putSettingValue", summary = "设置单个键的设置值",
@@ -111,8 +108,7 @@ public class SettingValueController {
         @Valid @RequestBody(required = false) ValueRequest body) {
         Settings settings = this.factory.open(namespace);
         Settings.ScopeRef ref = new Settings.ScopeRef(scope, scopeId);
-        settings.write(new Settings.Write(ref, Map.of(key, body.value()), List.of()));
-        return settings.values(ref);
+        return settings.write(new Settings.Write(ref, Map.of(key, body.value()), List.of()));
     }
 
     @Operation(operationId = "deleteSettingValue", summary = "清除单个键的设置值",
