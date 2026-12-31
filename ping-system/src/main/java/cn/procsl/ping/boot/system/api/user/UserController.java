@@ -2,7 +2,7 @@ package cn.procsl.ping.boot.system.api.user;
 
 import cn.procsl.ping.boot.common.service.PasswordEncoderService;
 import cn.procsl.ping.boot.system.domain.user.User;
-import cn.procsl.ping.boot.web.annotation.SecurityId;
+import cn.procsl.ping.boot.web.cipher.id.SecurityId;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;

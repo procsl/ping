@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.web.cipher.id;
 
-import cn.procsl.ping.boot.web.annotation.SecurityId;
+import cn.procsl.ping.boot.web.cipher.id.SecurityId;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.MethodParameter;

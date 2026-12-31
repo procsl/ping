@@ -2,7 +2,7 @@ package cn.procsl.ping.boot.system.query.user;
 
 import cn.procsl.ping.boot.jpa.domain.page.FormatPage;
 import cn.procsl.ping.boot.jpa.support.query.ProjectionSearchRepository;
-import cn.procsl.ping.boot.web.annotation.MarkPageable;
+import cn.procsl.ping.boot.web.query.MarkPageable;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.persistence.EntityManager;

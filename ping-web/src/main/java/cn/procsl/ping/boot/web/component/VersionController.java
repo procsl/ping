@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.web.annotation;
+package cn.procsl.ping.boot.web.component;
 
 import java.lang.annotation.*;
 

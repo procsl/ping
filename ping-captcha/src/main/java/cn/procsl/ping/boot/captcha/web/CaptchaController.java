@@ -9,7 +9,7 @@ import cn.procsl.ping.boot.captcha.handler.WebUtils;
 import cn.procsl.ping.boot.common.utils.IdentifierGenerator;
 import cn.procsl.ping.boot.jpa.domain.id.IdentifierGeneratorWrapper;
 import cn.procsl.ping.boot.jpa.domain.id.SegmentIdentifierGenerator;
-import cn.procsl.ping.boot.web.annotation.VersionController;
+import cn.procsl.ping.boot.web.component.VersionController;
 import com.wf.captcha.SpecCaptcha;
 import com.wf.captcha.base.Captcha;
 import io.swagger.v3.oas.annotations.Operation;

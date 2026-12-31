@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.web.cipher.id;
 
-import cn.procsl.ping.boot.web.annotation.SecurityId;
+import cn.procsl.ping.boot.web.cipher.id.SecurityId;
 import cn.procsl.ping.boot.web.cipher.CipherException;
 import jakarta.annotation.Nonnull;
 import lombok.Getter;

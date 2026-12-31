@@ -1,8 +1,11 @@
 package cn.procsl.ping.boot.product.api;
 
 import cn.procsl.ping.boot.product.domain.Product;
-import cn.procsl.ping.boot.web.annotation.RequestBodySecurityIds;
-import cn.procsl.ping.boot.web.annotation.SecurityId;
+import cn.procsl.ping.boot.web.cipher.id.SecurityId;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -36,7 +39,13 @@ public class ProductController {
     }
 
     @PutMapping("/v1/products")
-    @RequestBodySecurityIds
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(
+        content = @Content(
+            examples = @ExampleObject(value = "[\"Q0GgEiBbxEB4kCNHheTNb\"]"),
+            array = @ArraySchema(
+                schema = @Schema(implementation = String.class,
+                    example = "Q0GgEiBbxEB4kCNHheTNb", minLength = 22, maxLength = 22),
+                uniqueItems = true)))
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void createProduct2(@RequestBody @SecurityId(scope = "product") @Validated @NotEmpty Collection<@NotNull Long> ids) {
         log.debug("创建商品2: {}", ids);

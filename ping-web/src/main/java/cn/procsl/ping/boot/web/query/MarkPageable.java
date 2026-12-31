@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.web.annotation;
+package cn.procsl.ping.boot.web.query;
 
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;

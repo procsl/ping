@@ -1,4 +1,4 @@
-package cn.procsl.ping.boot.web.annotation;
+package cn.procsl.ping.boot.web.cipher.id;
 
 import com.fasterxml.jackson.annotation.JacksonAnnotation;
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside;

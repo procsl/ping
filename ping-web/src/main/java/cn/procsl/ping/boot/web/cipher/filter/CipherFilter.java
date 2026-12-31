@@ -1,6 +1,6 @@
 package cn.procsl.ping.boot.web.cipher.filter;
 
-import cn.procsl.ping.boot.web.annotation.Encryption;
+import cn.procsl.ping.boot.web.cipher.Encryption;
 import cn.procsl.ping.boot.web.cipher.CipherException;
 import cn.procsl.ping.boot.web.cipher.CipherLockupService;
 import cn.procsl.ping.boot.web.component.MethodAnnotationInterceptor;
