@@ -1,7 +1,7 @@
 package cn.procsl.ping.boot.agent.channel;
 
 import cn.procsl.ping.boot.agent.common.ServiceException;
-import cn.procsl.ping.boot.setting.service.Settings;
+import cn.procsl.ping.boot.setting.domain.SettingException;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.aop.support.AopUtils;
@@ -203,7 +203,7 @@ public class Dispatcher {
                 serviceError.getCode(), message(cause)));
             return;
         }
-        if (cause instanceof Settings.SettingException settingError) {
+        if (cause instanceof SettingException settingError) {
             exchange.writer().write(error(requestId, path, settingError.getStatusCode(),
                 settingError.getCode(), message(cause)));
             return;

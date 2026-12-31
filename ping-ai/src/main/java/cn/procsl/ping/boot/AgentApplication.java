@@ -8,18 +8,15 @@ import org.springframework.boot.persistence.autoconfigure.EntityScan;
 
 @Slf4j
 @SpringBootApplication(scanBasePackages = {
-    "cn.procsl.ping.boot.agent",
-    "cn.procsl.ping.boot.setting"
+    "cn.procsl.ping.boot.agent"
 })
 @EntityScan(basePackages = {
-    "cn.procsl.ping.boot.setting.domain",
     "cn.procsl.ping.boot.jpa.domain",
     "cn.procsl.ping.boot.agent.session",
     "cn.procsl.ping.boot.agent.media"
 })
 @EnableJpaExtensionRepositories(basePackages = {
     "cn.procsl.ping.boot.agent",
-    "cn.procsl.ping.boot.setting",
     "cn.procsl.ping.boot.jpa.domain"
 })
 public class AgentApplication {

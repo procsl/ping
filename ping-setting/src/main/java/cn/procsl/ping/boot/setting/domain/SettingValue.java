@@ -54,4 +54,41 @@ public class SettingValue {
     @Version
     @Column(name = "version", nullable = false, columnDefinition = "bigint default 0")
     private Long version;
+
+    public static SettingValue of(String namespace, String scopeName, String scopeId,
+                                  SettingDefinition definition, Object rawValue) {
+        ValueType type = definition.type();
+        SettingValue value = new SettingValue();
+        value.namespace = namespace;
+        value.scopeName = scopeName;
+        value.scopeId = scopeId;
+        value.settingKey = definition.getSettingKey();
+        value.valueJson = type.write(type.normalize(rawValue));
+        value.updatedAt = Instant.now();
+        return value;
+    }
+
+    public boolean apply(Object rawValue, SettingDefinition definition) {
+        ValueType type = definition.type();
+        Object normalized = type.normalize(rawValue);
+        if (type.isSameJsonValue(this.valueJson, normalized)) {
+            return false;
+        }
+        this.valueJson = type.write(normalized);
+        this.updatedAt = Instant.now();
+        return true;
+    }
+
+    public Object decode(SettingDefinition definition) {
+        return definition.type().decode(this.valueJson);
+    }
+
+    boolean compatibleWith(ValueType type) {
+        try {
+            type.decode(this.valueJson);
+            return true;
+        } catch (SettingException error) {
+            return false;
+        }
+    }
 }

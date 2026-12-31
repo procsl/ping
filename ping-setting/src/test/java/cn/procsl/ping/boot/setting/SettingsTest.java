@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.setting;
 
+import cn.procsl.ping.boot.setting.domain.SettingException;
 import cn.procsl.ping.boot.setting.service.Settings;
 import cn.procsl.ping.boot.setting.service.SettingsFactory;
 import org.junit.jupiter.api.DisplayName;
@@ -20,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(
-    classes = SettingTestApplication.class,
+    classes = TestSettingApplication.class,
     properties = {
         "spring.datasource.url=jdbc:h2:mem:settings-engine-test;DB_CLOSE_DELAY=-1",
         "spring.jpa.hibernate.ddl-auto=create-drop"
@@ -70,23 +71,23 @@ class SettingsTest {
         assertEquals("新的说明", limit.description());
         assertEquals(20, limit.defaultValue());
 
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.registerDefinitions(List.of(
                 new Settings.DefinitionSeed("Demo.Bad", "string", "非法 key", null))));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.registerDefinitions(List.of(
                 new Settings.DefinitionSeed("demo.no_desc", "string", " ", null))));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.registerDefinitions(List.of(
                 new Settings.DefinitionSeed("demo.bad_default", "integer", "错误默认值", "abc"))));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.registerDefinitions(List.of(
                 new Settings.DefinitionSeed("demo.dup", "string", "重复一", null),
                 new Settings.DefinitionSeed("demo.dup", "string", "重复二", null))));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.registerScopes(List.of(
                 new Settings.ScopeSeed("Upper", 0, "非法作用域"))));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.registerScopes(List.of(
                 new Settings.ScopeSeed("a", 0, "重复"),
                 new Settings.ScopeSeed("a", 1, "重复"))));
@@ -157,11 +158,11 @@ class SettingsTest {
         assertEquals(1, alpha.schema().size());
         assertEquals(1, beta.schema().size());
 
-        assertThrows(Settings.SettingException.class, () -> factory.open("AI"));
-        assertThrows(Settings.SettingException.class, () -> factory.open("a.b"));
-        assertThrows(Settings.SettingException.class, () -> factory.open("1abc"));
-        assertThrows(Settings.SettingException.class, () -> factory.open("a b"));
-        assertThrows(Settings.SettingException.class, () -> factory.open("a/b"));
+        assertThrows(SettingException.class, () -> factory.open("AI"));
+        assertThrows(SettingException.class, () -> factory.open("a.b"));
+        assertThrows(SettingException.class, () -> factory.open("1abc"));
+        assertThrows(SettingException.class, () -> factory.open("a b"));
+        assertThrows(SettingException.class, () -> factory.open("a/b"));
         assertTrue(factory.open("a-b_c1") != null);
     }
 
@@ -270,25 +271,25 @@ class SettingsTest {
         assertEquals(true, values.values().get("type.bool"));
         assertEquals(List.of(1, "a", true), values.values().get("type.json"));
 
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.write(new Settings.Write(scope, Map.of("type.int", 1.5), List.of())));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.write(new Settings.Write(scope, Map.of("type.int", "1"), List.of())));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.write(new Settings.Write(scope, Map.of("type.bool", "true"), List.of())));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.write(new Settings.Write(scope, Map.of("unknown.key", "x"), List.of())));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.write(new Settings.Write(scope, Map.of("Bad.Key", "x"), List.of())));
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.write(new Settings.Write(scope,
                 Map.of("type.text", "a"), List.of("type.text"))));
         java.util.Map<String, Object> nullValue = new java.util.LinkedHashMap<>();
         nullValue.put("type.text", null);
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.write(new Settings.Write(scope, nullValue, List.of())));
 
-        assertThrows(Settings.SettingException.class,
+        assertThrows(SettingException.class,
             () -> settings.registerDefinitions(List.of(
                 new Settings.DefinitionSeed("type.int", "boolean", "类型不兼容", false))));
         settings.registerDefinitions(List.of(

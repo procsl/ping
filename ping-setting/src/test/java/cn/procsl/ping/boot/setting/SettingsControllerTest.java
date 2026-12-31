@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(
-    classes = SettingTestApplication.class,
+    classes = TestSettingApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
         "spring.datasource.url=jdbc:h2:mem:settings-rest-test;DB_CLOSE_DELAY=-1",
@@ -129,6 +129,66 @@ class SettingsControllerTest {
             .body(Map.class);
         assertNotNull(values);
         assertTrue(((Map<String, Object>) values.get("values")).isEmpty());
+    }
+
+    @Test
+    @DisplayName("注册类接口支持作用域与定义幂等注册")
+    void registryPostEndpointsRegisterIdempotently() {
+        String sys = "rest_register";
+        List<Map<String, Object>> scopes = List.of(
+            Map.of("name", "global", "sort_order", 0, "description", "全局"),
+            Map.of("name", "project", "sort_order", 1, "description", "项目"));
+        rest.post().uri("/v1/ai/settings/{namespace}/scopes", sys)
+            .contentType(MediaType.APPLICATION_JSON).body(scopes)
+            .retrieve().toBodilessEntity();
+        rest.post().uri("/v1/ai/settings/{namespace}/scopes", sys)
+            .contentType(MediaType.APPLICATION_JSON).body(scopes)
+            .retrieve().toBodilessEntity();
+
+        List<Map<String, Object>> defs = List.of(
+            Map.of("key", "demo.limit", "value_type", "integer", "description", "上限", "default_value", 10));
+        rest.post().uri("/v1/ai/settings/{namespace}/definitions", sys)
+            .contentType(MediaType.APPLICATION_JSON).body(defs)
+            .retrieve().toBodilessEntity();
+        List<Map<String, Object>> after = rest.post().uri("/v1/ai/settings/{namespace}/definitions", sys)
+            .contentType(MediaType.APPLICATION_JSON).body(defs)
+            .retrieve().body(List.class);
+
+        assertNotNull(after);
+        assertEquals(1, after.size());
+        assertEquals("demo.limit", after.get(0).get("key"));
+    }
+
+    @Test
+    @DisplayName("Bean Validation 拦截非法请求体、空值与超长参数并返回 ParameterErrorVO")
+    void beanValidationReturnsParameterErrorVo() {
+        RestClientResponseException badScope = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.post().uri("/v1/ai/settings/{namespace}/scopes", "bean_validation")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(List.of(Map.of("name", "BadScope", "sort_order", 0, "description", "测试")))
+                .retrieve().body(Map.class));
+        assertEquals(400, badScope.getStatusCode().value());
+        assertTrue(badScope.getResponseBodyAsString().contains("errors"));
+
+        RestClientResponseException nullValue = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.put().uri("/v1/ai/settings/{namespace}/scopes/{scope}/values/{key}?scope_id=s1",
+                    "bean_validation", "global", "demo.limit")
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of())
+                .retrieve().body(Map.class));
+        assertEquals(400, nullValue.getStatusCode().value());
+        assertTrue(nullValue.getResponseBodyAsString().contains("errors"));
+
+        String longScopeId = "x".repeat(300);
+        RestClientResponseException longParam = assertThrows(
+            RestClientResponseException.class,
+            () -> rest.get().uri("/v1/ai/settings/{namespace}/scopes/{scope}/values?scope_id=" + longScopeId,
+                    "bean_validation", "global")
+                .retrieve().body(Map.class));
+        assertEquals(400, longParam.getStatusCode().value());
+        assertTrue(longParam.getResponseBodyAsString().contains("errors"));
     }
 
     @Test

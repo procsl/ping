@@ -1,5 +1,6 @@
 package cn.procsl.ping.boot.setting.service;
 
+import cn.procsl.ping.boot.setting.domain.SettingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -20,7 +21,7 @@ class SettingChangeNotifier {
 
     Runnable subscribe(String namespace, Settings.ChangeListener listener) {
         if (listener == null) {
-            throw Settings.invalid("SETTING_INVALID_ARGUMENT", "变更监听器不能为空");
+            throw new SettingException("SETTING_INVALID_ARGUMENT", "变更监听器不能为空");
         }
         listeners.compute(namespace, (key, current) -> {
             CopyOnWriteArrayList<Settings.ChangeListener> target =
